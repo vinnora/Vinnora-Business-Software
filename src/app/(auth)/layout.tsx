@@ -21,7 +21,7 @@ export default function AuthLayout({ children }: LayoutProps<'/'>) {
           }}
         />
         <div className="relative">
-          <p className="text-xs uppercase tracking-[0.3em] text-white/60">Pancha Mahabhuta</p>
+          <p className="text-xs uppercase tracking-[0.3em] text-white/60">The five elements</p>
           <h2 className="mt-3 text-3xl font-semibold leading-tight">
             Five elements.
             <br />
@@ -42,7 +42,7 @@ export default function AuthLayout({ children }: LayoutProps<'/'>) {
                 </span>
                 <div>
                   <div className="font-medium">
-                    {e.name} {e.cloud} <span className="text-white/50 text-sm">· {e.meaning}</span>
+                    {e.cloud} <span className="text-white/50 text-sm">· {e.name}</span>
                   </div>
                   <div className="text-sm text-white/60">{e.tagline}</div>
                 </div>

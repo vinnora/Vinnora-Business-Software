@@ -112,11 +112,11 @@ export function ObjectIcon({ name, className = 'h-4 w-4' }: { name: string; clas
 }
 
 const ELEMENT_ICONS: Record<ElementKey, LucideIcon> = {
-  agni: Flame,
-  jal: Droplets,
-  vayu: Wind,
-  prithvi: Mountain,
-  akash: Cloud,
+  fire: Flame,
+  water: Droplets,
+  air: Wind,
+  earth: Mountain,
+  sky: Cloud,
   core: Orbit,
 };
 

@@ -52,7 +52,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       <section className="relative overflow-hidden rounded-2xl p-6 text-white" style={{ background: theme.gradient }}>
         <ElementIcon element={app.element} className="absolute -right-6 -top-6 h-40 w-40 opacity-15" />
         <p className="text-xs uppercase tracking-[0.25em] text-white/70">
-          {theme.name} · {theme.meaning}
+          {theme.name}
         </p>
         <h1 className="mt-1 text-2xl font-semibold">{app.label}</h1>
         <p className="mt-1 max-w-2xl text-white/80">{theme.tagline}</p>

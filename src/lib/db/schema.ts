@@ -91,7 +91,7 @@ export const apps = pgTable(
     apiName: text('api_name').notNull(),
     label: text('label').notNull(),
     description: text('description'),
-    /** Element theme: agni | jal | vayu | prithvi | akash | core */
+    /** Element theme: fire | water | air | earth | sky | core */
     element: text('element').notNull().default('core'),
     /** Navigation tabs in order: object api names or page keys (home, reports, …). */
     navItems: jsonb('nav_items').$type<string[]>().notNull().default([]),

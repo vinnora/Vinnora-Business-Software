@@ -1,6 +1,6 @@
 # Vinnora
 
-A five-element CRM for Indian businesses: **Agni Sales**, **Jal Service**, **Vayu Marketing**, **Prithvi Manufacturing** and **Akash Commerce**, on one metadata-driven platform with GST built in.
+A five-element CRM for Indian businesses: **Sales** (Fire), **Service** (Water), **Marketing** (Air), **Manufacturing** (Earth) and **Commerce** (Sky), on one metadata-driven platform with GST built in.
 
 ## Run locally
 

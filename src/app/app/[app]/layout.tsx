@@ -52,7 +52,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold leading-tight">{app.label}</div>
               <div className="truncate text-[11px] leading-tight text-white/70">
-                {theme.name} · {theme.meaning}
+                {theme.name}
               </div>
             </div>
           </div>

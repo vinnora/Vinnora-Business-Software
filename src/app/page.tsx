@@ -49,7 +49,7 @@ async function Launcher() {
 
       <main className="mx-auto max-w-7xl px-6 py-10">
         <p className="text-xs uppercase tracking-[0.25em] text-muted">App Launcher</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">Namaste, {cu.user.name.split(' ')[0]}</h1>
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight">Welcome, {cu.user.name.split(' ')[0]}</h1>
         <p className="mt-1 text-muted">Choose a cloud to start working.</p>
 
         {visible.length === 0 ? (
@@ -70,7 +70,7 @@ async function Launcher() {
                       <ElementIcon element={a.element} className="h-6 w-6" />
                     </span>
                     <span className="rounded-full px-2.5 py-1 text-[11px] font-medium" style={{ background: e.tint, color: e.dark }}>
-                      {e.name} · {e.meaning}
+                      {e.name}
                     </span>
                   </div>
                   <h2 className="mt-4 text-lg font-semibold">{a.label}</h2>
