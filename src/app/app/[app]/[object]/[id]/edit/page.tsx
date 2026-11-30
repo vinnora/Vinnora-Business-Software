@@ -5,7 +5,7 @@ import { RecordForm } from '@/components/records/record-form';
 import { requireUser } from '@/lib/auth/current';
 import { fallbackLayout, formSections } from '@/lib/data/layout-view';
 import { getRecord, RecordError } from '@/lib/data/records';
-import { describeObject, resolveLayout } from '@/lib/metadata/describe';
+import { describeObject, getRecordTypes, resolveLayout } from '@/lib/metadata/describe';
 
 export default function EditRecordPage(props: PageProps<'/app/[app]/[object]/[id]/edit'>) {
   return (
@@ -47,7 +47,7 @@ async function EditRecord({ params }: PageProps<'/app/[app]/[object]/[id]/edit'>
         object={obj.apiName}
         objectLabel={obj.label}
         id={record.id}
-        sections={formSections(cu, obj, layout, false)}
+        sections={formSections(cu, obj, layout, false, (await getRecordTypes(cu.org.id, obj.id)).find((r) => r.id === row.recordTypeId)?.picklistValues)}
         values={record.values}
         refNames={record.refNames}
         cancelHref={`/app/${app}/${obj.apiName}/${record.id}`}

@@ -6,7 +6,7 @@
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
-import { fields as fieldsTable, objects, records, users, validationRules, type FilterCondition } from '@/lib/db/schema';
+import { fields as fieldsTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
 import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engine';
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
@@ -444,6 +444,27 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     if (isBlank(next.ownerId)) next.ownerId = cu.user.id;
   }
 
+  // Record type: chosen on create; it narrows dropdown values.
+  let recordTypeId: string | null = existing?.recordTypeId ?? null;
+  if (!existing && typeof input.recordTypeId === 'string' && input.recordTypeId) {
+    const [rt] = await db
+      .select({ id: recordTypes.id })
+      .from(recordTypes)
+      .where(and(eq(recordTypes.id, input.recordTypeId), eq(recordTypes.objectId, obj.id), eq(recordTypes.isActive, true)))
+      .limit(1);
+    if (!rt) throw new RecordError('Choose a valid record type');
+    recordTypeId = rt.id;
+  }
+  if (recordTypeId) {
+    const [rt] = await db.select({ pv: recordTypes.picklistValues }).from(recordTypes).where(eq(recordTypes.id, recordTypeId)).limit(1);
+    for (const [api, allowed] of Object.entries(rt?.pv || {})) {
+      const v = next[api];
+      if (isBlank(v) || (before && JSON.stringify(before[api]) === JSON.stringify(v))) continue;
+      const bad = (Array.isArray(v) ? v : [v]).map(String).filter((x) => !allowed.includes(x));
+      if (bad.length && obj.byApi[api]) fieldErrors[api] ||= `${obj.byApi[api].label}: "${bad.join(', ')}" is not available for this record type`;
+    }
+  }
+
   // Required, unique and Link targets.
   for (const f of obj.fields) {
     if (isComputed(f.type) || (f.isSystem && f.apiName !== 'name')) continue;
@@ -509,7 +530,7 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
   }
   const [created] = await db
     .insert(records)
-    .values({ orgId: cu.org.id, objectId: obj.id, name, data, ownerId, createdById: cu.user.id, updatedById: cu.user.id })
+    .values({ orgId: cu.org.id, objectId: obj.id, name, data, ownerId, recordTypeId, createdById: cu.user.id, updatedById: cu.user.id })
     .returning({ id: records.id });
   return created.id;
 }

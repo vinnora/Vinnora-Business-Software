@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Plus, Search } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
 import { FieldValue } from '@/components/records/field-value';
 import { ViewPicker } from '@/components/records/view-picker';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { columnFields, displayField } from '@/lib/data/layout-view';
 import { listRecords } from '@/lib/data/records';
@@ -81,6 +81,14 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
             <input name="q" defaultValue={q} placeholder={`Search ${obj.pluralLabel.toLowerCase()}…`} className="field-input w-56 pl-9" type="search" />
           </form>
+          <Link href={`${base}/views/new?from=${view?.id ?? ''}`} className="btn-secondary" title="Create a list view starting from this one">
+            New View
+          </Link>
+          {view && (view.ownerId === cu.user.id || (!view.ownerId && hasSystemPermission(cu, 'customizeApplication'))) && (
+            <Link href={`${base}/views/${view.id}`} className="btn-secondary">
+              Edit View
+            </Link>
+          )}
           {access.create && (
             <Link href={`${base}/new`} className="btn-primary">
               <Plus className="h-4 w-4" /> New

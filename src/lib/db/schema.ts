@@ -336,6 +336,8 @@ export interface FieldSettings {
   /** Auto number fields. */
   displayFormat?: string;
   startingNumber?: number;
+  /** Next value of a custom auto-number field (maintained by the system). */
+  nextNumber?: number;
   defaultValue?: unknown;
   /** Encrypted text: mask type. */
   maskChar?: string;

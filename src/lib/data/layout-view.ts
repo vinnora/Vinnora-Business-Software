@@ -32,8 +32,8 @@ export function detailSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition)
     .filter((s) => s.fields.some((c) => c.length));
 }
 
-/** Sections for the create / edit form. */
-export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, isNew: boolean): FormSection[] {
+/** Sections for the create / edit form. `rtValues`: dropdown values the record type allows, per field. */
+export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, isNew: boolean, rtValues: Record<string, string[]> = {}): FormSection[] {
   const readOnly = new Set(layout.readOnly || []);
   const required = new Set(layout.required || []);
   const toField = (f: FieldDef): FormField | null => {
@@ -56,7 +56,7 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
         scale: f.settings.scale,
         lines: f.settings.lines,
         referenceTo: f.settings.referenceTo,
-        values: f.settings.values,
+        values: rtValues[f.apiName] ? (f.settings.values || []).filter((v) => rtValues[f.apiName].includes(v.value)) : f.settings.values,
         controllingField: f.settings.controllingField,
         dependencies: f.settings.dependencies,
       },

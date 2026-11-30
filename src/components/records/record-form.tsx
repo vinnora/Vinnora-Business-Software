@@ -40,6 +40,7 @@ export function RecordForm({
   refNames,
   returnTo,
   cancelHref,
+  recordTypeId,
 }: {
   app: string;
   object: string;
@@ -50,6 +51,7 @@ export function RecordForm({
   refNames: Record<string, string>;
   returnTo?: string;
   cancelHref: string;
+  recordTypeId?: string | null;
 }) {
   const [state, action, pending] = useActionState<SaveState, FormData>(saveRecordAction, undefined);
   const current = { ...values, ...(state?.values || {}) };
@@ -67,6 +69,7 @@ export function RecordForm({
       <input type="hidden" name="object" value={object} />
       <input type="hidden" name="id" value={id || ''} />
       {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
+      {recordTypeId && <input type="hidden" name="recordTypeId" value={recordTypeId} />}
 
       {state?.error && (
         <div ref={errorRef} role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

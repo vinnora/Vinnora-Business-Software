@@ -26,6 +26,8 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
     const all = form.getAll(key).map(String);
     input[name] = form.get(`multi:${name}`) ? all.filter(Boolean) : all[all.length - 1];
   }
+  const rt = String(form.get('recordTypeId') || '');
+  if (rt) input.recordTypeId = rt;
   // Unticked checkboxes are absent from the form data.
   for (const key of form.keys()) if (key.startsWith('cb:')) input[key.slice(3)] = form.has(`f:${key.slice(3)}`);
 
