@@ -844,7 +844,7 @@ const marketing: StdObject[] = [
       link('parentCampaign', 'Parent Campaign', 'Campaign', { relationshipLabel: 'Sub-campaigns' }),
       link('segment', 'Target Segment', 'Segment', { relationshipLabel: 'Campaigns' }),
       rollup('memberCount', 'Members', 'CampaignMember', 'campaign', 'count', undefined, 'number'),
-      rollup('dealsWon', 'Won Deal Value', 'Deal', 'campaign', 'sum', 'amount'),
+      { ...rollup('dealsWon', 'Won Deal Value', 'Deal', 'campaign', 'sum', 'amount'), settings: { returnType: 'currency', rollup: { childObject: 'Deal', relationshipField: 'campaign', operation: 'sum', field: 'amount', filters: [{ field: 'stage', operator: 'equals', value: 'Won' }] } } },
       formula('roi', 'ROI (%)', 'IF(actualCost > 0, ROUND((dealsWon - actualCost) / actualCost * 100, 1), 0)', 'percent'),
       area('description', 'Description'),
     ],

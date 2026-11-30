@@ -15,6 +15,11 @@ export interface Session {
 
 let cachedKey: Uint8Array | null = null;
 
+/** The workspace secret (AUTH_SECRET, or the generated dev secret). Also used to derive field encryption keys. */
+export function getSecret(): string {
+  return new TextDecoder().decode(key());
+}
+
 /**
  * Signing key from AUTH_SECRET. In development without one, a random key is generated once and kept
  * in ./data/.auth-secret so sessions survive restarts.

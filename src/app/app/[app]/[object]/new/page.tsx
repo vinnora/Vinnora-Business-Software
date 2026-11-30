@@ -1,0 +1,67 @@
+import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import { ObjectIcon } from '@/components/icons';
+import { RecordForm } from '@/components/records/record-form';
+import { requireUser } from '@/lib/auth/current';
+import { objectAccess } from '@/lib/data/access';
+import { fallbackLayout, formSections } from '@/lib/data/layout-view';
+import { recordName } from '@/lib/data/records';
+import { describeObject, resolveLayout } from '@/lib/metadata/describe';
+import { isRelationship } from '@/lib/metadata/field-types';
+
+export default function NewRecordPage(props: PageProps<'/app/[app]/[object]/new'>) {
+  return (
+    <Suspense fallback={<div className="card h-96 animate-pulse" />}>
+      <NewRecord {...props} />
+    </Suspense>
+  );
+}
+
+async function NewRecord({ params, searchParams }: PageProps<'/app/[app]/[object]/new'>) {
+  const { app, object } = await params;
+  const sp = await searchParams;
+  const cu = await requireUser();
+  const obj = await describeObject(cu.org.id, object);
+  if (!obj) notFound();
+  if (!objectAccess(cu, obj.apiName).create) return <p className="card p-8 text-center text-muted">You can&apos;t create {obj.pluralLabel.toLowerCase()}.</p>;
+
+  const layout = (await resolveLayout(cu.org.id, obj.id, cu.profile?.id ?? null, null)) || fallbackLayout(obj);
+  // Pre-fill from the URL (?customer=<id>&stage=…), e.g. "New" on a related list.
+  const values: Record<string, unknown> = {};
+  const refNames: Record<string, string> = {};
+  for (const [k, v] of Object.entries(sp)) {
+    const f = obj.byApi[k];
+    if (!f || typeof v !== 'string' || f.isSystem) continue;
+    values[k] = v;
+    if (isRelationship(f.type) && f.settings.referenceTo) {
+      const n = await recordName(cu, f.settings.referenceTo, v);
+      if (n) refNames[k] = n;
+    }
+  }
+  const returnTo = typeof sp.returnTo === 'string' && sp.returnTo.startsWith(`/app/${app}/`) ? sp.returnTo : undefined;
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4">
+      <div className="flex items-center gap-3">
+        <span className="grid h-10 w-10 place-items-center rounded-lg bg-el text-white">
+          <ObjectIcon name={obj.icon} className="h-5 w-5" />
+        </span>
+        <div>
+          <p className="text-xs uppercase tracking-wide text-muted">{obj.label}</p>
+          <h1 className="text-xl font-semibold">New {obj.label}</h1>
+        </div>
+      </div>
+      <RecordForm
+        app={app}
+        object={obj.apiName}
+        objectLabel={obj.label}
+        id={null}
+        sections={formSections(cu, obj, layout, true)}
+        values={values}
+        refNames={refNames}
+        returnTo={returnTo}
+        cancelHref={returnTo || `/app/${app}/${obj.apiName}`}
+      />
+    </div>
+  );
+}

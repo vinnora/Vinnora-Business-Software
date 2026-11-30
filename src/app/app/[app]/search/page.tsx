@@ -1,0 +1,70 @@
+import Link from 'next/link';
+import { Suspense } from 'react';
+import { and, desc, eq, ilike, inArray } from 'drizzle-orm';
+import { ObjectIcon } from '@/components/icons';
+import { requireUser } from '@/lib/auth/current';
+import { objectAccess } from '@/lib/data/access';
+import { getDb } from '@/lib/db';
+import { records } from '@/lib/db/schema';
+import { listObjects } from '@/lib/metadata/queries';
+
+export default function SearchPage(props: PageProps<'/app/[app]/search'>) {
+  return (
+    <Suspense fallback={<div className="card h-64 animate-pulse" />}>
+      <Results {...props} />
+    </Suspense>
+  );
+}
+
+async function Results({ params, searchParams }: PageProps<'/app/[app]/search'>) {
+  const { app } = await params;
+  const q = String((await searchParams).q || '').trim().slice(0, 100);
+  const cu = await requireUser();
+  const objs = (await listObjects(cu.org.id)).filter((o) => o.allowSearch && objectAccess(cu, o.apiName).read);
+  const byId = new Map(objs.map((o) => [o.id, o]));
+  const db = await getDb();
+  const rows =
+    q && objs.length
+      ? await db
+          .select({ id: records.id, name: records.name, objectId: records.objectId, ownerId: records.ownerId })
+          .from(records)
+          .where(and(eq(records.orgId, cu.org.id), eq(records.isDeleted, false), inArray(records.objectId, [...byId.keys()]), ilike(records.name, `%${q}%`)))
+          .orderBy(desc(records.updatedAt))
+          .limit(100)
+      : [];
+  // Respect private sharing.
+  const visible = rows.filter((r) => {
+    const o = byId.get(r.objectId)!;
+    return o.defaultSharing !== 'private' || objectAccess(cu, o.apiName).viewAll || r.ownerId === cu.user.id;
+  });
+  const groups = new Map<string, typeof visible>();
+  for (const r of visible) groups.set(r.objectId, [...(groups.get(r.objectId) || []), r]);
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      <h1 className="text-xl font-semibold">{q ? <>Results for “{q}”</> : 'Search'}</h1>
+      {!q && <p className="text-muted">Type in the search box above.</p>}
+      {q && visible.length === 0 && <p className="card p-8 text-center text-muted">No records match “{q}”.</p>}
+      {[...groups].map(([objectId, list]) => {
+        const o = byId.get(objectId)!;
+        return (
+          <section key={objectId} className="card">
+            <h2 className="flex items-center gap-2 border-b border-line px-5 py-2.5 text-sm font-semibold">
+              <ObjectIcon name={o.icon} className="h-4 w-4 text-el" />
+              {o.pluralLabel} <span className="font-normal text-muted">({list.length})</span>
+            </h2>
+            <ul className="divide-y divide-line">
+              {list.map((r) => (
+                <li key={r.id} className="px-5 py-2">
+                  <Link href={`/app/${app}/${o.apiName}/${r.id}`} className="text-el hover:underline">
+                    {r.name || '(no name)'}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}

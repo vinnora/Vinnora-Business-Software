@@ -21,6 +21,7 @@ export const SYSTEM_PERMISSIONS: { key: string; label: string; description: stri
   { key: 'manageEmailTemplates', label: 'Manage Email Templates', description: 'Create and edit shared email templates.' },
   { key: 'sendBulkEmail', label: 'Send Bulk Email', description: 'Send email blasts to segments.' },
   { key: 'approveDiscounts', label: 'Approve Discounts', description: 'Approve quotations above the discount limit.' },
+  { key: 'viewEncryptedData', label: 'View Encrypted Data', description: 'See Encrypted Text fields in full instead of masked.' },
   { key: 'viewAuditTrail', label: 'View Audit Trail', description: 'See the record of Settings changes.' },
 ];
 

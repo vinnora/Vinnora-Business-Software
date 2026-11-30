@@ -1,0 +1,432 @@
+'use client';
+
+import Link from 'next/link';
+import { useActionState, useEffect, useRef, useState } from 'react';
+import { Info, Search, X } from 'lucide-react';
+import { saveRecordAction, type SaveState } from '@/lib/data/actions';
+
+export interface FormField {
+  apiName: string;
+  label: string;
+  type: string;
+  required: boolean;
+  editable: boolean;
+  helpText?: string | null;
+  settings: {
+    length?: number;
+    scale?: number;
+    lines?: number;
+    referenceTo?: string;
+    values?: { value: string; label?: string; isActive?: boolean }[];
+    controllingField?: string;
+    dependencies?: Record<string, string[]>;
+  };
+}
+
+export interface FormSection {
+  id: string;
+  label: string;
+  columns: 1 | 2;
+  fields: FormField[][];
+}
+
+export function RecordForm({
+  app,
+  object,
+  objectLabel,
+  id,
+  sections,
+  values,
+  refNames,
+  returnTo,
+  cancelHref,
+}: {
+  app: string;
+  object: string;
+  objectLabel: string;
+  id: string | null;
+  sections: FormSection[];
+  values: Record<string, unknown>;
+  refNames: Record<string, string>;
+  returnTo?: string;
+  cancelHref: string;
+}) {
+  const [state, action, pending] = useActionState<SaveState, FormData>(saveRecordAction, undefined);
+  const current = { ...values, ...(state?.values || {}) };
+  const errors = state?.fieldErrors || {};
+  // Values of controlling dropdowns, so dependent dropdowns can filter as the user changes them.
+  const [live, setLive] = useState<Record<string, string>>({});
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (state?.error) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [state]);
+
+  return (
+    <form action={action} className="space-y-5" noValidate>
+      <input type="hidden" name="app" value={app} />
+      <input type="hidden" name="object" value={object} />
+      <input type="hidden" name="id" value={id || ''} />
+      {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
+
+      {state?.error && (
+        <div ref={errorRef} role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <strong className="font-semibold">Couldn&apos;t save.</strong> {state.error}
+        </div>
+      )}
+
+      {sections.map((s) => (
+        <section key={s.id} className="card overflow-hidden">
+          <h2 className="border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark">{s.label}</h2>
+          <div className={`grid gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+            {s.fields.map((col, ci) => (
+              <div key={ci} className="space-y-4">
+                {col.map((f) => (
+                  <FieldInput
+                    key={f.apiName}
+                    field={f}
+                    value={current[f.apiName]}
+                    refName={refNames[f.apiName]}
+                    error={errors[f.apiName]}
+                    controllingValue={f.settings.controllingField ? (live[f.settings.controllingField] ?? String(current[f.settings.controllingField] ?? '')) : undefined}
+                    onChangeValue={(v) => setLive((l) => ({ ...l, [f.apiName]: v }))}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <Link href={cancelHref} className="btn-secondary">
+          Cancel
+        </Link>
+        {!id && (
+          <button name="saveAndNew" value="1" className="btn-secondary" disabled={pending}>
+            Save &amp; New
+          </button>
+        )}
+        <button className="btn-primary" disabled={pending}>
+          {pending ? 'Saving…' : `Save ${objectLabel}`}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Label({ f, htmlFor }: { f: FormField; htmlFor: string }) {
+  return (
+    <label htmlFor={htmlFor} className="mb-1 flex items-center gap-1 text-xs font-medium text-gray-700">
+      {f.required && <span className="text-red-500" aria-hidden>*</span>}
+      {f.label}
+      {f.helpText && (
+        <span title={f.helpText} className="text-gray-400">
+          <Info className="h-3.5 w-3.5" aria-label={f.helpText} />
+        </span>
+      )}
+    </label>
+  );
+}
+
+function FieldInput({
+  field: f,
+  value,
+  refName,
+  error,
+  controllingValue,
+  onChangeValue,
+}: {
+  field: FormField;
+  value: unknown;
+  refName?: string;
+  error?: string;
+  controllingValue?: string;
+  onChangeValue: (v: string) => void;
+}) {
+  const id = `fld-${f.apiName}`;
+  const name = `f:${f.apiName}`;
+  const str = value === null || value === undefined ? '' : String(value);
+  const cls = `field-input ${error ? '!border-red-400 !ring-red-100' : ''}`;
+  const describedBy = error ? `${id}-err` : undefined;
+  const common = { id, name, 'aria-invalid': Boolean(error), 'aria-describedby': describedBy, disabled: !f.editable };
+
+  let input: React.ReactNode;
+  switch (f.type) {
+    case 'checkbox':
+      return (
+        <div>
+          <input type="hidden" name={`cb:${f.apiName}`} value="1" />
+          <label className="inline-flex items-center gap-2 pt-5 text-sm">
+            <input type="checkbox" {...common} value="true" defaultChecked={value === true || value === 'true'} className="h-4 w-4 accent-[var(--el-primary)]" />
+            {f.label}
+          </label>
+          {error && <p id={`${id}-err`} className="mt-1 text-xs text-red-600">{error}</p>}
+        </div>
+      );
+    case 'textarea':
+    case 'longtext':
+    case 'richtext':
+      input = <textarea {...common} rows={f.settings.lines || (f.type === 'textarea' ? 2 : 4)} defaultValue={str} className={cls} />;
+      break;
+    case 'number':
+    case 'currency':
+    case 'percent':
+      input = (
+        <div className="relative">
+          {f.type === 'currency' && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">₹</span>}
+          <input {...common} type="number" inputMode="decimal" step={f.settings.scale ? 1 / 10 ** f.settings.scale : f.type === 'currency' ? '0.01' : 'any'} defaultValue={str} className={`${cls} tabular-nums ${f.type === 'currency' ? 'pl-7' : ''} ${f.type === 'percent' ? 'pr-8' : ''}`} />
+          {f.type === 'percent' && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted">%</span>}
+        </div>
+      );
+      break;
+    case 'date':
+      input = <input {...common} type="date" defaultValue={str.slice(0, 10)} className={cls} />;
+      break;
+    case 'datetime':
+      input = <input {...common} type="datetime-local" defaultValue={str ? toLocalInput(str) : ''} className={cls} />;
+      break;
+    case 'time':
+      input = <input {...common} type="time" defaultValue={str} className={cls} />;
+      break;
+    case 'email':
+      input = <input {...common} type="email" autoComplete="off" defaultValue={str} className={cls} />;
+      break;
+    case 'phone':
+      input = <input {...common} type="tel" inputMode="tel" placeholder="+91 98765 43210" defaultValue={str} className={cls} />;
+      break;
+    case 'url':
+      input = <input {...common} type="url" inputMode="url" placeholder="www.example.in" defaultValue={str} className={cls} />;
+      break;
+    case 'gstin':
+      input = <input {...common} maxLength={15} placeholder="27ABCDE1234F1Z5" defaultValue={str} className={`${cls} font-mono uppercase tracking-wide`} />;
+      break;
+    case 'pan':
+      input = <input {...common} maxLength={10} placeholder="ABCDE1234F" defaultValue={str} className={`${cls} font-mono uppercase tracking-wide`} />;
+      break;
+    case 'pincode':
+      input = <input {...common} inputMode="numeric" maxLength={6} pattern="[1-9][0-9]{5}" placeholder="400001" defaultValue={str} className={cls} />;
+      break;
+    case 'encrypted':
+      input = <input {...common} type="text" autoComplete="off" placeholder={str ? 'Leave as is to keep the saved value' : ''} defaultValue={str} className={`${cls} font-mono`} />;
+      break;
+    case 'picklist': {
+      let opts = (f.settings.values || []).filter((v) => v.isActive !== false || v.value === str);
+      if (f.settings.controllingField && f.settings.dependencies && controllingValue !== undefined) {
+        const allowed = f.settings.dependencies[controllingValue];
+        if (allowed) opts = opts.filter((o) => allowed.includes(o.value) || o.value === str);
+      }
+      input = (
+        <select {...common} defaultValue={str} className={cls} onChange={(e) => onChangeValue(e.target.value)}>
+          <option value="">--None--</option>
+          {opts.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label || o.value}
+            </option>
+          ))}
+        </select>
+      );
+      break;
+    }
+    case 'multipicklist':
+      input = <MultiSelect field={f} value={Array.isArray(value) ? (value as string[]) : str ? str.split(';') : []} invalid={Boolean(error)} />;
+      break;
+    case 'lookup':
+    case 'masterdetail':
+      input = <LookupInput field={f} value={str} refName={refName} invalid={Boolean(error)} />;
+      break;
+    case 'geolocation':
+      input = <GeoInput field={f} value={value as { lat?: number; lng?: number } | null} invalid={Boolean(error)} />;
+      break;
+    default:
+      input = <input {...common} type="text" maxLength={f.settings.length || 255} defaultValue={str} className={cls} />;
+  }
+
+  return (
+    <div>
+      <Label f={f} htmlFor={id} />
+      {input}
+      {error && (
+        <p id={`${id}-err`} className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** ISO → value for <input type="datetime-local"> in IST. */
+function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const ist = new Date(d.getTime() + 5.5 * 3600 * 1000);
+  return ist.toISOString().slice(0, 16);
+}
+
+function MultiSelect({ field: f, value, invalid }: { field: FormField; value: string[]; invalid: boolean }) {
+  const [sel, setSel] = useState<string[]>(value);
+  const [draft, setDraft] = useState('');
+  const opts = (f.settings.values || []).filter((v) => v.isActive !== false);
+  const free = opts.length === 0;
+  return (
+    <div className={`rounded-md border bg-white p-2 ${invalid ? 'border-red-400' : 'border-line'}`}>
+      <input type="hidden" name={`multi:${f.apiName}`} value="1" />
+      <input type="hidden" name={`f:${f.apiName}`} value="" />
+      {sel.map((v) => (
+        <input key={v} type="hidden" name={`f:${f.apiName}`} value={v} />
+      ))}
+      <div className="flex flex-wrap gap-1.5">
+        {sel.map((v) => (
+          <span key={v} className="inline-flex items-center gap-1 rounded-full bg-el-tint px-2 py-0.5 text-xs text-el-dark">
+            {v}
+            {f.editable && (
+              <button type="button" onClick={() => setSel(sel.filter((x) => x !== v))} aria-label={`Remove ${v}`}>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+        ))}
+      </div>
+      {f.editable &&
+        (free ? (
+          <input
+            id={`fld-${f.apiName}`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && draft.trim()) {
+                e.preventDefault();
+                if (!sel.includes(draft.trim())) setSel([...sel, draft.trim()]);
+                setDraft('');
+              }
+            }}
+            placeholder="Type and press Enter"
+            className="mt-1.5 w-full text-sm outline-none"
+          />
+        ) : (
+          <select
+            id={`fld-${f.apiName}`}
+            value=""
+            onChange={(e) => e.target.value && !sel.includes(e.target.value) && setSel([...sel, e.target.value])}
+            className="mt-1.5 w-full bg-transparent text-sm text-muted outline-none"
+          >
+            <option value="">+ Add…</option>
+            {opts
+              .filter((o) => !sel.includes(o.value))
+              .map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label || o.value}
+                </option>
+              ))}
+          </select>
+        ))}
+    </div>
+  );
+}
+
+function LookupInput({ field: f, value, refName, invalid }: { field: FormField; value: string; refName?: string; invalid: boolean }) {
+  const [selected, setSelected] = useState<{ id: string; name: string } | null>(value ? { id: value, name: refName || 'Selected record' } : null);
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState<{ id: string; name: string; sub?: string }[]>([]);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const r = await fetch(`/api/lookup?object=${encodeURIComponent(f.settings.referenceTo || '')}&q=${encodeURIComponent(q)}`);
+        setResults(r.ok ? await r.json() : []);
+      } finally {
+        setLoading(false);
+      }
+    }, 200);
+    return () => clearTimeout(t);
+  }, [q, open, f.settings.referenceTo]);
+
+  return (
+    <div className="relative">
+      <input type="hidden" name={`f:${f.apiName}`} value={selected?.id || ''} />
+      {selected ? (
+        <div className={`field-input flex items-center justify-between ${invalid ? '!border-red-400' : ''}`}>
+          <span className="truncate">{selected.name}</span>
+          {f.editable && (
+            <button type="button" onClick={() => setSelected(null)} className="text-gray-400 hover:text-ink" aria-label={`Clear ${f.label}`}>
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input
+            id={`fld-${f.apiName}`}
+            disabled={!f.editable}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setTimeout(() => setOpen(false), 150)}
+            placeholder={`Search ${f.label.toLowerCase()}…`}
+            autoComplete="off"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={`lk-${f.apiName}`}
+            className={`field-input pl-9 ${invalid ? '!border-red-400' : ''}`}
+          />
+        </div>
+      )}
+      {open && !selected && (
+        <ul id={`lk-${f.apiName}`} className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-line bg-white py-1 shadow-lg" role="listbox">
+          {loading && !results.length && <li className="px-3 py-2 text-sm text-muted">Searching…</li>}
+          {!loading && !results.length && <li className="px-3 py-2 text-sm text-muted">No matches</li>}
+          {results.map((r) => (
+            <li key={r.id}>
+              <button
+                type="button"
+                className="w-full px-3 py-2 text-left text-sm hover:bg-el-tint"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setSelected(r);
+                  setOpen(false);
+                  setQ('');
+                }}
+              >
+                <div>{r.name || '(no name)'}</div>
+                {r.sub && <div className="text-xs text-muted">{r.sub}</div>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function GeoInput({ field: f, value, invalid }: { field: FormField; value: { lat?: number; lng?: number } | null; invalid: boolean }) {
+  const [lat, setLat] = useState(value?.lat?.toString() || '');
+  const [lng, setLng] = useState(value?.lng?.toString() || '');
+  const json = lat || lng ? JSON.stringify({ lat, lng }) : '';
+  return (
+    <div>
+      <input type="hidden" name={`f:${f.apiName}`} value={json} />
+      <div className="grid grid-cols-2 gap-2">
+        <input id={`fld-${f.apiName}`} disabled={!f.editable} value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Latitude" inputMode="decimal" className={`field-input ${invalid ? '!border-red-400' : ''}`} />
+        <input disabled={!f.editable} value={lng} onChange={(e) => setLng(e.target.value)} placeholder="Longitude" inputMode="decimal" className={`field-input ${invalid ? '!border-red-400' : ''}`} aria-label={`${f.label} longitude`} />
+      </div>
+      {f.editable && typeof navigator !== 'undefined' && 'geolocation' in navigator && (
+        <button
+          type="button"
+          className="mt-1 text-xs text-el hover:underline"
+          onClick={() =>
+            navigator.geolocation.getCurrentPosition((p) => {
+              setLat(p.coords.latitude.toFixed(6));
+              setLng(p.coords.longitude.toFixed(6));
+            })
+          }
+        >
+          Use my current location
+        </button>
+      )}
+    </div>
+  );
+}
