@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+/*
+ * Vinnora design tokens. Each cloud sets --el-* (see src/lib/elements.ts); components use these so
+ * the same screens take on Agni, Jal, Vayu, Prithvi or Akash colours.
+ */
+:root {
+  --el-primary: #334155;
+  --el-dark: #0f172a;
+  --el-tint: #f1f5f9;
+  --el-gradient: linear-gradient(135deg, #0f172a 0%, #334155 60%, #64748b 100%);
+  --surface: #f6f7f9;
+  --card: #ffffff;
+  --line: #e5e7eb;
+  --ink: #1f2937;
+  --muted: #6b7280;
+}
+
+@theme inline {
+  --color-el: var(--el-primary);
+  --color-el-dark: var(--el-dark);
+  --color-el-tint: var(--el-tint);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --font-sans: var(--font-sans-face), ui-sans-serif, system-ui, sans-serif;
+}
+
+html,
+body {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+@utility bg-el-gradient {
+  background: var(--el-gradient);
+}
+
+/* Inputs share one look across forms. */
+@utility field-input {
+  @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm text-ink outline-none transition;
+  @apply focus:border-el focus:ring-2 focus:ring-el/20 disabled:bg-gray-50 disabled:text-muted;
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-60;
+}
+@utility btn-primary {
+  @apply btn bg-el text-white hover:brightness-110;
+}
+@utility btn-secondary {
+  @apply btn border border-line bg-white text-ink hover:bg-gray-50;
+}
+@utility btn-ghost {
+  @apply btn text-el hover:bg-el-tint;
+}
+@utility btn-danger {
+  @apply btn border border-red-200 bg-white text-red-600 hover:bg-red-50;
+}
+
+@utility card {
+  @apply rounded-xl border border-line bg-card;
+}
