@@ -2,26 +2,54 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { ChevronLeft } from 'lucide-react';
 
 const ITEMS = [
   { label: 'Details', path: '' },
   { label: 'Fields & Relationships', path: '/fields' },
   { label: 'Page Layouts', path: '/layouts' },
   { label: 'Record Types', path: '/record-types' },
-  { label: 'Validation Rules', path: '/validation-rules' },
+  { label: 'Alert Rules', path: '/alert-rules' },
+  { label: 'Automations', path: '/automations' },
 ];
 
-export function ObjectSubNav({ base }: { base: string }) {
+/** Where the user is inside an object's settings: the section, and whether it's one item's page. */
+function useLocation(base: string) {
   const pathname = usePathname();
+  const segs = pathname.slice(base.length).split('/').filter(Boolean);
+  const section = ITEMS.find((i) => i.path === (segs[0] ? `/${segs[0]}` : '')) ?? ITEMS[0];
+  return { section, isItem: segs.length >= 2 };
+}
+
+/** "← Object Manager" on section pages; "← Page Layouts" (etc.) on one item's page. */
+export function ObjectBackLink({ base }: { base: string }) {
+  const { section, isItem } = useLocation(base);
+  const href = isItem ? base + section.path : '/setup/objects';
   return (
-    <nav className="card h-fit p-2" aria-label="Object settings">
-      <ul className="flex gap-1 overflow-x-auto lg:flex-col">
+    <Link href={href} className="inline-flex items-center gap-1 text-sm text-el hover:underline">
+      <ChevronLeft className="h-4 w-4" /> {isItem ? section.label : 'Object Manager'}
+    </Link>
+  );
+}
+
+/** Section tabs across the page; hidden on one item's page so it gets the whole canvas. */
+export function ObjectTabs({ base }: { base: string }) {
+  const { section, isItem } = useLocation(base);
+  if (isItem) return null;
+  return (
+    <nav className="-mb-px overflow-x-auto border-b border-line" aria-label="Object settings">
+      <ul className="flex gap-1">
         {ITEMS.map((i) => {
-          const href = base + i.path;
-          const active = i.path ? pathname.startsWith(href) : pathname === base;
+          const active = i === section;
           return (
             <li key={i.label}>
-              <Link href={href} className={`block whitespace-nowrap rounded-md px-3 py-2 text-sm ${active ? 'bg-el-tint font-medium text-el-dark' : 'text-gray-700 hover:bg-gray-50'}`}>
+              <Link
+                href={base + i.path}
+                aria-current={active ? 'page' : undefined}
+                className={`block whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition ${
+                  active ? 'border-[var(--el-primary)] font-medium text-el-dark' : 'border-transparent text-gray-600 hover:border-gray-300 hover:text-ink'
+                }`}
+              >
                 {i.label}
               </Link>
             </li>

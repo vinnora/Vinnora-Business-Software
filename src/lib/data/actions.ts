@@ -1,12 +1,25 @@
 'use server';
 
+import { and, eq, inArray } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth/current';
-import { deleteRecord, RecordError, saveRecord } from './records';
+import { getDb } from '@/lib/db';
+import { validationRules } from '@/lib/db/schema';
+import { deleteRecord, RecordError, saveRecord, type SaveMessage } from './records';
 
-export type SaveState = { error?: string; fieldErrors?: Record<string, string>; values?: Record<string, unknown> } | undefined;
+export type SaveState = { error?: string; fieldErrors?: Record<string, string>; messages?: SaveMessage[]; values?: Record<string, unknown> } | undefined;
 
 const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+
+/** Add ?notice=<rule ids> so the next page shows the success messages. */
+function withNotices(url: string, notices: string[]) {
+  if (!notices.length) return url;
+  const [path, query = ''] = url.split('?');
+  const qs = new URLSearchParams(query);
+  qs.set('notice', notices.join(','));
+  return `${path}?${qs}`;
+}
 
 /**
  * Save from the record form. The form posts every field as `f:<apiName>`; multi-select values repeat.
@@ -31,17 +44,30 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
   // Unticked checkboxes are absent from the form data.
   for (const key of form.keys()) if (key.startsWith('cb:')) input[key.slice(3)] = form.has(`f:${key.slice(3)}`);
 
-  let savedId: string;
+  let saved: { id: string; notices: string[] };
   try {
-    savedId = await saveRecord(cu, object, id, input);
+    saved = await saveRecord(cu, object, id, input);
   } catch (e) {
-    if (e instanceof RecordError) return { error: e.message, fieldErrors: e.fieldErrors, values: input };
+    if (e instanceof RecordError) return { error: e.message, fieldErrors: e.fieldErrors, messages: e.messages, values: input };
     throw e;
   }
   const returnTo = String(form.get('returnTo') || '');
-  if (form.get('saveAndNew')) redirect(`/app/${app}/${object}/new${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`);
-  if (returnTo.startsWith(`/app/${app}/`)) redirect(returnTo);
-  redirect(`/app/${app}/${object}/${savedId}`);
+  if (form.get('saveAndNew')) redirect(withNotices(`/app/${app}/${object}/new${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`, saved.notices));
+  if (returnTo.startsWith(`/app/${app}/`)) redirect(withNotices(returnTo, saved.notices));
+  redirect(withNotices(`/app/${app}/${object}/${saved.id}`, saved.notices));
+}
+
+/** Success messages for the ids in ?notice=, limited to the user's workspace. */
+export async function getSaveNotices(ids: string[]): Promise<{ id: string; text: string; display: 'banner' | 'toast' }[]> {
+  const cu = await requireUser();
+  const valid = ids.filter((i) => UUID_RE.test(i)).slice(0, 10);
+  if (!valid.length) return [];
+  const db = await getDb();
+  const rows = await db
+    .select({ id: validationRules.id, text: validationRules.errorMessage, display: validationRules.display })
+    .from(validationRules)
+    .where(and(eq(validationRules.orgId, cu.org.id), eq(validationRules.messageType, 'success'), inArray(validationRules.id, valid)));
+  return rows.map((r) => ({ id: r.id, text: r.text, display: r.display === 'toast' ? 'toast' : 'banner' }));
 }
 
 export async function deleteRecordAction(form: FormData) {

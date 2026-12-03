@@ -1,9 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useEffect, useRef, useState } from 'react';
+import { startTransition, useActionState, useEffect, useRef, useState } from 'react';
 import { Info, Search, X } from 'lucide-react';
+import { focusField, MessageBar, Toasts, type MessageItem, type ToastItem } from '@/components/ui/messages';
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
+import type { SaveMessage } from '@/lib/data/records';
 
 export interface FormField {
   apiName: string;
@@ -59,23 +61,56 @@ export function RecordForm({
   // Values of controlling dropdowns, so dependent dropdowns can filter as the user changes them.
   const [live, setLive] = useState<Record<string, string>>({});
   const errorRef = useRef<HTMLDivElement>(null);
+
+  // Error messages: alert rules choose a bar pinned at the top or a toast; other errors use the bar.
+  const labelOf = new Map(sections.flatMap((s) => s.fields.flat()).map((f) => [f.apiName, f.label]));
+  const messages: SaveMessage[] = state?.messages?.length ? state.messages : state?.error ? [{ text: state.error, display: 'banner' }] : [];
+  const barItems: MessageItem[] = messages
+    .filter((m) => m.display === 'banner')
+    .map((m, i) => ({ id: String(i), text: m.text, field: m.field && labelOf.has(m.field) ? m.field : undefined, fieldLabel: m.field ? labelOf.get(m.field) : undefined }));
+  // Toasts come from the latest save attempt; closing one only hides it for that attempt.
+  const [dismissed, setDismissed] = useState<{ for: SaveState; ids: string[] }>({ for: undefined, ids: [] });
+  const hidden = dismissed.for === state ? dismissed.ids : [];
+  const toasts: ToastItem[] = messages
+    .map((m, i) => ({ m, id: String(i) }))
+    .filter(({ m, id }) => m.display === 'toast' && !hidden.includes(id))
+    .map(({ m, id }) => ({ id, text: m.text, tone: 'error', field: m.field, fieldLabel: m.field ? labelOf.get(m.field) : undefined }));
+  const closeToast = (tid: string) => setDismissed((d) => ({ for: state, ids: [...(d.for === state ? d.ids : []), tid] }));
+
   useEffect(() => {
-    if (state?.error) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!state?.error) return;
+    // Bring the message bar into view; with only toasts, jump to the first highlighted field.
+    if (errorRef.current) errorRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else {
+      const first = Object.keys(state.fieldErrors || {})[0];
+      if (first) focusField(first);
+    }
   }, [state]);
 
   return (
-    <form action={action} className="space-y-5" noValidate>
+    <form
+      // Submit through onSubmit rather than `action`, so React doesn't reset the form after a failed
+      // save (a reset would clear dropdowns the user had already chosen).
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+        startTransition(() => action(fd));
+      }}
+      className="space-y-5"
+      noValidate
+    >
       <input type="hidden" name="app" value={app} />
       <input type="hidden" name="object" value={object} />
       <input type="hidden" name="id" value={id || ''} />
       {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
       {recordTypeId && <input type="hidden" name="recordTypeId" value={recordTypeId} />}
 
-      {state?.error && (
-        <div ref={errorRef} role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <strong className="font-semibold">Couldn&apos;t save.</strong> {state.error}
+      {barItems.length > 0 && (
+        <div ref={errorRef} className="sticky top-2 z-30 scroll-mt-4">
+          <MessageBar tone="error" title="Couldn't save" items={barItems} />
         </div>
       )}
+      <Toasts items={toasts} onClose={closeToast} />
 
       {sections.map((s) => (
         <section key={s.id} className="card overflow-hidden">

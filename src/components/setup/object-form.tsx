@@ -10,11 +10,11 @@ export interface ObjectFormValues extends ObjectInput {
   isCustom?: boolean;
 }
 
-export function ObjectForm({ initial, apps }: { initial?: ObjectFormValues; apps: { apiName: string; label: string }[] }) {
+export function ObjectForm({ initial, apps, preselectApp }: { initial?: ObjectFormValues; apps: { apiName: string; label: string }[]; preselectApp?: string }) {
   const router = useRouter();
   const editing = Boolean(initial?.apiName);
   const [v, setV] = useState<ObjectFormValues>(
-    initial || { label: '', pluralLabel: '', nameFieldLabel: '', nameFieldType: 'text', autoNumberFormat: '', icon: 'box', defaultSharing: 'readwrite', allowActivities: true, allowReports: true, allowSearch: true, trackHistory: false, addToApps: [] },
+    initial || { label: '', pluralLabel: '', nameFieldLabel: '', nameFieldType: 'text', autoNumberFormat: '', icon: 'box', defaultSharing: 'readwrite', allowActivities: true, allowReports: true, allowSearch: true, trackHistory: false, addToApps: preselectApp && apps.some((a) => a.apiName === preselectApp) ? [preselectApp] : [] },
   );
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);

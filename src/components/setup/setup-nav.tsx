@@ -11,8 +11,7 @@ const GROUPS: { title: string; items: { label: string; href: string; keywords?: 
   {
     title: 'Objects and Fields',
     items: [
-      { label: 'Object Manager', href: '/setup/objects', keywords: 'fields layouts record types validation rules dropdown picklist custom object' },
-      { label: 'New Custom Object', href: '/setup/objects/new', keywords: 'create object' },
+      { label: 'Object Manager', href: '/setup/objects', keywords: 'fields layouts record types alert rules validation rules error success message toast dropdown picklist custom object new create automations automation workflow email whatsapp follow-up assign' },
     ],
   },
 ];
@@ -35,7 +34,7 @@ export function SetupNav() {
             <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">{g.title}</div>
             <ul>
               {items.map((i) => {
-                const active = i.href === '/setup' ? pathname === '/setup' : pathname === i.href || (i.href === '/setup/objects' && pathname.startsWith('/setup/objects/') && pathname !== '/setup/objects/new');
+                const active = i.href === '/setup' ? pathname === '/setup' : pathname === i.href || (i.href === '/setup/objects' && pathname.startsWith('/setup/objects/'));
                 return (
                   <li key={i.href}>
                     <Link href={i.href} className={`block rounded-md px-2 py-1.5 text-sm ${active ? 'bg-el-tint font-medium text-el-dark' : 'text-gray-700 hover:bg-gray-50'}`}>

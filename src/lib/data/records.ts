@@ -5,6 +5,7 @@
  */
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
+import { runAutomations } from '@/lib/automation/engine';
 import { getDb } from '@/lib/db';
 import { fields as fieldsTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
 import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engine';
@@ -18,11 +19,21 @@ import { coerceValue, FieldValueError, formatAutoNumber, isBlank } from './value
 type CU = NonNullable<CurrentUser>;
 type Row = typeof records.$inferSelect;
 
+/** A message shown when saving: pinned at the top of the page (banner) or as a pop-up (toast). */
+export interface SaveMessage {
+  text: string;
+  display: 'banner' | 'toast';
+  /** Field highlighted for this message, if any. */
+  field?: string;
+}
+
 export class RecordError extends Error {
   constructor(
     message: string,
     public status = 400,
     public fieldErrors: Record<string, string> = {},
+    /** Alert-rule messages; when empty the form shows `message`. */
+    public messages: SaveMessage[] = [],
   ) {
     super(message);
   }
@@ -101,6 +112,11 @@ function makeGetter(obj: ObjectDef, values: Record<string, unknown>, globals: Re
     return raw === undefined ? null : (raw as Value);
   };
   return get;
+}
+
+/** Value getter over a record's values, including formula fields and $Org/$User globals. */
+export function recordGetter(cu: CU, obj: ObjectDef, values: Record<string, unknown>) {
+  return makeGetter(obj, values, orgGlobals(cu));
 }
 
 /** Totals (roll-ups) for many parents at once: { parentId: { fieldApiName: value } }. */
@@ -374,27 +390,36 @@ async function nextAutoNumber(objectId: string, field: FieldDef | null): Promise
   return Number((r.s as { nextNumber?: number }).nextNumber) - 1;
 }
 
-async function runValidationRules(cu: CU, obj: ObjectDef, values: Record<string, unknown>, prior: Record<string, unknown> | null) {
+/** Active alert rules of one type whose condition is TRUE for these values. */
+async function matchingAlertRules(cu: CU, obj: ObjectDef, type: 'error' | 'success', values: Record<string, unknown>, prior: Record<string, unknown> | null) {
   const db = await getDb();
-  const rules = await db.select().from(validationRules).where(and(eq(validationRules.objectId, obj.id), eq(validationRules.isActive, true)));
-  if (!rules.length) return;
+  const rules = await db
+    .select()
+    .from(validationRules)
+    .where(and(eq(validationRules.objectId, obj.id), eq(validationRules.isActive, true), eq(validationRules.messageType, type)));
+  if (!rules.length) return [];
   const get = makeGetter(obj, values, orgGlobals(cu));
-  const fieldErrors: Record<string, string> = {};
-  const general: string[] = [];
-  for (const r of rules) {
-    let invalid = false;
+  return rules.filter((r) => {
     try {
-      invalid = Boolean(evaluate(compile(r.formula), { get, prior: prior ? (n) => (prior[n] as Value) ?? null : undefined, isNew: !prior }));
+      return Boolean(evaluate(compile(r.formula), { get, prior: prior ? (n) => (prior[n] as Value) ?? null : undefined, isNew: !prior }));
     } catch (e) {
-      if (e instanceof FormulaError) continue; // a broken rule never blocks saves; Settings shows the error
+      if (e instanceof FormulaError) return false; // a broken rule never blocks saves; Settings shows the error
       throw e;
     }
-    if (invalid) {
-      if (r.errorField && obj.byApi[r.errorField]) fieldErrors[r.errorField] = r.errorMessage;
-      else general.push(r.errorMessage);
-    }
-  }
-  if (general.length || Object.keys(fieldErrors).length) throw new RecordError(general[0] || 'Please fix the highlighted fields', 400, fieldErrors);
+  });
+}
+
+/** Error alert rules: every message shows at the top of the page and its field is highlighted in red. */
+async function runValidationRules(cu: CU, obj: ObjectDef, values: Record<string, unknown>, prior: Record<string, unknown> | null) {
+  const failed = await matchingAlertRules(cu, obj, 'error', values, prior);
+  if (!failed.length) return;
+  const fieldErrors: Record<string, string> = {};
+  const messages: SaveMessage[] = failed.map((r) => {
+    const field = r.errorField && obj.byApi[r.errorField] ? r.errorField : undefined;
+    if (field) fieldErrors[field] ||= r.errorMessage;
+    return { text: r.errorMessage, display: r.display === 'toast' ? 'toast' : 'banner', ...(field ? { field } : {}) };
+  });
+  throw new RecordError(failed[0].errorMessage, 400, fieldErrors, messages);
 }
 
 /**
@@ -524,15 +549,22 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
   }
 
   const ownerId = typeof next.ownerId === 'string' ? next.ownerId : cu.user.id;
+  let savedId: string;
   if (existing) {
     await db.update(records).set({ name, data, ownerId, updatedById: cu.user.id, updatedAt: new Date() }).where(eq(records.id, existing.id));
-    return existing.id;
+    savedId = existing.id;
+  } else {
+    const [created] = await db
+      .insert(records)
+      .values({ orgId: cu.org.id, objectId: obj.id, name, data, ownerId, recordTypeId, createdById: cu.user.id, updatedById: cu.user.id })
+      .returning({ id: records.id });
+    savedId = created.id;
   }
-  const [created] = await db
-    .insert(records)
-    .values({ orgId: cu.org.id, objectId: obj.id, name, data, ownerId, recordTypeId, createdById: cu.user.id, updatedById: cu.user.id })
-    .returning({ id: records.id });
-  return created.id;
+  const saved = { ...next, ...data, name, ownerId, recordTypeId };
+  await runAutomations(cu, obj, savedId, saved, before);
+  // Success alert rules: ids of the messages to show on the next page.
+  const notices = (await matchingAlertRules(cu, obj, 'success', saved, before)).map((r) => r.id);
+  return { id: savedId, notices };
 }
 
 /** Move to the recycle bin. Children on a Parent Link go with the parent. */

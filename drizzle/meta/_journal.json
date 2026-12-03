@@ -8,6 +8,27 @@
       "when": 1796054922397,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796321279853,
+      "tag": "0001_automations",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796322862354,
+      "tag": "0002_settings_updated_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796323335848,
+      "tag": "0003_alert_rules",
+      "breakpoints": true
     }
   ]
 }

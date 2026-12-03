@@ -1,9 +1,7 @@
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
-import { ChevronLeft } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
-import { ObjectSubNav } from '@/components/setup/object-subnav';
+import { ObjectBackLink, ObjectTabs } from '@/components/setup/object-subnav';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { elementOf } from '@/lib/elements';
 import { describeObject } from '@/lib/metadata/describe';
@@ -16,6 +14,7 @@ export default function ObjectSetupLayout({ children, params }: LayoutProps<'/se
   );
 }
 
+/** Object header with a back link and section tabs; the page uses the full width below. */
 async function Frame({ children, params }: { children: React.ReactNode; params: Promise<{ object: string }> }) {
   const { object } = await params;
   if (object === 'new') return <>{children}</>;
@@ -23,26 +22,25 @@ async function Frame({ children, params }: { children: React.ReactNode; params: 
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const el = elementOf(obj.element);
+  const base = `/setup/objects/${obj.apiName}`;
   return (
     <div className="space-y-4">
-      <Link href="/setup/objects" className="inline-flex items-center gap-1 text-sm text-el hover:underline">
-        <ChevronLeft className="h-4 w-4" /> Object Manager
-      </Link>
-      <div className="flex items-center gap-3">
-        <span className="grid h-10 w-10 place-items-center rounded-lg text-white" style={{ background: el.primary }}>
-          <ObjectIcon name={obj.icon} className="h-5 w-5" />
-        </span>
-        <div>
-          <h1 className="text-xl font-semibold">{obj.label}</h1>
-          <p className="font-mono text-xs text-muted">
-            {obj.apiName} · {obj.isCustom ? 'Custom object' : 'Standard object'}
-          </p>
+      <div className="space-y-3">
+        <ObjectBackLink base={base} />
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-lg text-white" style={{ background: el.primary }}>
+            <ObjectIcon name={obj.icon} className="h-5 w-5" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold">{obj.label}</h1>
+            <p className="font-mono text-xs text-muted">
+              {obj.apiName} · {obj.isCustom ? 'Custom object' : 'Standard object'}
+            </p>
+          </div>
         </div>
+        <ObjectTabs base={base} />
       </div>
-      <div className="grid gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
-        <ObjectSubNav base={`/setup/objects/${obj.apiName}`} />
-        <div className="min-w-0">{children}</div>
-      </div>
+      <div className="min-w-0">{children}</div>
     </div>
   );
 }

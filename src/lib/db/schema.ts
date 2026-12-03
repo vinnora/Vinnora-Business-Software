@@ -179,6 +179,7 @@ export const recordTypes = pgTable(
     /** { [picklistFieldApiName]: allowedValues[] } — dropdown values available for this record type. */
     picklistValues: jsonb('picklist_values').$type<Record<string, string[]>>().notNull().default({}),
     createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('record_types_object_api').on(t.objectId, t.apiName)],
 );
@@ -246,13 +247,66 @@ export const validationRules = pgTable('validation_rules', {
   name: text('name').notNull(),
   description: text('description'),
   isActive: boolean('is_active').notNull().default(true),
-  /** Formula that returns TRUE when the record is INVALID. */
+  /**
+   * Alert rules ("validation rules" internally). error: the formula is TRUE when the record is wrong
+   * and the save is stopped. success: the formula is TRUE when the message should show after saving.
+   */
+  messageType: text('message_type').notNull().default('error'),
+  /** banner (pinned at the top of the page) | toast (pop-up). */
+  display: text('display').notNull().default('banner'),
   formula: text('formula').notNull(),
   errorMessage: text('error_message').notNull(),
-  /** Field the error is shown next to; null = top of the page. */
+  /** Errors only: field highlighted in red (the message always shows at the top too). */
   errorField: text('error_field'),
   createdAt: createdAt(),
+  updatedAt: updatedAt(),
 });
+
+/**
+ * Simple automations: when a record is created/edited (and optional conditions match), run a short
+ * list of actions from a fixed menu (email, WhatsApp, update a field, follow-up, assign owner).
+ */
+export const automations = pgTable(
+  'automations',
+  {
+    id: id(),
+    orgId: orgId(),
+    objectId: uuid('object_id')
+      .notNull()
+      .references(() => objects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    /** created | updated | createdOrUpdated */
+    trigger: text('trigger').notNull().default('created'),
+    /** All must match. */
+    conditions: jsonb('conditions').$type<FilterCondition[]>().notNull().default([]),
+    /** On edits: run only when the record starts matching the conditions (not on every edit). */
+    onlyWhenNewlyMet: boolean('only_when_newly_met').notNull().default(true),
+    actions: jsonb('actions').$type<AutomationAction[]>().notNull().default([]),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('automations_object').on(t.objectId, t.isActive)],
+);
+
+/** One row per automation run, so admins can see what was sent or changed. */
+export const automationRuns = pgTable(
+  'automation_runs',
+  {
+    id: id(),
+    orgId: orgId(),
+    automationId: uuid('automation_id')
+      .notNull()
+      .references(() => automations.id, { onDelete: 'cascade' }),
+    recordId: uuid('record_id'),
+    recordName: text('record_name'),
+    /** success | partial | failed */
+    status: text('status').notNull(),
+    steps: jsonb('steps').$type<AutomationStepResult[]>().notNull().default([]),
+    createdAt: createdAt(),
+  },
+  (t) => [index('automation_runs_automation').on(t.automationId, t.createdAt)],
+);
 
 /* ------------------------------------------------------------------ */
 /* Data                                                                */
@@ -361,6 +415,44 @@ export interface LayoutDefinition {
   /** Per-field behaviour on this layout. */
   readOnly?: string[];
   required?: string[];
+}
+
+/**
+ * A field "path" is a field api name on the record (`email`) or one hop through a Link field
+ * (`customer.email`, `ownerId.email`).
+ */
+export type AutomationAction =
+  | {
+      type: 'email';
+      /** Sender name shown to the recipient; replies go to that person. */
+      from: 'owner' | 'currentUser' | 'company';
+      /** Email field paths, e.g. ["email", "contact.email", "ownerId.email"]. */
+      to: string[];
+      /** Extra fixed addresses, comma separated. */
+      otherTo?: string;
+      subject: string;
+      body: string;
+    }
+  | { type: 'whatsapp'; to: string; message: string }
+  | {
+      type: 'updateField';
+      /** "this" or a Link field api name on this record (update the linked record). */
+      target: string;
+      field: string;
+      mode: 'value' | 'copy' | 'today' | 'blank';
+      value?: string;
+      /** copy: field path on this record to copy from. */
+      source?: string;
+      /** today: days to add. */
+      days?: number;
+    }
+  | { type: 'followUp'; subject: string; dueInDays: number; assignTo: string; priority: string }
+  | { type: 'assignOwner'; userId: string };
+
+export interface AutomationStepResult {
+  action: AutomationAction['type'];
+  status: 'done' | 'skipped' | 'failed';
+  message: string;
 }
 
 export interface FilterCondition {

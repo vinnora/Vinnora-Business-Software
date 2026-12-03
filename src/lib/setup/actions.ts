@@ -449,7 +449,7 @@ export async function deleteField(objectApi: string, fieldApi: string): Promise<
     const rules = await db.select().from(validationRules).where(eq(validationRules.objectId, obj.id));
     for (const r of rules) {
       try {
-        if (referencedFields(compile(r.formula)).has(fieldApi)) users.push(`validation rule ${r.name}`);
+        if (referencedFields(compile(r.formula)).has(fieldApi)) users.push(`alert rule ${r.name}`);
       } catch {
         /* broken rule: ignore */
       }
@@ -617,7 +617,7 @@ export async function saveRecordType(objectApi: string, id: string | null, input
       if (id) {
         const [row] = await tx
           .update(recordTypes)
-          .set({ label, description: clean(input.description, 500) || null, isActive: input.isActive, isDefault: input.isDefault && input.isActive, picklistValues: pv })
+          .set({ label, description: clean(input.description, 500) || null, isActive: input.isActive, isDefault: input.isDefault && input.isActive, picklistValues: pv, updatedAt: new Date() })
           .where(and(eq(recordTypes.id, id), eq(recordTypes.objectId, obj.id)))
           .returning({ id: recordTypes.id });
         if (!row) throw new SetupError('Record type not found');
@@ -644,8 +644,13 @@ export interface ValidationRuleInput {
   name: string;
   description?: string;
   isActive: boolean;
+  /** error: stops the save; success: shown after saving. */
+  messageType: 'error' | 'success';
+  /** banner: pinned at the top of the page; toast: pop-up. */
+  display: 'banner' | 'toast';
   formula: string;
   errorMessage: string;
+  /** Errors only: field to highlight in red. */
   errorField?: string | null;
 }
 
@@ -657,15 +662,17 @@ export async function saveValidationRule(objectApi: string, id: string | null, i
     const errorMessage = clean(input.errorMessage, 255);
     const formula = clean(input.formula, 4000);
     if (!name) throw new SetupError('Name the rule');
-    if (!formula) throw new SetupError('Enter the condition that makes a record invalid');
-    if (!errorMessage) throw new SetupError('Enter the error message users will see');
+    const messageType = input.messageType === 'success' ? 'success' : 'error';
+    const display = input.display === 'toast' ? 'toast' : 'banner';
+    if (!formula) throw new SetupError(messageType === 'error' ? 'Enter the condition that makes a record wrong' : 'Enter the condition for showing the message');
+    if (!errorMessage) throw new SetupError('Enter the message users will see');
     const missing = [...referencedFields(compile(formula))].filter((r) => !r.startsWith('$') && !obj.byApi[r]);
     if (missing.length) throw new SetupError(`Unknown field${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`);
-    const errorField = input.errorField && obj.byApi[input.errorField] ? input.errorField : null;
-    const values = { name, description: clean(input.description, 1000) || null, isActive: input.isActive, formula, errorMessage, errorField };
+    const errorField = messageType === 'error' && input.errorField && obj.byApi[input.errorField] ? input.errorField : null;
+    const values = { name, description: clean(input.description, 1000) || null, isActive: input.isActive, messageType, display, formula, errorMessage, errorField };
     const db = await getDb();
     if (id) {
-      const [row] = await db.update(validationRules).set(values).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id))).returning({ id: validationRules.id });
+      const [row] = await db.update(validationRules).set({ ...values, updatedAt: new Date() }).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id))).returning({ id: validationRules.id });
       if (!row) throw new SetupError('Rule not found');
       revalidateObject(objectApi);
       return { id: row.id };

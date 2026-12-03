@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { LayoutGrid, Settings } from 'lucide-react';
 import { ElementIcon } from '@/components/icons';
 import { UserMenu } from '@/components/user-menu';
+import { SaveNotices } from '@/components/records/save-notices';
 import { AppTabs } from '@/components/shell/app-tabs';
 import { GlobalSearch } from '@/components/shell/global-search';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
@@ -70,7 +71,12 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
         </div>
       </header>
       <AppTabs tabs={tabs} />
-      <main className="px-4 py-5 sm:px-6">{children}</main>
+      <main className="px-4 py-5 sm:px-6">
+        <Suspense>
+          <SaveNotices />
+        </Suspense>
+        {children}
+      </main>
     </div>
   );
 }
