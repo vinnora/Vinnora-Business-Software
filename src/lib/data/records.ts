@@ -1,0 +1,639 @@
+/**
+ * Record service: every create / read / update / delete for every object goes through here, so
+ * permissions, sharing, field rules, auto numbers, validation rules and calculated fields apply the
+ * same way to standard and custom objects. Server-only.
+ */
+import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import type { CurrentUser } from '@/lib/auth/current';
+import { runAutomations } from '@/lib/automation/engine';
+import { getDb } from '@/lib/db';
+import { fields as fieldsTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
+import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engine';
+import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
+import { isComputed, isRelationship } from '@/lib/metadata/field-types';
+import { stateCodeOf, STATES } from '@/lib/india';
+import { fieldAccess, objectAccess, recordAccess } from './access';
+import { decryptValue, maskValue } from './crypto';
+import { coerceValue, FieldValueError, formatAutoNumber, isBlank } from './values';
+
+type CU = NonNullable<CurrentUser>;
+type Row = typeof records.$inferSelect;
+
+/** A message shown when saving: pinned at the top of the page (banner) or as a pop-up (toast). */
+export interface SaveMessage {
+  text: string;
+  display: 'banner' | 'toast';
+  /** Field highlighted for this message, if any. */
+  field?: string;
+}
+
+export class RecordError extends Error {
+  constructor(
+    message: string,
+    public status = 400,
+    public fieldErrors: Record<string, string> = {},
+    /** Alert-rule messages; when empty the form shows `message`. */
+    public messages: SaveMessage[] = [],
+  ) {
+    super(message);
+  }
+}
+
+/** A record as pages see it: flat values (system columns + data), calculated fields and display names. */
+export interface RecordView {
+  id: string;
+  objectApiName: string;
+  values: Record<string, unknown>;
+  /** Display name for each Link field value: { fieldApiName: "Name" }. */
+  refNames: Record<string, string>;
+  access: { read: boolean; edit: boolean; delete: boolean };
+}
+
+const SYSTEM_COLUMNS = ['name', 'ownerId', 'createdById', 'createdAt', 'updatedById', 'updatedAt', 'recordTypeId'] as const;
+
+function flatten(r: Row): Record<string, unknown> {
+  return {
+    ...r.data,
+    name: r.name,
+    ownerId: r.ownerId,
+    createdById: r.createdById,
+    createdAt: r.createdAt?.toISOString(),
+    updatedById: r.updatedById,
+    updatedAt: r.updatedAt?.toISOString(),
+    recordTypeId: r.recordTypeId,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Calculated fields                                                   */
+/* ------------------------------------------------------------------ */
+
+function orgGlobals(cu: CU): Record<string, Value> {
+  const stateName = STATES.find((s) => s.code === cu.org.stateCode)?.name ?? null;
+  return {
+    '$Org.State': stateName,
+    '$Org.StateCode': cu.org.stateCode,
+    '$Org.Name': cu.org.name,
+    '$Org.GSTIN': cu.org.gstin,
+    '$User.Id': cu.user.id,
+    '$User.Name': cu.user.name,
+    '$User.Email': cu.user.email,
+    '$Profile.Name': cu.profile?.name ?? null,
+  };
+}
+
+/** Value getter that evaluates formula fields on demand (with cycle protection). */
+function makeGetter(obj: ObjectDef, values: Record<string, unknown>, globals: Record<string, Value>) {
+  const memo = new Map<string, Value>();
+  const busy = new Set<string>();
+  const get = (name: string): Value | undefined => {
+    if (name.startsWith('$')) return globals[name] ?? null;
+    const f = obj.byApi[name];
+    if (f?.type === 'formula' && f.settings.formula) {
+      if (memo.has(name)) return memo.get(name)!;
+      if (busy.has(name)) return null;
+      busy.add(name);
+      let v: Value = null;
+      try {
+        v = evaluate(compile(f.settings.formula), { get });
+        if (typeof v === 'number' && !Number.isFinite(v)) v = null;
+        if (typeof v === 'number' && (f.settings.returnType === 'currency' || f.settings.scale !== undefined)) {
+          const p = 10 ** (f.settings.scale ?? 2);
+          v = Math.round(v * p) / p;
+        }
+      } catch {
+        v = null;
+      }
+      busy.delete(name);
+      memo.set(name, v);
+      return v;
+    }
+    const raw = values[name];
+    return raw === undefined ? null : (raw as Value);
+  };
+  return get;
+}
+
+/** Value getter over a record's values, including formula fields and $Org/$User globals. */
+export function recordGetter(cu: CU, obj: ObjectDef, values: Record<string, unknown>) {
+  return makeGetter(obj, values, orgGlobals(cu));
+}
+
+/** Totals (roll-ups) for many parents at once: { parentId: { fieldApiName: value } }. */
+async function computeRollups(cu: CU, obj: ObjectDef, parentIds: string[]): Promise<Map<string, Record<string, number | null>>> {
+  const out = new Map<string, Record<string, number | null>>();
+  const rollups = obj.fields.filter((f) => f.type === 'rollup' && f.settings.rollup);
+  if (!rollups.length || !parentIds.length) return out;
+  const db = await getDb();
+  const globals = orgGlobals(cu);
+
+  const byChild = new Map<string, FieldDef[]>();
+  for (const f of rollups) byChild.set(f.settings.rollup!.childObject, [...(byChild.get(f.settings.rollup!.childObject) || []), f]);
+
+  for (const [childApi, fieldsForChild] of byChild) {
+    const child = await describeObject(cu.org.id, childApi);
+    if (!child) continue;
+    const relFields = [...new Set(fieldsForChild.map((f) => f.settings.rollup!.relationshipField))];
+    const conds = relFields.map((rf) => inArray(sql`${records.data}->>${rf}`, parentIds));
+    const rows = await db
+      .select()
+      .from(records)
+      .where(and(eq(records.orgId, cu.org.id), eq(records.objectId, child.id), eq(records.isDeleted, false), conds.length === 1 ? conds[0] : or(...conds)));
+
+    for (const row of rows) {
+      const values = flatten(row);
+      const get = makeGetter(child, values, globals);
+      for (const f of fieldsForChild) {
+        const r = f.settings.rollup!;
+        const parentId = String(values[r.relationshipField] ?? '');
+        if (!parentId) continue;
+        if (r.filters?.length && !r.filters.every((c) => matchCondition(get(c.field), c))) continue;
+        const acc = out.get(parentId) || {};
+        const cur = acc[f.apiName];
+        if (r.operation === 'count') acc[f.apiName] = (cur ?? 0) + 1;
+        else {
+          const v = Number(r.field ? get(r.field) : 0);
+          if (Number.isFinite(v)) {
+            if (r.operation === 'sum') acc[f.apiName] = Math.round(((cur ?? 0) + v) * 100) / 100;
+            else if (r.operation === 'min') acc[f.apiName] = cur == null ? v : Math.min(cur, v);
+            else acc[f.apiName] = cur == null ? v : Math.max(cur, v);
+          }
+        }
+        out.set(parentId, acc);
+      }
+    }
+  }
+  // Parents with no children: counts and sums are 0, min/max blank.
+  for (const id of parentIds) {
+    const acc = out.get(id) || {};
+    for (const f of rollups) if (acc[f.apiName] === undefined) acc[f.apiName] = ['count', 'sum'].includes(f.settings.rollup!.operation) ? 0 : null;
+    out.set(id, acc);
+  }
+  return out;
+}
+
+/** Display names of referenced records (Links, owner, audit users), batched. */
+async function resolveNames(cu: CU, obj: ObjectDef, list: Record<string, unknown>[]): Promise<Record<string, string>> {
+  const db = await getDb();
+  const ids = new Set<string>();
+  const userIds = new Set<string>();
+  for (const f of obj.fields) {
+    if (!isRelationship(f.type)) continue;
+    for (const v of list) {
+      const id = v[f.apiName];
+      if (typeof id !== 'string' || !id) continue;
+      (f.settings.referenceTo === 'User' ? userIds : ids).add(id);
+    }
+  }
+  const names: Record<string, string> = {};
+  if (ids.size) {
+    const rows = await db
+      .select({ id: records.id, name: records.name })
+      .from(records)
+      .where(and(eq(records.orgId, cu.org.id), inArray(records.id, [...ids])));
+    for (const r of rows) names[r.id] = r.name;
+  }
+  if (userIds.size) {
+    const rows = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.orgId, cu.org.id), inArray(users.id, [...userIds])));
+    for (const r of rows) names[r.id] = r.name;
+  }
+  return names;
+}
+
+/** Shape stored rows for the user: calculated fields, hidden fields removed, encrypted masked. */
+async function shape(cu: CU, obj: ObjectDef, rows: Row[]): Promise<RecordView[]> {
+  const globals = orgGlobals(cu);
+  const rollups = await computeRollups(
+    cu,
+    obj,
+    rows.map((r) => r.id),
+  );
+  const flat = rows.map((r) => ({ ...flatten(r), ...(rollups.get(r.id) || {}) }));
+  const names = await resolveNames(cu, obj, flat);
+
+  return rows.map((row, i) => {
+    const values = flat[i];
+    const get = makeGetter(obj, values, globals);
+    const out: Record<string, unknown> = {};
+    const refNames: Record<string, string> = {};
+    for (const f of obj.fields) {
+      if (!f.isSystem && !fieldAccess(cu, obj.apiName, f.apiName).read) continue;
+      let v: unknown = f.type === 'formula' ? get(f.apiName) : values[f.apiName];
+      if (f.type === 'encrypted') {
+        const plain = decryptValue(v);
+        v = cu.profile?.systemPermissions?.viewEncryptedData ? plain : maskValue(plain, f.settings.maskChar);
+      }
+      out[f.apiName] = v ?? null;
+      if (isRelationship(f.type) && typeof v === 'string' && names[v]) refNames[f.apiName] = names[v];
+    }
+    return { id: row.id, objectApiName: obj.apiName, values: out, refNames, access: recordAccess(cu, obj, row) };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Read                                                                */
+/* ------------------------------------------------------------------ */
+
+async function requireObject(cu: CU, apiName: string) {
+  const obj = await describeObject(cu.org.id, apiName);
+  if (!obj) throw new RecordError('This object does not exist', 404);
+  return obj;
+}
+
+/** Sharing filter: private objects show only the user's own records unless they can view all. */
+function visibilityFilter(cu: CU, obj: ObjectDef): SQL | undefined {
+  const a = objectAccess(cu, obj.apiName);
+  if (a.viewAll || obj.defaultSharing !== 'private') return undefined;
+  return eq(records.ownerId, cu.user.id);
+}
+
+function conditionSql(obj: ObjectDef, c: FilterCondition, cu: CU): SQL | undefined {
+  const f = obj.byApi[c.field];
+  if (!f || f.type === 'formula' || f.type === 'rollup' || f.type === 'encrypted') return undefined;
+  const col = (SYSTEM_COLUMNS as readonly string[]).includes(c.field)
+    ? sql`${sql.raw(`"records"."${c.field.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}"`)}::text`
+    : sql`${records.data}->>${c.field}`;
+  const raw = c.value === '$User.Id' ? cu.user.id : (c.value ?? '');
+  const numeric = ['number', 'currency', 'percent'].includes(f.type);
+  const lhs = numeric ? sql`(${col})::numeric` : col;
+  const rhs = numeric ? sql`${Number(raw)}::numeric` : sql`${raw}`;
+  switch (c.operator) {
+    case 'equals':
+      return f.type === 'checkbox' ? sql`coalesce(${col}, 'false') = ${raw === 'true' ? 'true' : 'false'}` : sql`${lhs} = ${rhs}`;
+    case 'notEquals':
+      return sql`(${col} is null or ${lhs} <> ${rhs})`;
+    case 'contains':
+      return sql`${col} ilike ${`%${raw}%`}`;
+    case 'notContains':
+      return sql`(${col} is null or ${col} not ilike ${`%${raw}%`})`;
+    case 'startsWith':
+      return sql`${col} ilike ${`${raw}%`}`;
+    case 'lessThan':
+      return sql`${lhs} < ${rhs}`;
+    case 'greaterThan':
+      return sql`${lhs} > ${rhs}`;
+    case 'lessOrEqual':
+      return sql`${lhs} <= ${rhs}`;
+    case 'greaterOrEqual':
+      return sql`${lhs} >= ${rhs}`;
+    case 'isBlank':
+      return sql`(${col} is null or ${col} = '')`;
+    case 'isNotBlank':
+      return sql`(${col} is not null and ${col} <> '')`;
+    case 'in': {
+      const list = String(raw)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return list.length ? inArray(col, list) : undefined;
+    }
+  }
+}
+
+export interface ListOptions {
+  scope?: 'all' | 'mine' | 'recent';
+  filters?: FilterCondition[];
+  search?: string;
+  sortField?: string;
+  sortDir?: 'asc' | 'desc';
+  page?: number;
+  pageSize?: number;
+  /** Only children of this parent (related lists). */
+  parentField?: string;
+  parentId?: string;
+}
+
+export async function listRecords(cu: CU, apiName: string, o: ListOptions = {}) {
+  const obj = await requireObject(cu, apiName);
+  if (!objectAccess(cu, apiName).read) throw new RecordError(`You don't have access to ${obj.pluralLabel}`, 403);
+  const db = await getDb();
+  const where: (SQL | undefined)[] = [eq(records.orgId, cu.org.id), eq(records.objectId, obj.id), eq(records.isDeleted, false), visibilityFilter(cu, obj)];
+  if (o.scope === 'mine') where.push(eq(records.ownerId, cu.user.id));
+  for (const c of o.filters || []) where.push(conditionSql(obj, c, cu));
+  if (o.search?.trim()) where.push(ilike(records.name, `%${o.search.trim()}%`));
+  if (o.parentField && o.parentId) where.push(sql`${records.data}->>${o.parentField} = ${o.parentId}`);
+
+  const pageSize = Math.min(Math.max(o.pageSize || 25, 1), 200);
+  const page = Math.max(o.page || 1, 1);
+  const sortField = o.scope === 'recent' ? 'updatedAt' : o.sortField || 'updatedAt';
+  const dir = o.sortDir === 'asc' ? asc : desc;
+  const sortCol =
+    sortField === 'name' ? records.name : sortField === 'createdAt' ? records.createdAt : sortField === 'updatedAt' ? records.updatedAt : sql`${records.data}->>${sortField}`;
+  const sortF = obj.byApi[sortField];
+  const order = sortF && ['number', 'currency', 'percent'].includes(sortF.type) ? dir(sql`(${records.data}->>${sortField})::numeric`) : dir(sortCol);
+
+  const cond = and(...where.filter(Boolean));
+  const [rows, [{ count }]] = await Promise.all([
+    db
+      .select()
+      .from(records)
+      .where(cond)
+      .orderBy(order, desc(records.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+    db.select({ count: sql<number>`count(*)::int` }).from(records).where(cond),
+  ]);
+  return { object: obj, records: await shape(cu, obj, rows), total: Number(count), page, pageSize };
+}
+
+export async function getRecord(cu: CU, apiName: string, id: string) {
+  const obj = await requireObject(cu, apiName);
+  const db = await getDb();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new RecordError('Record not found', 404);
+  const [row] = await db
+    .select()
+    .from(records)
+    .where(and(eq(records.id, id), eq(records.orgId, cu.org.id), eq(records.objectId, obj.id), eq(records.isDeleted, false)))
+    .limit(1);
+  if (!row || !recordAccess(cu, obj, row).read) throw new RecordError('Record not found, or you do not have access to it', 404);
+  const [view] = await shape(cu, obj, [row]);
+  return { object: obj, record: view, row };
+}
+
+/** Search records of an object by name (Link field pickers). */
+export async function searchRecords(cu: CU, apiName: string, q: string, limit = 10) {
+  if (apiName === 'User') {
+    const db = await getDb();
+    const rows = await db
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users)
+      .where(and(eq(users.orgId, cu.org.id), eq(users.isActive, true), q ? ilike(users.name, `%${q}%`) : undefined))
+      .orderBy(asc(users.name))
+      .limit(limit);
+    return rows.map((r) => ({ id: r.id, name: r.name, sub: r.email }));
+  }
+  const { records: list } = await listRecords(cu, apiName, { search: q, pageSize: limit, sortField: 'name', sortDir: 'asc' });
+  return list.map((r) => ({ id: r.id, name: String(r.values.name ?? '') }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Write                                                               */
+/* ------------------------------------------------------------------ */
+
+async function nextAutoNumber(objectId: string, field: FieldDef | null): Promise<number> {
+  const db = await getDb();
+  if (!field) {
+    const [r] = await db
+      .update(objects)
+      .set({ autoNumberNext: sql`${objects.autoNumberNext} + 1` })
+      .where(eq(objects.id, objectId))
+      .returning({ n: objects.autoNumberNext });
+    return r.n - 1;
+  }
+  // Custom auto-number fields keep their counter in the field settings.
+  const fields = fieldsTable;
+  const [r] = await db
+    .update(fields)
+    .set({ settings: sql`jsonb_set(${fields.settings}, '{nextNumber}', to_jsonb(coalesce((${fields.settings}->>'nextNumber')::int, coalesce((${fields.settings}->>'startingNumber')::int, 1)) + 1))` })
+    .where(eq(fields.id, field.id!))
+    .returning({ s: fields.settings });
+  return Number((r.s as { nextNumber?: number }).nextNumber) - 1;
+}
+
+/** Active alert rules of one type whose condition is TRUE for these values. */
+async function matchingAlertRules(cu: CU, obj: ObjectDef, type: 'error' | 'success', values: Record<string, unknown>, prior: Record<string, unknown> | null) {
+  const db = await getDb();
+  const rules = await db
+    .select()
+    .from(validationRules)
+    .where(and(eq(validationRules.objectId, obj.id), eq(validationRules.isActive, true), eq(validationRules.messageType, type)));
+  if (!rules.length) return [];
+  const get = makeGetter(obj, values, orgGlobals(cu));
+  return rules.filter((r) => {
+    try {
+      return Boolean(evaluate(compile(r.formula), { get, prior: prior ? (n) => (prior[n] as Value) ?? null : undefined, isNew: !prior }));
+    } catch (e) {
+      if (e instanceof FormulaError) return false; // a broken rule never blocks saves; Settings shows the error
+      throw e;
+    }
+  });
+}
+
+/** Error alert rules: every message shows at the top of the page and its field is highlighted in red. */
+async function runValidationRules(cu: CU, obj: ObjectDef, values: Record<string, unknown>, prior: Record<string, unknown> | null) {
+  const failed = await matchingAlertRules(cu, obj, 'error', values, prior);
+  if (!failed.length) return;
+  const fieldErrors: Record<string, string> = {};
+  const messages: SaveMessage[] = failed.map((r) => {
+    const field = r.errorField && obj.byApi[r.errorField] ? r.errorField : undefined;
+    if (field) fieldErrors[field] ||= r.errorMessage;
+    return { text: r.errorMessage, display: r.display === 'toast' ? 'toast' : 'banner', ...(field ? { field } : {}) };
+  });
+  throw new RecordError(failed[0].errorMessage, 400, fieldErrors, messages);
+}
+
+/**
+ * Create or update. `input` holds field api names → submitted values; fields the user can't edit
+ * and computed fields are ignored.
+ */
+export async function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>) {
+  const obj = await requireObject(cu, apiName);
+  const db = await getDb();
+  const oa = objectAccess(cu, apiName);
+  let existing: Row | null = null;
+  if (id) {
+    const found = await getRecord(cu, apiName, id);
+    existing = found.row;
+    if (!found.record.access.edit) throw new RecordError(`You can't edit this ${obj.label.toLowerCase()}`, 403);
+  } else if (!oa.create) {
+    throw new RecordError(`You can't create ${obj.pluralLabel.toLowerCase()}`, 403);
+  }
+
+  const before = existing ? flatten(existing) : null;
+  const next: Record<string, unknown> = before ? { ...before } : {};
+  const fieldErrors: Record<string, string> = {};
+
+  for (const f of obj.fields) {
+    if (!(f.apiName in input)) continue;
+    if (isComputed(f.type) || (f.isSystem && f.apiName !== 'name' && f.apiName !== 'ownerId')) continue;
+    if (!fieldAccess(cu, apiName, f.apiName).edit) continue;
+    try {
+      const v = coerceValue(f, input[f.apiName]);
+      // Keep the stored secret when an encrypted field is submitted unchanged (masked) or blank.
+      if (f.type === 'encrypted' && (v === undefined || String(input[f.apiName]).includes('•'))) continue;
+      next[f.apiName] = v;
+    } catch (e) {
+      if (e instanceof FieldValueError) fieldErrors[f.apiName] = e.message;
+      else throw e;
+    }
+  }
+
+  // Defaults on create.
+  if (!existing) {
+    for (const f of obj.fields) {
+      if (f.isSystem || isComputed(f.type) || !isBlank(next[f.apiName])) continue;
+      const def = f.settings.defaultValue ?? f.settings.values?.find((v) => v.isDefault)?.value;
+      if (def !== undefined && def !== null && def !== '') next[f.apiName] = f.type === 'multipicklist' ? [def] : def;
+      else if (f.type === 'checkbox') next[f.apiName] = false;
+    }
+    if (isBlank(next.ownerId)) next.ownerId = cu.user.id;
+  }
+
+  // Record type: chosen on create; it narrows dropdown values.
+  let recordTypeId: string | null = existing?.recordTypeId ?? null;
+  if (!existing && typeof input.recordTypeId === 'string' && input.recordTypeId) {
+    const [rt] = await db
+      .select({ id: recordTypes.id })
+      .from(recordTypes)
+      .where(and(eq(recordTypes.id, input.recordTypeId), eq(recordTypes.objectId, obj.id), eq(recordTypes.isActive, true)))
+      .limit(1);
+    if (!rt) throw new RecordError('Choose a valid record type');
+    recordTypeId = rt.id;
+  }
+  if (recordTypeId) {
+    const [rt] = await db.select({ pv: recordTypes.picklistValues }).from(recordTypes).where(eq(recordTypes.id, recordTypeId)).limit(1);
+    for (const [api, allowed] of Object.entries(rt?.pv || {})) {
+      const v = next[api];
+      if (isBlank(v) || (before && JSON.stringify(before[api]) === JSON.stringify(v))) continue;
+      const bad = (Array.isArray(v) ? v : [v]).map(String).filter((x) => !allowed.includes(x));
+      if (bad.length && obj.byApi[api]) fieldErrors[api] ||= `${obj.byApi[api].label}: "${bad.join(', ')}" is not available for this record type`;
+    }
+  }
+
+  // Required, unique and Link targets.
+  for (const f of obj.fields) {
+    if (isComputed(f.type) || (f.isSystem && f.apiName !== 'name')) continue;
+    const v = next[f.apiName];
+    if (f.required && isBlank(v) && !(f.apiName === 'name' && obj.nameFieldType === 'autonumber')) {
+      fieldErrors[f.apiName] ||= `${f.label} is required`;
+    }
+  }
+  for (const f of obj.fields.filter((x) => isRelationship(x.type) && !isBlank(next[x.apiName]))) {
+    const target = f.settings.referenceTo!;
+    const refId = String(next[f.apiName]);
+    if (before && before[f.apiName] === refId) continue;
+    if (target === 'User') {
+      const [u] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, refId), eq(users.orgId, cu.org.id))).limit(1);
+      if (!u) fieldErrors[f.apiName] = `${f.label}: user not found`;
+      continue;
+    }
+    const tObj = await describeObject(cu.org.id, target);
+    const [ref] = tObj
+      ? await db.select({ id: records.id }).from(records).where(and(eq(records.id, refId), eq(records.orgId, cu.org.id), eq(records.objectId, tObj.id), eq(records.isDeleted, false))).limit(1)
+      : [];
+    if (!ref) fieldErrors[f.apiName] = `${f.label}: the chosen ${tObj?.label.toLowerCase() ?? 'record'} was not found`;
+  }
+  for (const f of obj.fields.filter((x) => x.unique && !isBlank(next[x.apiName]))) {
+    const v = String(next[f.apiName]);
+    if (before && String(before[f.apiName] ?? '') === v) continue;
+    const dup = await db
+      .select({ id: records.id })
+      .from(records)
+      .where(and(eq(records.objectId, obj.id), eq(records.isDeleted, false), sql`lower(${records.data}->>${f.apiName}) = lower(${v})`, id ? sql`${records.id} <> ${id}` : undefined))
+      .limit(1);
+    if (dup.length) fieldErrors[f.apiName] = `${f.label} "${v}" is already used on another record`;
+  }
+  // GSTIN state must match the chosen state, where both exist on the record.
+  if (typeof next.gstin === 'string' && next.gstin && !fieldErrors.gstin) {
+    const st = next.billingState ?? next.state ?? next.addressState;
+    const code = typeof st === 'string' ? stateCodeOf(st) : null;
+    if (code && code !== next.gstin.slice(0, 2)) fieldErrors.gstin = `GSTIN starts with ${next.gstin.slice(0, 2)}, which doesn't match ${st}`;
+  }
+  if (Object.keys(fieldErrors).length) throw new RecordError('Please fix the highlighted fields', 400, fieldErrors);
+
+  await runValidationRules(cu, obj, next, before);
+
+  // Name: auto number on create, otherwise the submitted name.
+  let name = String(next.name ?? '');
+  if (!existing && obj.nameFieldType === 'autonumber') name = formatAutoNumber(obj.autoNumberFormat || '{0000}', await nextAutoNumber(obj.id, null));
+  if (!existing) {
+    for (const f of obj.fields.filter((x) => x.type === 'autonumber' && !x.isSystem)) {
+      next[f.apiName] = formatAutoNumber(f.settings.displayFormat || '{0000}', await nextAutoNumber(obj.id, f));
+    }
+  }
+
+  const data: Record<string, unknown> = {};
+  for (const f of obj.fields) {
+    if (f.isSystem || f.type === 'formula' || f.type === 'rollup') continue;
+    if (next[f.apiName] !== undefined && next[f.apiName] !== null) data[f.apiName] = next[f.apiName];
+  }
+
+  const ownerId = typeof next.ownerId === 'string' ? next.ownerId : cu.user.id;
+  let savedId: string;
+  if (existing) {
+    await db.update(records).set({ name, data, ownerId, updatedById: cu.user.id, updatedAt: new Date() }).where(eq(records.id, existing.id));
+    savedId = existing.id;
+  } else {
+    const [created] = await db
+      .insert(records)
+      .values({ orgId: cu.org.id, objectId: obj.id, name, data, ownerId, recordTypeId, createdById: cu.user.id, updatedById: cu.user.id })
+      .returning({ id: records.id });
+    savedId = created.id;
+  }
+  const saved = { ...next, ...data, name, ownerId, recordTypeId };
+  await runAutomations(cu, obj, savedId, saved, before);
+  // Success alert rules: ids of the messages to show on the next page.
+  const notices = (await matchingAlertRules(cu, obj, 'success', saved, before)).map((r) => r.id);
+  return { id: savedId, notices };
+}
+
+/** Move to the recycle bin. Children on a Parent Link go with the parent. */
+export async function deleteRecord(cu: CU, apiName: string, id: string) {
+  const { object: obj, record } = await getRecord(cu, apiName, id);
+  if (!record.access.delete) throw new RecordError(`You can't delete this ${obj.label.toLowerCase()}`, 403);
+  const db = await getDb();
+  const now = new Date();
+  await db.update(records).set({ isDeleted: true, deletedAt: now, updatedById: cu.user.id }).where(eq(records.id, id));
+
+  // Cascade to Parent Link children (one level per object; deeper levels follow recursively).
+  const allObjects = await db.select({ apiName: objects.apiName }).from(objects).where(eq(objects.orgId, cu.org.id));
+  for (const o of allObjects) {
+    const child = await describeObject(cu.org.id, o.apiName);
+    if (!child) continue;
+    for (const f of child.fields.filter((x) => x.type === 'masterdetail' && x.settings.referenceTo === apiName)) {
+      const kids = await db
+        .select({ id: records.id })
+        .from(records)
+        .where(and(eq(records.objectId, child.id), eq(records.isDeleted, false), sql`${records.data}->>${f.apiName} = ${id}`));
+      for (const k of kids) {
+        await db.update(records).set({ isDeleted: true, deletedAt: now, updatedById: cu.user.id }).where(eq(records.id, k.id));
+      }
+    }
+  }
+}
+
+/** In-memory version of a filter condition (roll-up filters, workflow criteria). */
+export function matchCondition(v: unknown, c: FilterCondition): boolean {
+  const s = v === null || v === undefined ? '' : Array.isArray(v) ? v.join(';') : String(v);
+  const val = c.value ?? '';
+  const n = Number(s);
+  const m = Number(val);
+  switch (c.operator) {
+    case 'equals':
+      return s.toLowerCase() === val.toLowerCase();
+    case 'notEquals':
+      return s.toLowerCase() !== val.toLowerCase();
+    case 'contains':
+      return s.toLowerCase().includes(val.toLowerCase());
+    case 'notContains':
+      return !s.toLowerCase().includes(val.toLowerCase());
+    case 'startsWith':
+      return s.toLowerCase().startsWith(val.toLowerCase());
+    case 'lessThan':
+      return s !== '' && n < m;
+    case 'greaterThan':
+      return s !== '' && n > m;
+    case 'lessOrEqual':
+      return s !== '' && n <= m;
+    case 'greaterOrEqual':
+      return s !== '' && n >= m;
+    case 'isBlank':
+      return s === '';
+    case 'isNotBlank':
+      return s !== '';
+    case 'in':
+      return val.split(',').map((x) => x.trim().toLowerCase()).includes(s.toLowerCase());
+  }
+}
+
+/** Display name of a record or user by id (for pre-filled Link fields). */
+export async function recordName(cu: CU, referenceTo: string, id: string): Promise<string | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const db = await getDb();
+  if (referenceTo === 'User') {
+    const [u] = await db.select({ name: users.name }).from(users).where(and(eq(users.id, id), eq(users.orgId, cu.org.id))).limit(1);
+    return u?.name ?? null;
+  }
+  const [r] = await db.select({ name: records.name }).from(records).where(and(eq(records.id, id), eq(records.orgId, cu.org.id), eq(records.isDeleted, false))).limit(1);
+  return r?.name ?? null;
+}

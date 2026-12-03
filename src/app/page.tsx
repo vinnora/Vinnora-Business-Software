@@ -1,13 +1,12 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { Settings } from 'lucide-react';
 import { ElementIcon } from '@/components/icons';
 import { UserMenu } from '@/components/user-menu';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { requireUser } from '@/lib/auth/current';
 import { elementOf } from '@/lib/elements';
 import { listApps } from '@/lib/metadata/queries';
 
-/** App Launcher: the clouds this user can open, plus Settings for admins. */
+/** App Launcher: the clouds this user can open. The avatar opens the profile page. */
 export default function Home() {
   return (
     <div className="min-h-screen">
@@ -23,7 +22,6 @@ async function Launcher() {
   const all = await listApps(cu.org.id);
   const allowed = new Set(cu.profile?.appAccess || []);
   const visible = all.filter((a) => allowed.has(a.apiName));
-  const canSetup = hasSystemPermission(cu, 'viewSetup') || hasSystemPermission(cu, 'customizeApplication');
 
   return (
     <>
@@ -36,20 +34,13 @@ async function Launcher() {
               <div className="-mt-0.5 text-sm font-semibold">{cu.org.name}</div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            {canSetup && (
-              <Link href="/setup" className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-white/80 hover:bg-white/10 hover:text-white">
-                <Settings className="h-4 w-4" /> Settings
-              </Link>
-            )}
-            <UserMenu name={cu.user.name} email={cu.user.email} />
-          </div>
+          <UserMenu name={cu.user.name} email={cu.user.email} />
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-10">
         <p className="text-xs uppercase tracking-[0.25em] text-muted">App Launcher</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">Namaste, {cu.user.name.split(' ')[0]}</h1>
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight">Welcome, {cu.user.name.split(' ')[0]}</h1>
         <p className="mt-1 text-muted">Choose a cloud to start working.</p>
 
         {visible.length === 0 ? (
@@ -70,7 +61,7 @@ async function Launcher() {
                       <ElementIcon element={a.element} className="h-6 w-6" />
                     </span>
                     <span className="rounded-full px-2.5 py-1 text-[11px] font-medium" style={{ background: e.tint, color: e.dark }}>
-                      {e.name} · {e.meaning}
+                      {e.name}
                     </span>
                   </div>
                   <h2 className="mt-4 text-lg font-semibold">{a.label}</h2>

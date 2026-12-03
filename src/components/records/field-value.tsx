@@ -1,0 +1,118 @@
+import Link from 'next/link';
+import { Check, ExternalLink, Minus } from 'lucide-react';
+import { formatDateIN, formatDateTimeIN, formatINR, formatNumberIN } from '@/lib/india';
+
+export interface DisplayField {
+  apiName: string;
+  type: string;
+  settings: { scale?: number; returnType?: string; referenceTo?: string; values?: { value: string; label?: string; color?: string }[] };
+}
+
+/** Read-only display of one value, formatted for India. */
+export function FieldValue({
+  field,
+  value,
+  refName,
+  appHref,
+}: {
+  field: DisplayField;
+  value: unknown;
+  refName?: string;
+  /** Base path for Link fields, e.g. /app/sales */
+  appHref?: string;
+}) {
+  if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) {
+    return field.type === 'checkbox' ? <Minus className="h-4 w-4 text-gray-300" aria-label="No" /> : <span className="text-gray-300">—</span>;
+  }
+  const type = field.type === 'formula' || field.type === 'rollup' ? field.settings.returnType || 'text' : field.type;
+  const scale = field.settings.scale;
+
+  switch (type) {
+    case 'currency':
+      return <span className="tabular-nums">{formatINR(value, { decimals: scale ?? 2 })}</span>;
+    case 'number':
+      return <span className="tabular-nums">{formatNumberIN(value, scale ?? (Number.isInteger(Number(value)) ? 0 : 2))}</span>;
+    case 'percent':
+      return <span className="tabular-nums">{formatNumberIN(value, scale ?? 2)}%</span>;
+    case 'checkbox':
+      return value === true || value === 'true' ? <Check className="h-4 w-4 text-emerald-600" aria-label="Yes" /> : <Minus className="h-4 w-4 text-gray-300" aria-label="No" />;
+    case 'date':
+      return <span>{formatDateIN(value)}</span>;
+    case 'datetime':
+      return <span>{formatDateTimeIN(value)}</span>;
+    case 'email':
+      return (
+        <a href={`mailto:${value}`} className="text-el hover:underline">
+          {String(value)}
+        </a>
+      );
+    case 'phone': {
+      const digits = String(value).replace(/[^\d+]/g, '');
+      return (
+        <a href={`tel:${digits}`} className="text-el hover:underline">
+          {String(value)}
+        </a>
+      );
+    }
+    case 'url':
+      return (
+        <a href={String(value)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-el hover:underline">
+          {String(value).replace(/^https?:\/\//, '')}
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      );
+    case 'picklist': {
+      const pv = field.settings.values?.find((v) => v.value === value);
+      return (
+        <span className="inline-flex items-center gap-1.5">
+          {pv?.color && <span className="h-2 w-2 rounded-full" style={{ background: pv.color }} />}
+          {pv?.label || String(value)}
+        </span>
+      );
+    }
+    case 'multipicklist':
+      return (
+        <span className="flex flex-wrap gap-1">
+          {(Array.isArray(value) ? value : String(value).split(';')).map((v) => (
+            <span key={String(v)} className="rounded bg-gray-100 px-1.5 py-0.5 text-xs">
+              {String(v)}
+            </span>
+          ))}
+        </span>
+      );
+    case 'lookup':
+    case 'masterdetail': {
+      const ref = field.settings.referenceTo;
+      const label = refName || 'View record';
+      if (!ref || ref === 'User' || !appHref) return <span>{label}</span>;
+      return (
+        <Link href={`${appHref}/${ref}/${value}`} className="text-el hover:underline">
+          {label}
+        </Link>
+      );
+    }
+    case 'geolocation': {
+      const g = value as { lat?: number; lng?: number };
+      if (g?.lat === undefined) return <span className="text-gray-300">—</span>;
+      return (
+        <a
+          href={`https://www.google.com/maps?q=${g.lat},${g.lng}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-el hover:underline"
+        >
+          {g.lat.toFixed(5)}, {g.lng!.toFixed(5)} <ExternalLink className="h-3 w-3" />
+        </a>
+      );
+    }
+    case 'longtext':
+    case 'textarea':
+    case 'richtext':
+      return <span className="whitespace-pre-wrap">{String(value)}</span>;
+    case 'gstin':
+    case 'pan':
+      return <span className="font-mono tracking-wide">{String(value)}</span>;
+    default:
+      return <span>{String(value)}</span>;
+  }
+}
