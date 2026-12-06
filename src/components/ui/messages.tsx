@@ -30,7 +30,7 @@ export function MessageBar({ tone, title, items, onClose }: { tone: Tone; title?
   if (!items.length && !title) return null;
   const t = TONES[tone];
   return (
-    <div role={tone === 'error' ? 'alert' : 'status'} className={`sticky top-2 z-30 rounded-lg border px-4 py-3 text-sm shadow-md ${t.box}`}>
+    <div role={tone === 'error' ? 'alert' : 'status'} className={`sticky top-[calc(var(--shell-h,0px)+0.5rem)] z-30 scroll-mt-[calc(var(--shell-h,0px)+1rem)] rounded-lg border px-4 py-3 text-sm shadow-md ${t.box}`}>
       <div className="flex items-start gap-2.5">
         <t.icon className={`mt-0.5 h-4 w-4 shrink-0 ${t.iconCls}`} aria-hidden />
         <div className="min-w-0 flex-1">

@@ -8,6 +8,7 @@ import { describeObject } from '@/lib/metadata/describe';
 import { requireCustomize, SetupError } from '@/lib/setup/guard';
 import { CONDITION_OPERATORS, MAX_ACTIONS, MAX_CONDITIONS, type Trigger } from './catalog';
 import { automationFormData, type AutomationFormData } from './form-data';
+import { automationTemplate } from './templates';
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -104,29 +105,34 @@ function cleanAction(a: AutomationAction, n: number, d: AutomationFormData): Aut
   }
 }
 
+type ObjectInfo = NonNullable<Awaited<ReturnType<typeof describeObject>>>;
+
+/** Validate and tidy an automation; throws SetupError with a message for the admin. */
+function normalizeAutomation(obj: ObjectInfo, d: AutomationFormData, input: AutomationInput) {
+  const name = clean(input.name, 80);
+  if (!name) throw new SetupError('Give the automation a name');
+  const trigger: Trigger = input.trigger === 'updated' || input.trigger === 'createdOrUpdated' ? input.trigger : 'created';
+  const conditions: FilterCondition[] = (input.conditions || []).slice(0, MAX_CONDITIONS).map((c, i) => {
+    if (!obj.byApi[c.field]) throw new SetupError(`Condition ${i + 1}: choose a field`);
+    if (!OPS.has(c.operator)) throw new SetupError(`Condition ${i + 1}: choose how to compare`);
+    const noValue = c.operator === 'isBlank' || c.operator === 'isNotBlank';
+    const value = noValue ? undefined : clean(c.value, 255);
+    if (!noValue && !value && obj.byApi[c.field].type !== 'checkbox') throw new SetupError(`Condition ${i + 1}: enter a value`);
+    return { field: c.field, operator: c.operator, ...(noValue ? {} : { value: value || 'false' }) };
+  });
+  if (!input.actions?.length) throw new SetupError('Add at least one action');
+  if (input.actions.length > MAX_ACTIONS) throw new SetupError(`Up to ${MAX_ACTIONS} actions per automation`);
+  const actions = input.actions.map((a, i) => cleanAction(a, i + 1, d));
+  return { name, isActive: Boolean(input.isActive), trigger, conditions, onlyWhenNewlyMet: input.onlyWhenNewlyMet !== false, actions };
+}
+
 export async function saveAutomation(objectApi: string, id: string | null, input: AutomationInput): Promise<Result<{ id: string }>> {
   return run(async () => {
     const cu = await requireCustomize();
     const obj = await describeObject(cu.org.id, objectApi);
     if (!obj) throw new SetupError('Object not found');
     const d = await automationFormData(cu.org.id, obj);
-
-    const name = clean(input.name, 80);
-    if (!name) throw new SetupError('Give the automation a name');
-    const trigger: Trigger = input.trigger === 'updated' || input.trigger === 'createdOrUpdated' ? input.trigger : 'created';
-    const conditions: FilterCondition[] = (input.conditions || []).slice(0, MAX_CONDITIONS).map((c, i) => {
-      if (!obj.byApi[c.field]) throw new SetupError(`Condition ${i + 1}: choose a field`);
-      if (!OPS.has(c.operator)) throw new SetupError(`Condition ${i + 1}: choose how to compare`);
-      const noValue = c.operator === 'isBlank' || c.operator === 'isNotBlank';
-      const value = noValue ? undefined : clean(c.value, 255);
-      if (!noValue && !value && obj.byApi[c.field].type !== 'checkbox') throw new SetupError(`Condition ${i + 1}: enter a value`);
-      return { field: c.field, operator: c.operator, ...(noValue ? {} : { value: value || 'false' }) };
-    });
-    if (!input.actions?.length) throw new SetupError('Add at least one action');
-    if (input.actions.length > MAX_ACTIONS) throw new SetupError(`Up to ${MAX_ACTIONS} actions per automation`);
-    const actions = input.actions.map((a, i) => cleanAction(a, i + 1, d));
-
-    const values = { name, isActive: Boolean(input.isActive), trigger, conditions, onlyWhenNewlyMet: input.onlyWhenNewlyMet !== false, actions, updatedAt: new Date() };
+    const values = { ...normalizeAutomation(obj, d, input), updatedAt: new Date() };
     const db = await getDb();
     let savedId: string;
     if (id) {
@@ -144,6 +150,54 @@ export async function saveAutomation(objectApi: string, id: string | null, input
     }
     revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
     return { id: savedId };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Ready-made automations                                              */
+/* ------------------------------------------------------------------ */
+
+/** The workspace's copy of a template, creating it (switched on or off) when there is none yet. */
+async function templateRow(objectApi: string, key: string, createActive: boolean) {
+  const cu = await requireCustomize();
+  const obj = await describeObject(cu.org.id, objectApi);
+  const t = automationTemplate(key);
+  if (!obj || !t || t.object !== obj.apiName) throw new SetupError('Ready-made automation not found');
+  const db = await getDb();
+  const [row] = await db
+    .select({ id: automations.id })
+    .from(automations)
+    .where(and(eq(automations.orgId, cu.org.id), eq(automations.objectId, obj.id), eq(automations.templateKey, key)))
+    .limit(1);
+  if (row) return { id: row.id, created: false, db, obj, cu };
+  const d = await automationFormData(cu.org.id, obj);
+  let values;
+  try {
+    values = normalizeAutomation(obj, d, { name: t.name, isActive: createActive, trigger: t.trigger, conditions: t.conditions, onlyWhenNewlyMet: t.onlyWhenNewlyMet, actions: t.actions });
+  } catch (e) {
+    if (e instanceof SetupError) throw new SetupError(`“${t.name}” no longer fits your ${obj.label} fields (${e.message}). Choose Customise to adjust it.`);
+    throw e;
+  }
+  const [created] = await db.insert(automations).values({ orgId: cu.org.id, objectId: obj.id, ...values, templateKey: key }).returning({ id: automations.id });
+  return { id: created.id, created: true, db, obj, cu };
+}
+
+/** Switch a ready-made automation on or off. */
+export async function setAutomationTemplate(objectApi: string, key: string, isActive: boolean): Promise<Result> {
+  return run(async () => {
+    const r = await templateRow(objectApi, key, isActive);
+    if (!r.created) await r.db.update(automations).set({ isActive, updatedAt: new Date() }).where(and(eq(automations.id, r.id), eq(automations.orgId, r.cu.org.id)));
+    revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
+    return {};
+  });
+}
+
+/** Open a ready-made automation for editing (copied into the workspace switched off if it isn't there yet). */
+export async function customiseAutomationTemplate(objectApi: string, key: string): Promise<Result<{ id: string }>> {
+  return run(async () => {
+    const r = await templateRow(objectApi, key, false);
+    revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
+    return { id: r.id };
   });
 }
 

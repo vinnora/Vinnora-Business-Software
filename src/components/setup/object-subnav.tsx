@@ -7,10 +7,9 @@ import { ChevronLeft } from 'lucide-react';
 const ITEMS = [
   { label: 'Details', path: '' },
   { label: 'Fields & Relationships', path: '/fields' },
-  { label: 'Page Layouts', path: '/layouts' },
-  { label: 'Record Types', path: '/record-types' },
-  { label: 'Alert Rules', path: '/alert-rules' },
   { label: 'Automations', path: '/automations' },
+  { label: 'Alerts', path: '/alert-rules' },
+  { label: 'Duplicate Rules', path: '/duplicate-rules' },
 ];
 
 /** Where the user is inside an object's settings: the section, and whether it's one item's page. */
@@ -21,7 +20,7 @@ function useLocation(base: string) {
   return { section, isItem: segs.length >= 2 };
 }
 
-/** "← Object Manager" on section pages; "← Page Layouts" (etc.) on one item's page. */
+/** "← Object Manager" on section pages; "← Automations" (etc.) on one item's page. */
 export function ObjectBackLink({ base }: { base: string }) {
   const { section, isItem } = useLocation(base);
   const href = isItem ? base + section.path : '/setup/objects';

@@ -1,9 +1,6 @@
-/** Data for the layout editor and assignments. Server-only. */
-import { and, asc, eq } from 'drizzle-orm';
+/** Data for the in-place page layout editor. Server-only. */
 import type { CurrentUser } from '@/lib/auth/current';
 import type { LayoutField, RelatedOption } from '@/components/setup/layout-editor';
-import { getDb } from '@/lib/db';
-import { layoutAssignments, pageLayouts, profiles, recordTypes } from '@/lib/db/schema';
 import { describeObject, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed } from '@/lib/metadata/field-types';
 import { listObjects } from '@/lib/metadata/queries';
@@ -37,15 +34,4 @@ export async function relatedOptions(cu: NonNullable<CurrentUser>, obj: ObjectDe
     }
   }
   return out;
-}
-
-export async function layoutsWithAssignments(orgId: string, obj: ObjectDef) {
-  const db = await getDb();
-  const [layouts, profs, rts, assigns] = await Promise.all([
-    db.select({ id: pageLayouts.id, name: pageLayouts.name, isDefault: pageLayouts.isDefault, updatedAt: pageLayouts.updatedAt }).from(pageLayouts).where(eq(pageLayouts.objectId, obj.id)).orderBy(asc(pageLayouts.name)),
-    db.select({ id: profiles.id, name: profiles.name }).from(profiles).where(eq(profiles.orgId, orgId)).orderBy(asc(profiles.name)),
-    db.select({ id: recordTypes.id, label: recordTypes.label, isActive: recordTypes.isActive }).from(recordTypes).where(eq(recordTypes.objectId, obj.id)).orderBy(asc(recordTypes.label)),
-    db.select().from(layoutAssignments).where(and(eq(layoutAssignments.orgId, orgId), eq(layoutAssignments.objectId, obj.id))),
-  ]);
-  return { layouts, profiles: profs, recordTypes: rts, assignments: assigns.map((a) => ({ profileId: a.profileId, recordTypeId: a.recordTypeId, layoutId: a.layoutId })) };
 }

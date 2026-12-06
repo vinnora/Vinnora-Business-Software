@@ -5,6 +5,7 @@ import { startTransition, useActionState, useEffect, useRef, useState } from 're
 import { Info, Search, X } from 'lucide-react';
 import { focusField, MessageBar, Toasts, type MessageItem, type ToastItem } from '@/components/ui/messages';
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
+import { STATES } from '@/lib/india';
 import type { SaveMessage } from '@/lib/data/records';
 
 export interface FormField {
@@ -64,7 +65,7 @@ export function RecordForm({
 
   // Error messages: alert rules choose a bar pinned at the top or a toast; other errors use the bar.
   const labelOf = new Map(sections.flatMap((s) => s.fields.flat()).map((f) => [f.apiName, f.label]));
-  const messages: SaveMessage[] = state?.messages?.length ? state.messages : state?.error ? [{ text: state.error, display: 'banner' }] : [];
+  const messages: SaveMessage[] = state?.messages?.length ? state.messages : state?.error && !state.duplicates ? [{ text: state.error, display: 'banner' }] : [];
   const barItems: MessageItem[] = messages
     .filter((m) => m.display === 'banner')
     .map((m, i) => ({ id: String(i), text: m.text, field: m.field && labelOf.has(m.field) ? m.field : undefined, fieldLabel: m.field ? labelOf.get(m.field) : undefined }));
@@ -105,8 +106,33 @@ export function RecordForm({
       {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
       {recordTypeId && <input type="hidden" name="recordTypeId" value={recordTypeId} />}
 
+      {state?.duplicates && (
+        <div ref={errorRef} role="alert" className="sticky top-[calc(var(--shell-h,0px)+0.5rem)] z-30 scroll-mt-[calc(var(--shell-h,0px)+1rem)] rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-md">
+          <p className="font-semibold">{state.canOverride ? 'Possible duplicate' : 'Duplicate found'}</p>
+          <p className="mt-0.5">{state.error}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {state.duplicates.map((d) => (
+              <li key={d.id}>
+                {d.canView ? (
+                  <Link href={`/app/${app}/${object}/${d.id}`} target="_blank" className="font-medium underline">
+                    {d.name || '(no name)'}
+                  </Link>
+                ) : (
+                  d.name
+                )}
+              </li>
+            ))}
+          </ul>
+          {state.canOverride && (
+            <button name="allowDuplicates" value="1" className="btn-secondary mt-2 !py-1" disabled={pending}>
+              Save anyway
+            </button>
+          )}
+        </div>
+      )}
+
       {barItems.length > 0 && (
-        <div ref={errorRef} className="sticky top-2 z-30 scroll-mt-4">
+        <div ref={errorRef} className="sticky top-[calc(var(--shell-h,0px)+0.5rem)] z-30 scroll-mt-[calc(var(--shell-h,0px)+1rem)]">
           <MessageBar tone="error" title="Couldn't save" items={barItems} />
         </div>
       )}
@@ -150,6 +176,21 @@ export function RecordForm({
       </div>
     </form>
   );
+}
+
+/** Typing a GSTIN fills an empty State and Place of Supply from its first two digits (e.g. 33 → Tamil Nadu). */
+function fillStateFromGstin(e: React.ChangeEvent<HTMLInputElement>) {
+  const code = e.target.value.trim().slice(0, 2);
+  const st = /^\d{2}$/.test(code) ? STATES.find((x) => x.code === code) : undefined;
+  const form = e.target.form;
+  if (!st || !form) return;
+  for (const name of ['f:billingState', 'f:placeOfSupply']) {
+    const el = form.elements.namedItem(name);
+    if (el instanceof HTMLSelectElement && !el.value && [...el.options].some((o) => o.value === st.name)) {
+      el.value = st.name;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
 }
 
 function Label({ f, htmlFor }: { f: FormField; htmlFor: string }) {
@@ -236,7 +277,7 @@ function FieldInput({
       input = <input {...common} type="url" inputMode="url" placeholder="www.example.in" defaultValue={str} className={cls} />;
       break;
     case 'gstin':
-      input = <input {...common} maxLength={15} placeholder="27ABCDE1234F1Z5" defaultValue={str} className={`${cls} font-mono uppercase tracking-wide`} />;
+      input = <input {...common} maxLength={15} placeholder="27ABCDE1234F1Z5" defaultValue={str} onChange={fillStateFromGstin} className={`${cls} font-mono uppercase tracking-wide`} />;
       break;
     case 'pan':
       input = <input {...common} maxLength={10} placeholder="ABCDE1234F" defaultValue={str} className={`${cls} font-mono uppercase tracking-wide`} />;

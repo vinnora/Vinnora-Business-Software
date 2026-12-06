@@ -5,8 +5,10 @@ import { and, eq, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
-import { apps, objects, orgs, profiles, users } from '@/lib/db/schema';
+import { apps, objects, orgs, users } from '@/lib/db/schema';
 import { isValidGSTIN, isValidIndianMobile, isValidPAN, isValidPIN, stateCodeOf } from '@/lib/india';
+import { INDUSTRY_KEYS } from '@/lib/industries';
+import { installIndustryPack } from '@/lib/metadata/seed';
 import { TIMEZONES } from './options';
 
 export type Result = { ok: true; message?: string } | { ok: false; error: string };
@@ -80,6 +82,8 @@ export interface CompanyInput {
   pincode: string;
   fiscalYearStartMonth: number;
   timezone: string;
+  /** Bank and UPI details printed on quotations and invoices. */
+  payment: { upiId: string; payeeName: string; bankName: string; accountName: string; accountNumber: string; ifsc: string; branch: string };
 }
 
 export async function updateCompany(input: CompanyInput): Promise<Result> {
@@ -107,6 +111,19 @@ export async function updateCompany(input: CompanyInput): Promise<Result> {
   if (pincode && !isValidPIN(pincode)) return fail('Enter a valid 6-digit PIN code');
   if (!(month >= 1 && month <= 12)) return fail('Choose the month your financial year starts');
   const timezone = TIMEZONES.includes(input.timezone) ? input.timezone : 'Asia/Kolkata';
+  const p = input.payment ?? ({} as CompanyInput['payment']);
+  const payment = {
+    upiId: clean(p.upiId, 100).replace(/\s/g, ''),
+    payeeName: clean(p.payeeName, 100),
+    bankName: clean(p.bankName, 100),
+    accountName: clean(p.accountName, 120),
+    accountNumber: clean(p.accountNumber, 20).replace(/\s/g, ''),
+    ifsc: clean(p.ifsc, 11).toUpperCase().replace(/\s/g, ''),
+    branch: clean(p.branch, 100),
+  };
+  if (payment.upiId && !/^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$/.test(payment.upiId)) return fail('Enter a valid UPI ID, e.g. business@okhdfcbank');
+  if (payment.accountNumber && !/^\d{9,18}$/.test(payment.accountNumber)) return fail('A bank account number has 9 to 18 digits');
+  if (payment.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(payment.ifsc)) return fail('Enter a valid IFSC, e.g. HDFC0001234');
   const db = await getDb();
   await db
     .update(orgs)
@@ -121,6 +138,7 @@ export async function updateCompany(input: CompanyInput): Promise<Result> {
       pincode: pincode || null,
       fiscalYearStartMonth: month,
       timezone,
+      settings: sql`coalesce(${orgs.settings}, '{}'::jsonb) || ${JSON.stringify({ payment })}::jsonb`,
     })
     .where(eq(orgs.id, cu.org.id));
   revalidatePath('/', 'layout');
@@ -134,101 +152,8 @@ export async function updateCompany(input: CompanyInput): Promise<Result> {
 export interface AppInput {
   label: string;
   description: string;
-  /** Colour theme: one of the five elements, or core. */
-  element: string;
   /** Tabs in order: "home", "reports" or object api names. */
   navItems: string[];
-}
-
-const THEMES = new Set(['fire', 'water', 'air', 'earth', 'sky', 'core']);
-
-/** URL-safe app name from its label: "Field Sales" → "field-sales" (unique in the workspace). */
-async function appApiName(orgId: string, label: string) {
-  const base =
-    label
-      .normalize('NFKD')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'app';
-  const db = await getDb();
-  // "new" is the Create New App page's address.
-  const taken = new Set(['new', ...(await db.select({ api: apps.apiName }).from(apps).where(eq(apps.orgId, orgId))).map((a) => a.api)]);
-  if (!taken.has(base)) return base;
-  for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
-}
-
-export interface NewAppInput {
-  label: string;
-  description: string;
-  element: string;
-  /** everyone: every profile can open it; admins: only profiles that can customise the application. */
-  access: 'everyone' | 'admins';
-}
-
-/** Create an empty custom app (Home + Reports). Objects are added afterwards. */
-export async function createApp(input: NewAppInput): Promise<Result & { apiName?: string }> {
-  let cu;
-  try {
-    cu = await requireAdmin();
-  } catch {
-    return fail('Only administrators can create apps');
-  }
-  const label = clean(input.label, 40);
-  if (label.length < 2) return fail('Give the app a name');
-  const element = THEMES.has(input.element) ? input.element : 'core';
-  const db = await getDb();
-  const [dup] = await db
-    .select({ id: apps.id })
-    .from(apps)
-    .where(and(eq(apps.orgId, cu.org.id), eq(sql`lower(${apps.label})`, label.toLowerCase())))
-    .limit(1);
-  if (dup) return fail(`An app called “${label}” already exists`);
-  const apiName = await appApiName(cu.org.id, label);
-  const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${apps.sortOrder}), 0)` }).from(apps).where(eq(apps.orgId, cu.org.id));
-  await db.transaction(async (tx) => {
-    await tx.insert(apps).values({
-      orgId: cu.org.id,
-      apiName,
-      label,
-      description: clean(input.description, 300) || null,
-      element,
-      navItems: ['home', 'reports'],
-      isStandard: false,
-      sortOrder: Number(max) + 1,
-    });
-    // Give access: every profile, or only admin profiles. The creator's profile always gets it.
-    for (const p of await tx.select().from(profiles).where(eq(profiles.orgId, cu.org.id))) {
-      const admin = Boolean(p.systemPermissions?.customizeApplication);
-      if (input.access === 'everyone' || admin || p.id === cu.profile?.id) {
-        await tx.update(profiles).set({ appAccess: [...new Set([...p.appAccess, apiName])] }).where(eq(profiles.id, p.id));
-      }
-    }
-  });
-  revalidatePath('/', 'layout');
-  return { ok: true, message: 'App created.', apiName };
-}
-
-/** Delete a custom app. Its objects and records stay; only the app (and its tabs) goes. */
-export async function deleteApp(apiName: string): Promise<Result> {
-  let cu;
-  try {
-    cu = await requireAdmin();
-  } catch {
-    return fail('Only administrators can delete apps');
-  }
-  const db = await getDb();
-  const [app] = await db.select().from(apps).where(and(eq(apps.orgId, cu.org.id), eq(apps.apiName, apiName))).limit(1);
-  if (!app) return fail('App not found');
-  if (app.isStandard) return fail('Standard apps can’t be deleted');
-  await db.transaction(async (tx) => {
-    for (const p of await tx.select().from(profiles).where(eq(profiles.orgId, cu.org.id))) {
-      if (p.appAccess.includes(apiName)) await tx.update(profiles).set({ appAccess: p.appAccess.filter((a) => a !== apiName) }).where(eq(profiles.id, p.id));
-    }
-    await tx.delete(apps).where(eq(apps.id, app.id));
-  });
-  revalidatePath('/', 'layout');
-  return { ok: true, message: 'App deleted.' };
 }
 
 export async function saveApp(apiName: string, input: AppInput): Promise<Result> {
@@ -242,14 +167,36 @@ export async function saveApp(apiName: string, input: AppInput): Promise<Result>
   if (label.length < 2) return fail('Give the app a name');
   const db = await getDb();
   const objs = new Set((await db.select({ api: objects.apiName }).from(objects).where(eq(objects.orgId, cu.org.id))).map((o) => o.api));
-  const navItems = [...new Set((input.navItems || []).filter((k) => k === 'home' || k === 'reports' || objs.has(k)))].slice(0, 25);
+  const navItems = [...new Set((input.navItems || []).filter((k) => k === 'home' || k === 'reports' || k === 'forecast' || objs.has(k)))].slice(0, 25);
   if (!navItems.length) return fail('Add at least one tab');
   const [row] = await db
     .update(apps)
-    .set({ label, description: clean(input.description, 300) || null, navItems, ...(THEMES.has(input.element) ? { element: input.element } : {}) })
+    .set({ label, description: clean(input.description, 300) || null, navItems })
     .where(and(eq(apps.orgId, cu.org.id), eq(apps.apiName, apiName)))
     .returning({ id: apps.id });
   if (!row) return fail('App not found');
   revalidatePath('/', 'layout');
   return { ok: true, message: 'App saved.' };
+}
+
+/* ------------------------------------------------------------------ */
+/* Plan & industry                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Set the industry; installs its industry pack (e.g. Bank Accounts and Transactions) if the workspace doesn't have it. */
+export async function updateIndustry(industry: string): Promise<Result> {
+  let cu;
+  try {
+    cu = await requireAdmin();
+  } catch {
+    return fail('Only administrators can change the industry');
+  }
+  if (!INDUSTRY_KEYS.includes(industry)) return fail('Choose an industry');
+  const db = await getDb();
+  const added = await db.transaction(async (tx) => {
+    await tx.update(orgs).set({ industry }).where(eq(orgs.id, cu.org.id));
+    return installIndustryPack(tx as never, cu.org.id, industry);
+  });
+  revalidatePath('/', 'layout');
+  return { ok: true, message: added.length ? `Industry saved. Added ${added.join(' and ')} to your workspace.` : 'Industry saved.' };
 }

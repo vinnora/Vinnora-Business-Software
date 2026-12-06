@@ -1,0 +1,28 @@
+import { redirect } from 'next/navigation';
+import { Suspense } from 'react';
+import { QuoteTermsForm } from '@/components/setup/quote-terms-form';
+import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { defaultTermsFor, quoteTermsOf } from '@/lib/crm/quote-terms';
+
+export default function QuoteTermsPage() {
+  return (
+    <Suspense fallback={<div className="card h-64 animate-pulse" />}>
+      <QuoteTerms />
+    </Suspense>
+  );
+}
+
+async function QuoteTerms() {
+  const cu = await requireSetupAccess();
+  if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
+  const t = quoteTermsOf(cu.org.settings?.quoteTerms, cu.org.city, cu.org.settings?.businessType);
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      <div>
+        <h1 className="text-2xl font-semibold">Quotation Terms</h1>
+        <p className="text-sm text-muted">Standard terms &amp; conditions filled into every new quotation. You can still edit them on each quotation.</p>
+      </div>
+      <QuoteTermsForm initial={t} suggested={defaultTermsFor(cu.org.settings?.businessType)} />
+    </div>
+  );
+}

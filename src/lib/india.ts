@@ -59,7 +59,7 @@ export function formatINR(value: unknown, opts: { decimals?: number; symbol?: bo
   return opts.symbol === false ? s : `₹${s}`;
 }
 
-/** Short form for dashboards: ₹4.5 L, ₹1.2 Cr. */
+/** Short form for headline numbers: ₹4.5 L, ₹1.2 Cr. */
 export function formatINRShort(value: unknown): string {
   const n = Number(value);
   if (Number.isNaN(n)) return '';
@@ -154,4 +154,10 @@ export function amountInWords(amount: number): string {
   const rupees = Math.floor(Math.abs(amount));
   const paise = Math.round((Math.abs(amount) - rupees) * 100);
   return `Rupees ${words(rupees)}${paise ? ` and ${two(paise)} Paise` : ''} Only`;
+}
+
+/** Today (+ days) as YYYY-MM-DD in the given time zone (India by default). */
+export function dateFromToday(timeZone: string | null | undefined, days = 0) {
+  const d = new Date(Date.now() + days * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }

@@ -1,14 +1,11 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { LayoutList, Plus } from 'lucide-react';
-import { ElementIcon, ObjectIcon } from '@/components/icons';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { AlertTriangle, ArrowRight, CalendarClock, Clock, Flame, PhoneCall, Plus } from 'lucide-react';
+import { requireUser } from '@/lib/auth/current';
+import { homeData, type HomeItem } from '@/lib/crm/home';
 import { objectAccess } from '@/lib/data/access';
-import { getDb } from '@/lib/db';
-import { records } from '@/lib/db/schema';
-import { elementOf } from '@/lib/elements';
-import { formatDateTimeIN } from '@/lib/india';
+import type { Reminder } from '@/lib/crm/reminders';
+import { formatDateIN, formatDateTimeIN, formatINRShort } from '@/lib/india';
 import { getApp, listObjects } from '@/lib/metadata/queries';
 
 export default function AppHome(props: PageProps<'/app/[app]'>) {
@@ -19,107 +16,172 @@ export default function AppHome(props: PageProps<'/app/[app]'>) {
   );
 }
 
+const QUICK = ['Enquiry', 'Deal', 'Quotation', 'Ticket'];
+
+function greeting(timeZone: string) {
+  const h = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone }).format(new Date()));
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+function Metric({ href, label, value, sub, alert }: { href: string; label: string; value: string; sub?: string; alert?: boolean }) {
+  return (
+    <Link href={href} className="card group flex flex-col p-4 transition hover:shadow-md">
+      <span className="text-xs font-medium text-muted">{label}</span>
+      <span className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</span>
+      {sub && <span className={`mt-0.5 text-xs ${alert ? 'font-medium text-red-600' : 'text-muted'}`}>{sub}</span>}
+    </Link>
+  );
+}
+
+function Panel({ title, icon: Icon, href, empty, children }: { title: string; icon: typeof Flame; href?: string; empty: string; children: React.ReactNode[] }) {
+  return (
+    <section className="card flex flex-col">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <Icon className="h-4 w-4 text-el" />
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {href && (
+          <Link href={href} className="ml-auto text-xs text-el hover:underline">
+            View all
+          </Link>
+        )}
+      </div>
+      {children.length ? <ul className="divide-y divide-line">{children}</ul> : <p className="px-4 py-6 text-center text-sm text-muted">{empty}</p>}
+    </section>
+  );
+}
+
+function Row({ href, item, right }: { href: string; item: HomeItem; right?: string }) {
+  return (
+    <li>
+      <Link href={href} className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{item.name || '(no name)'}</span>
+          {item.detail && <span className="block truncate text-xs text-muted">{item.detail}</span>}
+        </span>
+        {right && <span className={`shrink-0 text-xs tabular-nums ${item.tone === 'late' ? 'font-medium text-red-600' : 'text-muted'}`}>{right}</span>}
+      </Link>
+    </li>
+  );
+}
+
+/** Time of day for a reminder today, e.g. "3:30 pm". */
+const timeIN = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+
+function FollowUpRow({ base, r }: { base: string; r: Reminder }) {
+  return (
+    <Row
+      href={r.related ? `${base}/${r.related.object}/${r.related.id}` : `${base}/FollowUp/${r.id}`}
+      item={{ id: r.id, object: 'FollowUp', name: r.name, detail: r.type ?? '', ...(r.overdue ? { tone: 'late' as const } : {}) }}
+      right={r.overdue ? `Due ${formatDateIN(r.dueDate)}` : r.remindAt ? timeIN(r.remindAt) : 'Today'}
+    />
+  );
+}
+
 async function Home({ params }: PageProps<'/app/[app]'>) {
   const { app: appName } = await params;
   const cu = await requireUser();
   const app = await getApp(cu.org.id, appName);
   if (!app) return null;
-  const theme = elementOf(app.element);
-  const canCustomize = hasSystemPermission(cu, 'customizeApplication');
-  const objs = (await listObjects(cu.org.id)).filter((o) => app.navItems.includes(o.apiName) && objectAccess(cu, o.apiName).read);
-  const order = new Map(app.navItems.map((k, i) => [k, i]));
-  objs.sort((a, b) => (order.get(a.apiName) ?? 0) - (order.get(b.apiName) ?? 0));
-  const ids = objs.map((o) => o.id);
-  const byId = new Map(objs.map((o) => [o.id, o]));
+  const base = `/app/${app.apiName}`;
+  const inApp = (k: string) => app.navItems.includes(k);
+  const objs = new Map((await listObjects(cu.org.id)).map((o) => [o.apiName, o]));
+  const d = await homeData(cu);
+  const firstName = cu.user.name.split(' ')[0];
 
-  const db = await getDb();
-  // Private objects only count / show the user's own records here (unless they can view all).
-  const visible = objs.filter((o) => o.defaultSharing !== 'private' || objectAccess(cu, o.apiName).viewAll).map((o) => o.id);
-  const own = ids.filter((i) => !visible.includes(i));
-  const scope = and(
-    eq(records.orgId, cu.org.id),
-    eq(records.isDeleted, false),
-    sql`(${visible.length ? inArray(records.objectId, visible) : sql`false`} or (${own.length ? inArray(records.objectId, own) : sql`false`} and ${records.ownerId} = ${cu.user.id}))`,
-  );
-  const [counts, recent] = ids.length
-    ? await Promise.all([
-        db.select({ objectId: records.objectId, n: sql<number>`count(*)::int` }).from(records).where(scope).groupBy(records.objectId),
-        db.select({ id: records.id, name: records.name, objectId: records.objectId, updatedAt: records.updatedAt }).from(records).where(scope).orderBy(desc(records.updatedAt)).limit(8),
-      ])
-    : [[], []];
-  const countOf = new Map(counts.map((c) => [c.objectId, Number(c.n)]));
+  const metrics = [
+    d.enquiries && inApp('Enquiry') && (
+      <Metric key="enq" href={`${base}/Enquiry`} label="New enquiries this month" value={String(d.enquiries.newThisMonth)} sub={`${d.enquiries.hot} hot · ${d.enquiries.uncontacted} not yet contacted`} />
+    ),
+    d.deals && inApp('Deal') && <Metric key="pipe" href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} label="Open pipeline" value={formatINRShort(d.deals.pipeline)} sub={`${formatINRShort(d.deals.weighted)} weighted`} />,
+    d.deals && inApp('Deal') && (
+      <Metric key="won" href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} label="Won this month" value={formatINRShort(d.deals.wonThisMonth)} sub={`${d.deals.wonCount} deal${d.deals.wonCount === 1 ? '' : 's'}`} />
+    ),
+    d.invoices && inApp('Invoice') && (
+      <Metric key="inv" href={`${base}/Invoice`} label="Payments to collect" value={formatINRShort(d.invoices.due)} sub={d.invoices.overdueCount ? `${formatINRShort(d.invoices.overdue)} overdue on ${d.invoices.overdueCount} invoice${d.invoices.overdueCount > 1 ? 's' : ''}` : 'Nothing overdue'} alert={d.invoices.overdueCount > 0} />
+    ),
+    d.tickets && inApp('Ticket') && (
+      <Metric key="tix" href={`${base}/Ticket`} label="Open tickets" value={String(d.tickets.open)} sub={d.tickets.breached ? `${d.tickets.breached} past SLA` : `${d.tickets.urgent} high priority`} alert={d.tickets.breached > 0} />
+    ),
+    d.followUps && (
+      <Metric
+        key="fu"
+        href={`${base}/FollowUp`}
+        label="Calls & tasks due today"
+        value={String(d.followUps.today.total)}
+        sub={d.followUps.overdue.total ? `${d.followUps.overdue.total} overdue follow-up${d.followUps.overdue.total > 1 ? 's' : ''}` : 'Nothing overdue'}
+        alert={d.followUps.overdue.total > 0}
+      />
+    ),
+  ].filter(Boolean);
+
+  const quick = QUICK.filter((k) => inApp(k) && objs.has(k) && objectAccess(cu, k).create);
 
   return (
-    <div className="space-y-6">
-      <section className="relative overflow-hidden rounded-2xl p-6 text-white" style={{ background: theme.gradient }}>
-        <ElementIcon element={app.element} className="absolute -right-6 -top-6 h-40 w-40 opacity-15" />
-        <p className="text-xs uppercase tracking-[0.25em] text-white/70">
-          {theme.name}
-        </p>
-        <h1 className="mt-1 text-2xl font-semibold">{app.label}</h1>
-        <p className="mt-1 max-w-2xl text-white/80">{app.description || theme.tagline}</p>
-      </section>
-
-      {objs.length === 0 && (
-        <section className="card p-6">
-          <h2 className="font-semibold">Set up {app.label}</h2>
-          <p className="mt-1 text-sm text-muted">This app has no objects yet. Add the things it should track; each one becomes a tab.</p>
-          {canCustomize ? (
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <Link href={`/setup/objects/new?app=${app.apiName}`} className="rounded-lg border border-line p-4 transition hover:border-[var(--el-primary)] hover:bg-el-tint">
-                <Plus className="h-5 w-5 text-el" />
-                <div className="mt-2 font-medium">Create a custom object</div>
-                <div className="text-sm text-muted">e.g. Site Visits, Projects, Vehicles. Then add its fields, layouts and rules in Settings.</div>
-              </Link>
-              <Link href={`/profile/apps/${app.apiName}`} className="rounded-lg border border-line p-4 transition hover:border-[var(--el-primary)] hover:bg-el-tint">
-                <LayoutList className="h-5 w-5 text-el" />
-                <div className="mt-2 font-medium">Add existing objects as tabs</div>
-                <div className="text-sm text-muted">Reuse Customers, Contacts, Products and others, with the same data as in your other apps.</div>
-              </Link>
-            </div>
-          ) : (
-            <p className="mt-3 text-sm text-muted">Ask your administrator to add objects to this app.</p>
-          )}
-        </section>
-      )}
-
-      <section className={objs.length ? '' : 'hidden'}>
-        <h2 className="mb-3 text-sm font-semibold text-muted">At a glance</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {objs.map((o) => (
-            <Link key={o.id} href={`/app/${app.apiName}/${o.apiName}`} className="card group p-4 transition hover:shadow-md">
-              <div className="flex items-center gap-2 text-sm text-muted">
-                <ObjectIcon name={o.icon} className="h-4 w-4 text-el" />
-                {o.pluralLabel}
-              </div>
-              <div className="mt-2 text-2xl font-semibold tabular-nums">{(countOf.get(o.id) ?? 0).toLocaleString('en-IN')}</div>
-            </Link>
-          ))}
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">
+            {greeting(cu.org.timezone)}, {firstName}
+          </h1>
+          <p className="text-sm text-muted">{formatDateIN(d.today)} · here is what needs you today.</p>
         </div>
-      </section>
-
-      <section className={objs.length ? "card" : "hidden"}>
-        <h2 className="border-b border-line px-5 py-3 text-sm font-semibold">Recently updated</h2>
-        {recent.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-muted">Nothing here yet. Open a tab above and create your first record.</p>
-        ) : (
-          <ul className="divide-y divide-line">
-            {recent.map((r) => {
-              const o = byId.get(r.objectId)!;
-              return (
-                <li key={r.id} className="flex items-center gap-3 px-5 py-2.5">
-                  <ObjectIcon name={o.icon} className="h-4 w-4 text-el" />
-                  <Link href={`/app/${app.apiName}/${o.apiName}/${r.id}`} className="min-w-0 truncate font-medium text-el hover:underline">
-                    {r.name || '(no name)'}
-                  </Link>
-                  <span className="text-xs text-muted">{o.label}</span>
-                  <span className="ml-auto whitespace-nowrap text-xs text-muted">{formatDateTimeIN(r.updatedAt)}</span>
-                </li>
-              );
-            })}
-          </ul>
+        {quick.length > 0 && (
+          <div className="ml-auto flex flex-wrap gap-2">
+            {quick.map((k) => (
+              <Link key={k} href={`${base}/${k}/new`} className="btn-secondary !py-1.5">
+                <Plus className="h-4 w-4" /> {objs.get(k)!.label}
+              </Link>
+            ))}
+          </div>
         )}
-      </section>
+      </div>
+
+      {metrics.length > 0 && <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">{metrics}</div>}
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        {d.followUps && (
+          <Panel title={`Calls & tasks due today${d.followUps.today.total > d.followUps.today.items.length ? ` (${d.followUps.today.total})` : ''}`} icon={PhoneCall} href={`${base}/FollowUp`} empty="Nothing due today.">
+            {d.followUps.today.items.map((r) => (
+              <FollowUpRow key={r.id} base={base} r={r} />
+            ))}
+          </Panel>
+        )}
+        {d.followUps && (
+          <Panel title={`Overdue follow-ups${d.followUps.overdue.total ? ` (${d.followUps.overdue.total})` : ''}`} icon={Clock} href={`${base}/FollowUp`} empty="Nothing overdue. Well done!">
+            {d.followUps.overdue.items.map((r) => (
+              <FollowUpRow key={r.id} base={base} r={r} />
+            ))}
+          </Panel>
+        )}
+        {inApp('Enquiry') && d.enquiries && (
+          <Panel title="Hot enquiries" icon={Flame} href={`${base}/Enquiry`} empty="No hot enquiries waiting.">
+            {d.hotEnquiries.map((e) => (
+              <Row key={e.id} href={`${base}/Enquiry/${e.id}`} item={e} />
+            ))}
+          </Panel>
+        )}
+        {inApp('Deal') && d.deals && (
+          <Panel title="Deals closing this month" icon={ArrowRight} href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} empty="No deals due to close this month.">
+            {d.closingDeals.map((x) => (
+              <Row key={x.id} href={`${base}/Deal/${x.id}`} item={x} right={`${formatINRShort(x.amount ?? 0)} · ${x.tone === 'late' ? 'was due ' : ''}${formatDateIN(x.when)}`} />
+            ))}
+          </Panel>
+        )}
+        {inApp('Ticket') && d.tickets && (
+          <Panel title="Tickets needing attention" icon={AlertTriangle} href={`${base}/Ticket`} empty="No urgent tickets.">
+            {d.urgentTickets.map((t) => (
+              <Row key={t.id} href={`${base}/Ticket/${t.id}`} item={t} />
+            ))}
+          </Panel>
+        )}
+        {objectAccess(cu, 'Meeting').read && (
+          <Panel title="My meetings this week" icon={CalendarClock} href={objs.has('Meeting') && inApp('Meeting') ? `${base}/Meeting` : undefined} empty="No meetings in the next 7 days.">
+            {d.meetings.map((m) => (
+              <Row key={m.id} href={`${base}/Meeting/${m.id}`} item={m} right={formatDateTimeIN(m.when)} />
+            ))}
+          </Panel>
+        )}
+      </div>
     </div>
   );
 }

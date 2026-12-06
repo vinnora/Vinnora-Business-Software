@@ -1,15 +1,17 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
-import { ArrowDown, ArrowUp, Plus, Search } from 'lucide-react';
+import { Columns3, Copy, Plus, Search, Table2 } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
-import { FieldValue } from '@/components/records/field-value';
+import { KanbanBoard } from '@/components/records/kanban-board';
+import { RecordGrid, type GridColumn } from '@/components/records/record-grid';
 import { ViewPicker } from '@/components/records/view-picker';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
-import { columnFields, displayField } from '@/lib/data/layout-view';
-import { listRecords } from '@/lib/data/records';
-import { describeObject, getListViews } from '@/lib/metadata/describe';
+import { columnFields, displayField, editableField, inlineEditable } from '@/lib/data/layout-view';
+import { listAllRecords, listRecords } from '@/lib/data/records';
+import { isNumeric } from '@/lib/metadata/field-types';
+import { describeObject, getListViews, type ObjectDef } from '@/lib/metadata/describe';
 
 export default function ObjectListPage(props: PageProps<'/app/[app]/[object]'>) {
   return (
@@ -22,6 +24,16 @@ export default function ObjectListPage(props: PageProps<'/app/[app]/[object]'>) 
 function ListSkeleton() {
   return <div className="card h-96 animate-pulse" />;
 }
+
+const PAGE_SIZES = [25, 50, 100, 200];
+const BOARD_LIMIT = 2000;
+const UNSORTABLE = ['formula', 'rollup', 'multipicklist', 'encrypted', 'geolocation'];
+
+/** Objects that move through stages, so a board (Kanban) view earns its place. Others list as a table only. */
+const BOARD_OBJECTS = new Set(['Enquiry', 'Deal', 'Ticket', 'JobCard']);
+
+/** Dropdown fields a board can be built on; none for objects without a board. */
+const boardFields = (obj: ObjectDef) => (BOARD_OBJECTS.has(obj.apiName) ? obj.fields : []).filter((f) => f.type === 'picklist' && f.settings.values?.length);
 
 async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]'>) {
   const { app, object } = await params;
@@ -41,29 +53,44 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
   const sortField = one('sort') || view?.sortField || 'updatedAt';
   const sortDir = (one('dir') as 'asc' | 'desc') || (view?.sortDir as 'asc' | 'desc') || 'desc';
   const page = Math.max(1, Number(one('page')) || 1);
+  const size = PAGE_SIZES.includes(Number(one('size'))) ? Number(one('size')) : 25;
   const q = one('q') || '';
+  const pickable = boardFields(obj);
+  const mode = one('mode') === 'board' && pickable.length ? 'board' : 'table';
 
-  const result = await listRecords(cu, obj.apiName, {
+  const base = `/app/${app}/${obj.apiName}`;
+  const appHref = `/app/${app}`;
+  const qs = (patch: Record<string, string | number | undefined>) => {
+    const p = new URLSearchParams();
+    const merged = {
+      view: view?.id,
+      q: q || undefined,
+      pf: one('pf'),
+      pid: one('pid'),
+      sort: one('sort'),
+      dir: one('dir'),
+      size: size !== 25 ? String(size) : undefined,
+      mode: mode === 'board' ? 'board' : undefined,
+      by: one('by'),
+      sum: one('sum'),
+      page: page > 1 ? String(page) : undefined,
+      ...patch,
+    };
+    for (const [k, v] of Object.entries(merged)) if (v !== undefined && v !== '') p.set(k, String(v));
+    const s = p.toString();
+    return s ? `${base}?${s}` : base;
+  };
+  const listOpts = {
     scope: (view?.scope as 'all' | 'mine' | 'recent') || 'all',
     filters: view?.filters || [],
     search: q,
     sortField,
     sortDir,
-    page,
-    pageSize: 25,
     parentField: one('pf'),
     parentId: one('pid'),
-  });
-  const cols = columnFields(cu, obj, view?.columns?.length ? view.columns : ['name', 'ownerId', 'updatedAt']);
-  const base = `/app/${app}/${obj.apiName}`;
-  const qs = (patch: Record<string, string | number | undefined>) => {
-    const p = new URLSearchParams();
-    const merged = { view: view?.id, q: q || undefined, pf: one('pf'), pid: one('pid'), sort: one('sort'), dir: one('dir'), page: page > 1 ? String(page) : undefined, ...patch };
-    for (const [k, v] of Object.entries(merged)) if (v !== undefined && v !== '') p.set(k, String(v));
-    const s = p.toString();
-    return s ? `${base}?${s}` : base;
   };
-  const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+  const cols = columnFields(cu, obj, view?.columns?.length ? view.columns : ['name', 'ownerId', 'updatedAt']);
+  const formatRules = view?.formatRules || [];
 
   return (
     <div className="space-y-4">
@@ -78,17 +105,23 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <form method="get" action={base} className="relative" role="search">
             {view && <input type="hidden" name="view" value={view.id} />}
+            {mode === 'board' && <input type="hidden" name="mode" value="board" />}
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
             <input name="q" defaultValue={q} placeholder={`Search ${obj.pluralLabel.toLowerCase()}…`} className="field-input w-56 pl-9" type="search" />
           </form>
-          <Link href={`${base}/views/new?from=${view?.id ?? ''}`} className="btn-secondary" title="Create a list view starting from this one">
-            New View
-          </Link>
-          {view && (view.ownerId === cu.user.id || (!view.ownerId && hasSystemPermission(cu, 'customizeApplication'))) && (
-            <Link href={`${base}/views/${view.id}`} className="btn-secondary">
-              Edit View
-            </Link>
+          {pickable.length > 0 && (
+            <div className="inline-flex rounded-md border border-line bg-white p-0.5" role="group" aria-label="Display as">
+              <Link href={qs({ mode: undefined, page: undefined })} aria-current={mode === 'table' ? 'page' : undefined} className={`inline-flex items-center gap-1 rounded px-2 py-1 text-sm ${mode === 'table' ? 'bg-el text-white' : 'text-gray-600 hover:bg-gray-100'}`} title="Table">
+                <Table2 className="h-4 w-4" /> Table
+              </Link>
+              <Link href={qs({ mode: 'board', page: undefined })} aria-current={mode === 'board' ? 'page' : undefined} className={`inline-flex items-center gap-1 rounded px-2 py-1 text-sm ${mode === 'board' ? 'bg-el text-white' : 'text-gray-600 hover:bg-gray-100'}`} title="Board">
+                <Columns3 className="h-4 w-4" /> Board
+              </Link>
+            </div>
           )}
+          <Link href={`${base}/duplicates`} className="btn-secondary" title={`Find ${obj.pluralLabel.toLowerCase()} that look like duplicates`}>
+            <Copy className="h-4 w-4" /> Find duplicates
+          </Link>
           {access.create && (
             <Link href={`${base}/new`} className="btn-primary">
               <Plus className="h-4 w-4" /> New
@@ -97,66 +130,118 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
         </div>
       </div>
 
-      <div className="card overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="border-b border-line bg-gray-50/80 text-left text-xs uppercase tracking-wide text-gray-500">
-            <tr>
-              {cols.map((c) => {
-                const sortable = !['formula', 'rollup', 'multipicklist', 'encrypted', 'geolocation'].includes(c.type);
-                const active = sortField === c.apiName;
-                return (
-                  <th key={c.apiName} scope="col" className="whitespace-nowrap px-4 py-2.5 font-semibold">
-                    {sortable ? (
-                      <Link href={qs({ sort: c.apiName, dir: active && sortDir === 'asc' ? 'desc' : 'asc', page: undefined })} className="inline-flex items-center gap-1 hover:text-ink">
-                        {c.label}
-                        {active && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
-                      </Link>
-                    ) : (
-                      c.label
-                    )}
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {result.records.length === 0 && (
-              <tr>
-                <td colSpan={cols.length} className="px-4 py-14 text-center text-muted">
-                  {q ? `No ${obj.pluralLabel.toLowerCase()} match “${q}”.` : `No ${obj.pluralLabel.toLowerCase()} yet.`}
-                  {access.create && !q && (
-                    <>
-                      {' '}
-                      <Link href={`${base}/new`} className="font-medium text-el hover:underline">
-                        Create the first one
-                      </Link>
-                    </>
-                  )}
-                </td>
-              </tr>
-            )}
-            {result.records.map((r) => (
-              <tr key={r.id} className="border-b border-line last:border-0 hover:bg-el-tint/40">
-                {cols.map((c) => (
-                  <td key={c.apiName} className="max-w-xs truncate px-4 py-2.5">
-                    {c.apiName === 'name' ? (
-                      <Link href={`${base}/${r.id}`} className="font-medium text-el hover:underline">
-                        {String(r.values.name || '(no name)')}
-                      </Link>
-                    ) : (
-                      <FieldValue field={displayField(c)} value={r.values[c.apiName]} refName={r.refNames[c.apiName]} appHref={`/app/${app}`} />
-                    )}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {mode === 'board' ? (
+        <Board cu={cu} obj={obj} listOpts={listOpts} cols={cols} view={view} formatRules={formatRules} one={one} qs={qs} base={base} appHref={appHref} />
+      ) : (
+        <Table
+          cu={cu}
+          obj={obj}
+          listOpts={listOpts}
+          cols={cols}
+          page={page}
+          size={size}
+          sortField={sortField}
+          sortDir={sortDir}
+          formatRules={formatRules}
+          qs={qs}
+          base={base}
+          appHref={appHref}
+          q={q}
+          canCreate={access.create}
+        />
+      )}
+    </div>
+  );
+}
 
-      <div className="flex items-center justify-between text-sm text-muted">
-        <span>
+type CU = Awaited<ReturnType<typeof requireUser>>;
+type ListOpts = Parameters<typeof listRecords>[2];
+type Cols = ReturnType<typeof columnFields>;
+type View = Awaited<ReturnType<typeof getListViews>>[number] | undefined;
+type QS = (patch: Record<string, string | number | undefined>) => string;
+
+async function Table({
+  cu,
+  obj,
+  listOpts,
+  cols,
+  page,
+  size,
+  sortField,
+  sortDir,
+  formatRules,
+  qs,
+  base,
+  appHref,
+  q,
+  canCreate,
+}: {
+  cu: CU;
+  obj: ObjectDef;
+  listOpts: ListOpts;
+  cols: Cols;
+  page: number;
+  size: number;
+  sortField: string;
+  sortDir: 'asc' | 'desc';
+  formatRules: NonNullable<View>['formatRules'];
+  qs: QS;
+  base: string;
+  appHref: string;
+  q: string;
+  canCreate: boolean;
+}) {
+  const result = await listRecords(cu, obj.apiName, { ...listOpts, page, pageSize: size });
+  const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+  const columns: GridColumn[] = cols.map((c) => {
+    const active = sortField === c.apiName;
+    return {
+      ...editableField(c),
+      editable: inlineEditable(cu, obj, c),
+      sortHref: UNSORTABLE.includes(c.type) ? undefined : qs({ sort: c.apiName, dir: active && sortDir === 'asc' ? 'desc' : 'asc', page: undefined }),
+      sorted: active ? sortDir : undefined,
+    };
+  });
+  const bulkFields = obj.fields.filter((f) => f.apiName !== 'name' && inlineEditable(cu, obj, f)).map(editableField);
+
+  return (
+    <>
+      <RecordGrid
+        object={obj.apiName}
+        objectLabel={obj.label}
+        pluralLabel={obj.pluralLabel}
+        recordHref={base}
+        appHref={appHref}
+        columns={columns}
+        rows={result.records.map((r) => ({ id: r.id, values: r.values, refNames: r.refNames, canEdit: r.access.edit, canDelete: r.access.delete }))}
+        bulkFields={bulkFields}
+        formatRules={formatRules}
+        emptyText={
+          <>
+            {q ? `No ${obj.pluralLabel.toLowerCase()} match “${q}”.` : `No ${obj.pluralLabel.toLowerCase()} yet.`}
+            {canCreate && !q && (
+              <>
+                {' '}
+                <Link href={`${base}/new`} className="font-medium text-el hover:underline">
+                  Create the first one
+                </Link>
+              </>
+            )}
+          </>
+        }
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+        <span className="flex items-center gap-3">
           {result.total.toLocaleString('en-IN')} {result.total === 1 ? obj.label.toLowerCase() : obj.pluralLabel.toLowerCase()}
+          <span className="inline-flex items-center gap-1">
+            Rows per page:
+            {PAGE_SIZES.map((n) => (
+              <Link key={n} href={qs({ size: n === 25 ? undefined : n, page: undefined })} className={`rounded px-1.5 ${n === size ? 'bg-el-tint font-medium text-el-dark' : 'hover:text-ink'}`} aria-current={n === size ? 'true' : undefined}>
+                {n}
+              </Link>
+            ))}
+          </span>
         </span>
         {pages > 1 && (
           <div className="flex items-center gap-2">
@@ -176,6 +261,95 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+async function Board({
+  cu,
+  obj,
+  listOpts,
+  cols,
+  view,
+  formatRules,
+  one,
+  qs,
+  base,
+  appHref,
+}: {
+  cu: CU;
+  obj: ObjectDef;
+  listOpts: ListOpts;
+  cols: Cols;
+  view: View;
+  formatRules: NonNullable<View>['formatRules'];
+  one: (k: string) => string | undefined;
+  qs: QS;
+  base: string;
+  appHref: string;
+}) {
+  const pickable = boardFields(obj);
+  const field =
+    pickable.find((f) => f.apiName === one('by')) ||
+    pickable.find((f) => f.apiName === view?.kanbanField) ||
+    pickable.find((f) => f.apiName === 'stage' || f.apiName === 'status') ||
+    pickable[0];
+  const numericFields = columnFields(cu, obj, obj.fields.filter((f) => isNumeric(f.type) || ((f.type === 'formula' || f.type === 'rollup') && isNumeric(f.settings.returnType || ''))).map((f) => f.apiName));
+  const sumParam = one('sum');
+  const sumField =
+    sumParam === 'none'
+      ? undefined
+      : numericFields.find((f) => f.apiName === sumParam) || numericFields.find((f) => f.apiName === view?.kanbanSumField) || (sumParam ? undefined : cols.find((c) => c.type === 'currency'));
+  const { records, total, truncated } = await listAllRecords(cu, obj.apiName, listOpts, BOARD_LIMIT);
+  const cardFields = cols.filter((c) => c.apiName !== 'name' && c.apiName !== field.apiName).slice(0, 4);
+
+  return (
+    <div className="space-y-3">
+      <form method="get" action={base} className="flex flex-wrap items-end gap-3 text-sm">
+        {view && <input type="hidden" name="view" value={view.id} />}
+        <input type="hidden" name="mode" value="board" />
+        {one('q') && <input type="hidden" name="q" value={one('q')} />}
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-muted">Columns by</span>
+          <select name="by" defaultValue={field.apiName} className="field-input !w-52">
+            {pickable.map((f) => (
+              <option key={f.apiName} value={f.apiName}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-muted">Total per column</span>
+          <select name="sum" defaultValue={sumField?.apiName || 'none'} className="field-input !w-52">
+            <option value="none">Count only</option>
+            {numericFields.map((f) => (
+              <option key={f.apiName} value={f.apiName}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="btn-secondary">Apply</button>
+        <span className="ml-auto text-muted">
+          {truncated ? `Showing the first ${BOARD_LIMIT.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')}` : `${total.toLocaleString('en-IN')} ${total === 1 ? obj.label.toLowerCase() : obj.pluralLabel.toLowerCase()}`}
+          {' · '}
+          <Link href={qs({ mode: undefined })} className="text-el hover:underline">
+            Back to table
+          </Link>
+        </span>
+      </form>
+      <KanbanBoard
+        object={obj.apiName}
+        recordHref={base}
+        appHref={appHref}
+        field={{ apiName: field.apiName, label: field.label }}
+        lanes={(field.settings.values || []).filter((v) => v.isActive !== false).map((v) => ({ value: v.value, label: v.label || v.value, color: v.color }))}
+        cards={records.map((r) => ({ id: r.id, values: r.values, refNames: r.refNames, canEdit: r.access.edit && inlineEditable(cu, obj, field) }))}
+        cardFields={cardFields.map((f) => ({ ...displayField(f), label: f.label }))}
+        sumField={sumField ? { ...displayField(sumField), label: sumField.label } : undefined}
+        formatRules={formatRules}
+      />
     </div>
   );
 }

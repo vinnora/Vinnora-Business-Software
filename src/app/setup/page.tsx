@@ -1,15 +1,13 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { Box, History, LayoutTemplate, ShieldCheck, Tags, TextCursorInput, Zap, type LucideIcon } from 'lucide-react';
+import { Box, History, ShieldCheck, TextCursorInput, Zap, type LucideIcon } from 'lucide-react';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { recentSettings, type SettingKind } from '@/lib/setup/recent';
 
 const KINDS: Record<SettingKind, { label: string; icon: LucideIcon }> = {
   object: { label: 'Object', icon: Box },
   field: { label: 'Field', icon: TextCursorInput },
-  layout: { label: 'Page Layout', icon: LayoutTemplate },
-  recordType: { label: 'Record Type', icon: Tags },
-  validationRule: { label: 'Alert Rule', icon: ShieldCheck },
+  validationRule: { label: 'Alert', icon: ShieldCheck },
   automation: { label: 'Automation', icon: Zap },
 };
 
@@ -51,7 +49,7 @@ async function Home() {
         {items.length === 0 ? (
           <div className="card p-8 text-center">
             <p className="font-medium">No changes yet</p>
-            <p className="mt-1 text-sm text-muted">Fields, layouts, rules and automations you create or edit will show up here for quick access.</p>
+            <p className="mt-1 text-sm text-muted">Fields, alerts and automations you create or edit will show up here for quick access.</p>
           </div>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

@@ -7,7 +7,7 @@ import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { fallbackLayout, formSections } from '@/lib/data/layout-view';
 import { recordName } from '@/lib/data/records';
-import { describeObject, getRecordTypes, resolveLayout } from '@/lib/metadata/describe';
+import { describeObject, getRecordTypes, objectLayout } from '@/lib/metadata/describe';
 import { isRelationship } from '@/lib/metadata/field-types';
 
 export default function NewRecordPage(props: PageProps<'/app/[app]/[object]/new'>) {
@@ -51,7 +51,7 @@ async function NewRecord({ params, searchParams }: PageProps<'/app/[app]/[object
     );
   }
 
-  const layout = (await resolveLayout(cu.org.id, obj.id, cu.profile?.id ?? null, chosenRt?.id ?? null)) || fallbackLayout(obj);
+  const layout = (await objectLayout(cu.org.id, obj.id)) || fallbackLayout(obj);
   // Pre-fill from the URL (?customer=<id>&stage=…), e.g. "New" on a related list.
   const values: Record<string, unknown> = {};
   const refNames: Record<string, string> = {};

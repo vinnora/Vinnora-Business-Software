@@ -5,7 +5,7 @@ import { RecordForm } from '@/components/records/record-form';
 import { requireUser } from '@/lib/auth/current';
 import { fallbackLayout, formSections } from '@/lib/data/layout-view';
 import { getRecord, RecordError } from '@/lib/data/records';
-import { describeObject, getRecordTypes, resolveLayout } from '@/lib/metadata/describe';
+import { describeObject, getRecordTypes, objectLayout } from '@/lib/metadata/describe';
 
 export default function EditRecordPage(props: PageProps<'/app/[app]/[object]/[id]/edit'>) {
   return (
@@ -29,7 +29,7 @@ async function EditRecord({ params }: PageProps<'/app/[app]/[object]/[id]/edit'>
   }
   const { record, row } = found;
   if (!record.access.edit) return <p className="card p-8 text-center text-muted">You can&apos;t edit this {obj.label.toLowerCase()}.</p>;
-  const layout = (await resolveLayout(cu.org.id, obj.id, cu.profile?.id ?? null, row.recordTypeId)) || fallbackLayout(obj);
+  const layout = (await objectLayout(cu.org.id, obj.id)) || fallbackLayout(obj);
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">

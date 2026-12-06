@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState, useTransition } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Lock, Plus, Search, Trash2, X } from 'lucide-react';
 import type { LayoutDefinition, LayoutSection } from '@/lib/db/schema';
-import { saveLayout } from '@/lib/setup/actions';
+import { saveObjectLayout } from '@/lib/setup/actions';
 
 export interface LayoutField {
   apiName: string;
@@ -26,23 +26,30 @@ export interface RelatedOption {
 let uid = 0;
 const newId = () => `s${Date.now().toString(36)}${uid++}`;
 
+/**
+ * Edits the object's page layout in place on a record page: the record's own values show under each
+ * field so the page reads as it will look. Saving applies to every record of the object.
+ */
 export function LayoutEditor({
   objectApi,
-  layoutId,
-  initialName,
+  objectLabel,
+  doneHref,
   initial,
   fields,
   related,
+  previews = {},
 }: {
   objectApi: string;
-  layoutId: string | null;
-  initialName: string;
+  objectLabel: string;
+  /** The record page to return to, out of edit mode. */
+  doneHref: string;
   initial: LayoutDefinition;
   fields: LayoutField[];
   related: RelatedOption[];
+  /** The current record's value per field, already rendered. */
+  previews?: Record<string, React.ReactNode>;
 }) {
   const router = useRouter();
-  const [name, setName] = useState(initialName);
   const [sections, setSections] = useState<LayoutSection[]>(() => structuredClone(initial.sections));
   const [highlights, setHighlights] = useState<string[]>(initial.highlights || []);
   const [readOnly, setReadOnly] = useState<string[]>(initial.readOnly || []);
@@ -99,10 +106,10 @@ export function LayoutEditor({
   const save = () =>
     start(async () => {
       setError(null);
-      const r = await saveLayout(objectApi, layoutId, name, { sections, highlights, readOnly, required, relatedLists: rels });
+      const r = await saveObjectLayout(objectApi, { sections, highlights, readOnly, required, relatedLists: rels });
       if (!r.ok) return setError(r.error);
       setSaved(true);
-      if (!layoutId) router.replace(`/setup/objects/${objectApi}/layouts/${r.id}`);
+      router.replace(doneHref);
       router.refresh();
     });
 
@@ -132,9 +139,12 @@ export function LayoutEditor({
         className={`group flex items-center gap-2 rounded-md border bg-white px-2 py-1.5 text-sm ${dragging === api ? 'opacity-40' : ''} ${f.required || required.includes(api) ? 'border-l-4 border-l-red-400 border-line' : 'border-line'}`}
       >
         <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-gray-400" aria-hidden />
-        <span className="min-w-0 flex-1 truncate">
-          {f.label}
-          {(f.computed || f.system) && <Lock className="ml-1 inline h-3 w-3 text-gray-400" aria-label="Read only" />}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs text-muted">
+            {f.label}
+            {(f.computed || f.system) && <Lock className="ml-1 inline h-3 w-3 text-gray-400" aria-label="Read only" />}
+          </span>
+          <span className="block truncate">{previews[api] ?? <span className="text-gray-300">—</span>}</span>
         </span>
         {!f.computed && !f.system && (
           <>
@@ -155,18 +165,18 @@ export function LayoutEditor({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium">Layout name</span>
-          <input className="field-input w-72" value={name} onChange={(e) => (touch(), setName(e.target.value))} />
-        </label>
+      <div className="sticky top-[calc(var(--shell-h,0px)+0.5rem)] z-20 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-el-tint px-4 py-2.5 shadow-sm">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-el-dark">Editing the {objectLabel.toLowerCase()} page</p>
+          <p className="text-xs text-muted">Drag fields to arrange them. Changes apply to every {objectLabel.toLowerCase()}, for everyone.</p>
+        </div>
         <div className="ml-auto flex items-center gap-2">
           {saved && <span className="text-sm text-emerald-700">Saved</span>}
-          <Link href={`/setup/objects/${objectApi}/layouts`} className="btn-secondary">
-            Back
+          <Link href={doneHref} className="btn-secondary">
+            Cancel
           </Link>
           <button className="btn-primary" onClick={save} disabled={pending}>
-            {pending ? 'Saving…' : 'Save Layout'}
+            {pending ? 'Saving…' : 'Save page'}
           </button>
         </div>
       </div>

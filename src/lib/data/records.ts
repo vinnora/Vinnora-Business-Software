@@ -5,7 +5,6 @@
  */
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
-import { runAutomations } from '@/lib/automation/engine';
 import { getDb } from '@/lib/db';
 import { fields as fieldsTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
 import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engine';
@@ -13,8 +12,14 @@ import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/de
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
 import { stateCodeOf, STATES } from '@/lib/india';
 import { fieldAccess, objectAccess, recordAccess } from './access';
+import { matchCondition, resolveToken } from './conditions';
 import { decryptValue, maskValue } from './crypto';
+import { findDuplicates, type DuplicateMatchResult } from './duplicates';
+import { writeHistory } from './history';
 import { coerceValue, FieldValueError, formatAutoNumber, isBlank } from './values';
+import { afterDelete, afterSave, beforeSave, type SaveChannel } from '@/lib/crm/hooks';
+import { isManagedField } from '@/lib/crm/scoring';
+import { planLimitReason } from '@/lib/plan-limits';
 
 type CU = NonNullable<CurrentUser>;
 type Row = typeof records.$inferSelect;
@@ -39,6 +44,29 @@ export class RecordError extends Error {
   }
 }
 
+/** The record matches existing records under a duplicate rule. */
+export class DuplicateError extends RecordError {
+  constructor(
+    message: string,
+    public duplicates: DuplicateMatchResult[],
+    /** A blocking rule matched: the record can't be saved even with allowDuplicates. */
+    public blocking: boolean,
+  ) {
+    super(message, 409);
+  }
+}
+
+export interface SaveOptions {
+  /** Save even when a "warn" duplicate rule matches (blocking rules still stop the save). */
+  allowDuplicates?: boolean;
+  /** Internal (merging): don't check duplicate rules at all. */
+  skipDuplicateCheck?: boolean;
+  /** Where the save came from (lead routing can be limited to web-form and API enquiries). Default app. */
+  channel?: SaveChannel;
+  /** Sample data: don't run automations (emails, WhatsApp) or send webhooks. */
+  quiet?: boolean;
+}
+
 /** A record as pages see it: flat values (system columns + data), calculated fields and display names. */
 export interface RecordView {
   id: string;
@@ -51,7 +79,7 @@ export interface RecordView {
 
 const SYSTEM_COLUMNS = ['name', 'ownerId', 'createdById', 'createdAt', 'updatedById', 'updatedAt', 'recordTypeId'] as const;
 
-function flatten(r: Row): Record<string, unknown> {
+export function flatten(r: Row): Record<string, unknown> {
   return {
     ...r.data,
     name: r.name,
@@ -172,6 +200,18 @@ async function computeRollups(cu: CU, obj: ObjectDef, parentIds: string[]): Prom
   return out;
 }
 
+/**
+ * A record's values with its totals (roll-ups) and formulas worked out, for server-side use such as
+ * automation merge fields. No field-level security or masking: callers decide what to expose.
+ */
+export async function calculatedValues(cu: CU, obj: ObjectDef, id: string, values: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const hasRollups = obj.fields.some((f) => f.type === 'rollup');
+  const out = { ...values, ...(hasRollups ? (await computeRollups(cu, obj, [id])).get(id) || {} : {}) };
+  const get = makeGetter(obj, out, orgGlobals(cu));
+  for (const f of obj.fields) if (f.type === 'formula') out[f.apiName] = get(f.apiName);
+  return out;
+}
+
 /** Display names of referenced records (Links, owner, audit users), batched. */
 async function resolveNames(cu: CU, obj: ObjectDef, list: Record<string, unknown>[]): Promise<Record<string, string>> {
   const db = await getDb();
@@ -253,7 +293,7 @@ function conditionSql(obj: ObjectDef, c: FilterCondition, cu: CU): SQL | undefin
   const col = (SYSTEM_COLUMNS as readonly string[]).includes(c.field)
     ? sql`${sql.raw(`"records"."${c.field.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}"`)}::text`
     : sql`${records.data}->>${c.field}`;
-  const raw = c.value === '$User.Id' ? cu.user.id : (c.value ?? '');
+  const raw = c.value === '$User.Id' ? cu.user.id : resolveToken(c.value);
   const numeric = ['number', 'currency', 'percent'].includes(f.type);
   const lhs = numeric ? sql`(${col})::numeric` : col;
   const rhs = numeric ? sql`${Number(raw)}::numeric` : sql`${raw}`;
@@ -334,6 +374,24 @@ export async function listRecords(cu: CU, apiName: string, o: ListOptions = {}) 
     db.select({ count: sql<number>`count(*)::int` }).from(records).where(cond),
   ]);
   return { object: obj, records: await shape(cu, obj, rows), total: Number(count), page, pageSize };
+}
+
+/**
+ * Every record matching the options (for exports, reports and boards), up to `max`. Returns
+ * `truncated` when more records matched than were returned.
+ */
+export async function listAllRecords(cu: CU, apiName: string, o: Omit<ListOptions, 'page' | 'pageSize'> = {}, max = 20000) {
+  const obj = await requireObject(cu, apiName);
+  if (!objectAccess(cu, apiName).read) throw new RecordError(`You don't have access to ${obj.pluralLabel}`, 403);
+  const out: RecordView[] = [];
+  let total = 0;
+  for (let page = 1; out.length < max; page++) {
+    const r = await listRecords(cu, apiName, { ...o, page, pageSize: 200 });
+    total = r.total;
+    out.push(...r.records);
+    if (r.records.length < 200) break;
+  }
+  return { object: obj, records: out.slice(0, max), total, truncated: total > max };
 }
 
 export async function getRecord(cu: CU, apiName: string, id: string) {
@@ -426,7 +484,7 @@ async function runValidationRules(cu: CU, obj: ObjectDef, values: Record<string,
  * Create or update. `input` holds field api names → submitted values; fields the user can't edit
  * and computed fields are ignored.
  */
-export async function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>) {
+export async function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions = {}) {
   const obj = await requireObject(cu, apiName);
   const db = await getDb();
   const oa = objectAccess(cu, apiName);
@@ -437,6 +495,10 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     if (!found.record.access.edit) throw new RecordError(`You can't edit this ${obj.label.toLowerCase()}`, 403);
   } else if (!oa.create) {
     throw new RecordError(`You can't create ${obj.pluralLabel.toLowerCase()}`, 403);
+  } else if (!opts.quiet) {
+    // Sample data (quiet) is exempt; it doesn't count against the plan either.
+    const overLimit = await planLimitReason(cu, apiName);
+    if (overLimit) throw new RecordError(overLimit, 402);
   }
 
   const before = existing ? flatten(existing) : null;
@@ -446,7 +508,9 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
   for (const f of obj.fields) {
     if (!(f.apiName in input)) continue;
     if (isComputed(f.type) || (f.isSystem && f.apiName !== 'name' && f.apiName !== 'ownerId')) continue;
-    if (!fieldAccess(cu, apiName, f.apiName).edit) continue;
+    if (!fieldAccess(cu, apiName, f.apiName).edit || isManagedField(apiName, f.apiName)) continue;
+    // A dropdown value that has since been switched off stays valid on records that already have it.
+    if (f.type === 'picklist' && before && !isBlank(before[f.apiName]) && String(input[f.apiName] ?? '') === String(before[f.apiName])) continue;
     try {
       const v = coerceValue(f, input[f.apiName]);
       // Keep the stored secret when an encrypted field is submitted unchanged (masked) or blank.
@@ -468,6 +532,7 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     }
     if (isBlank(next.ownerId)) next.ownerId = cu.user.id;
   }
+  await beforeSave(cu, obj, existing?.id ?? null, next, !existing, opts.channel ?? 'app', fieldErrors, before);
 
   // Record type: chosen on create; it narrows dropdown values.
   let recordTypeId: string | null = existing?.recordTypeId ?? null;
@@ -533,6 +598,16 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
 
   await runValidationRules(cu, obj, next, before);
 
+  // Duplicate rules: blocking matches always stop the save; warnings stop it unless allowed.
+  const dups = opts.skipDuplicateCheck ? { matches: [], rules: [], blocking: false } : await findDuplicates(cu, obj, next, before, existing?.id ?? null);
+  if (dups.matches.length && (dups.blocking || !opts.allowDuplicates)) {
+    const names = dups.matches.slice(0, 3).map((d) => `"${d.name || '(no name)'}"`).join(', ');
+    const msg = dups.blocking
+      ? `This ${obj.label.toLowerCase()} looks like a duplicate of ${names} and can't be saved (${dups.rules.join(', ')}).`
+      : `This ${obj.label.toLowerCase()} looks like a duplicate of ${names} (${dups.rules.join(', ')}).`;
+    throw new DuplicateError(msg, dups.matches, dups.blocking);
+  }
+
   // Name: auto number on create, otherwise the submitted name.
   let name = String(next.name ?? '');
   if (!existing && obj.nameFieldType === 'autonumber') name = formatAutoNumber(obj.autoNumberFormat || '{0000}', await nextAutoNumber(obj.id, null));
@@ -561,7 +636,12 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     savedId = created.id;
   }
   const saved = { ...next, ...data, name, ownerId, recordTypeId };
-  await runAutomations(cu, obj, savedId, saved, before);
+  if (obj.trackHistory) await writeHistory(cu, obj, savedId, before, saved);
+  // Loaded lazily: the automation engine imports this module, and a static import back would be a
+  // cycle that the production bundle resolves in the wrong order.
+  const { runAutomations } = await import('@/lib/automation/engine');
+  if (!opts.quiet) await runAutomations(cu, obj, savedId, saved, before);
+  await afterSave(cu, obj, savedId, saved, !existing, opts.quiet);
   // Success alert rules: ids of the messages to show on the next page.
   const notices = (await matchingAlertRules(cu, obj, 'success', saved, before)).map((r) => r.id);
   return { id: savedId, notices };
@@ -574,6 +654,8 @@ export async function deleteRecord(cu: CU, apiName: string, id: string) {
   const db = await getDb();
   const now = new Date();
   await db.update(records).set({ isDeleted: true, deletedAt: now, updatedById: cu.user.id }).where(eq(records.id, id));
+  if (obj.trackHistory) await writeHistory(cu, obj, id, null, null, 'deleted');
+  await afterDelete(cu, obj, id, record.values);
 
   // Cascade to Parent Link children (one level per object; deeper levels follow recursively).
   const allObjects = await db.select({ apiName: objects.apiName }).from(objects).where(eq(objects.orgId, cu.org.id));
@@ -593,38 +675,7 @@ export async function deleteRecord(cu: CU, apiName: string, id: string) {
 }
 
 /** In-memory version of a filter condition (roll-up filters, workflow criteria). */
-export function matchCondition(v: unknown, c: FilterCondition): boolean {
-  const s = v === null || v === undefined ? '' : Array.isArray(v) ? v.join(';') : String(v);
-  const val = c.value ?? '';
-  const n = Number(s);
-  const m = Number(val);
-  switch (c.operator) {
-    case 'equals':
-      return s.toLowerCase() === val.toLowerCase();
-    case 'notEquals':
-      return s.toLowerCase() !== val.toLowerCase();
-    case 'contains':
-      return s.toLowerCase().includes(val.toLowerCase());
-    case 'notContains':
-      return !s.toLowerCase().includes(val.toLowerCase());
-    case 'startsWith':
-      return s.toLowerCase().startsWith(val.toLowerCase());
-    case 'lessThan':
-      return s !== '' && n < m;
-    case 'greaterThan':
-      return s !== '' && n > m;
-    case 'lessOrEqual':
-      return s !== '' && n <= m;
-    case 'greaterOrEqual':
-      return s !== '' && n >= m;
-    case 'isBlank':
-      return s === '';
-    case 'isNotBlank':
-      return s !== '';
-    case 'in':
-      return val.split(',').map((x) => x.trim().toLowerCase()).includes(s.toLowerCase());
-  }
-}
+export { matchCondition } from './conditions';
 
 /** Display name of a record or user by id (for pre-filled Link fields). */
 export async function recordName(cu: CU, referenceTo: string, id: string): Promise<string | null> {

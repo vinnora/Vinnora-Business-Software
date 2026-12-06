@@ -43,7 +43,10 @@ export function coerceValue(f: FieldDef, raw: unknown): unknown {
     case 'longtext':
     case 'richtext':
     case 'phone': {
-      const v = String(s);
+      // Indian mobiles get the +91 country code and a readable split: "+91 98765 43210".
+      const digits = String(s).replace(/[\s()-]/g, '');
+      const m = /^(?:\+?91|0)?([6-9]\d{9})$/.exec(digits);
+      const v = m ? `+91 ${m[1].slice(0, 5)} ${m[1].slice(5)}` : String(s);
       const max = f.settings.length || MAX_LEN[f.type] || 255;
       if (v.length > max) fail(`must be ${max.toLocaleString('en-IN')} characters or fewer`);
       return v;

@@ -2,7 +2,7 @@
 import { cache } from 'react';
 import { and, asc, eq } from 'drizzle-orm';
 import { getDb } from '@/lib/db';
-import { fields, layoutAssignments, listViews, objects, pageLayouts, recordTypes, type FieldSettings, type LayoutDefinition } from '@/lib/db/schema';
+import { fields, listViews, objects, pageLayouts, recordTypes, type FieldSettings, type LayoutDefinition } from '@/lib/db/schema';
 import { SYSTEM_FIELDS } from './standard-objects';
 
 export interface FieldDef {
@@ -83,18 +83,12 @@ export const getObjectById = cache(async (orgId: string, objectId: string) => {
   return obj ?? null;
 });
 
-/** The layout for a profile (and record type), falling back to the object's default layout. */
-export const resolveLayout = cache(async (orgId: string, objectId: string, profileId: string | null, recordTypeId: string | null): Promise<LayoutDefinition | null> => {
+/**
+ * The object's page layout. There is one per object, shared by every user and record type, and
+ * administrators change it in place on the record page.
+ */
+export const objectLayout = cache(async (orgId: string, objectId: string): Promise<LayoutDefinition | null> => {
   const db = await getDb();
-  if (profileId) {
-    const assigned = await db
-      .select({ layout: pageLayouts.layout, rt: layoutAssignments.recordTypeId })
-      .from(layoutAssignments)
-      .innerJoin(pageLayouts, eq(pageLayouts.id, layoutAssignments.layoutId))
-      .where(and(eq(layoutAssignments.orgId, orgId), eq(layoutAssignments.objectId, objectId), eq(layoutAssignments.profileId, profileId)));
-    const match = assigned.find((a) => a.rt === recordTypeId) || assigned.find((a) => !a.rt);
-    if (match) return match.layout;
-  }
   const [def] = await db
     .select({ layout: pageLayouts.layout })
     .from(pageLayouts)

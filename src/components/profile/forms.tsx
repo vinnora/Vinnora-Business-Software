@@ -2,21 +2,14 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
-import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import {
   changePassword,
-  createApp,
-  deleteApp,
-  saveApp,
   updateCompany,
   updateMyProfile,
-  type AppInput,
   type CompanyInput,
   type MyProfileInput,
-  type NewAppInput,
   type Result,
 } from '@/lib/profile/actions';
-import { LauncherCardPreview, ThemePicker } from './app-theme';
 import { MONTHS, TIMEZONES } from '@/lib/profile/options';
 import { STATE_NAMES } from '@/lib/india';
 
@@ -187,6 +180,33 @@ export function CompanyForm({ initial, readOnly }: { initial: CompanyInput; read
         </div>
       </section>
       <section className="card p-5">
+        <h2 className="font-semibold">Bank &amp; UPI</h2>
+        <p className="text-sm text-muted">Printed on quotations, proformas and invoices with a UPI QR code, so customers can pay advances straight away.</p>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <Field label="UPI ID" hint="e.g. business@okhdfcbank">
+            <input className="field-input" value={v.payment.upiId} onChange={(e) => set({ payment: { ...v.payment, upiId: e.target.value } })} placeholder="business@okhdfcbank" {...common} />
+          </Field>
+          <Field label="UPI payee name" hint="Shown in the customer's UPI app.">
+            <input className="field-input" value={v.payment.payeeName} onChange={(e) => set({ payment: { ...v.payment, payeeName: e.target.value } })} {...common} />
+          </Field>
+          <Field label="Account name">
+            <input className="field-input" value={v.payment.accountName} onChange={(e) => set({ payment: { ...v.payment, accountName: e.target.value } })} {...common} />
+          </Field>
+          <Field label="Account number">
+            <input className="field-input" inputMode="numeric" maxLength={18} value={v.payment.accountNumber} onChange={(e) => set({ payment: { ...v.payment, accountNumber: e.target.value } })} {...common} />
+          </Field>
+          <Field label="IFSC">
+            <input className="field-input uppercase" maxLength={11} value={v.payment.ifsc} onChange={(e) => set({ payment: { ...v.payment, ifsc: e.target.value } })} placeholder="HDFC0001234" {...common} />
+          </Field>
+          <Field label="Bank and branch">
+            <div className="grid grid-cols-2 gap-2">
+              <input className="field-input" value={v.payment.bankName} onChange={(e) => set({ payment: { ...v.payment, bankName: e.target.value } })} placeholder="Bank" aria-label="Bank name" {...common} />
+              <input className="field-input" value={v.payment.branch} onChange={(e) => set({ payment: { ...v.payment, branch: e.target.value } })} placeholder="Branch" aria-label="Branch" {...common} />
+            </div>
+          </Field>
+        </div>
+      </section>
+      <section className="card p-5">
         <h2 className="font-semibold">Regional</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <Field label="Financial year starts in">
@@ -222,168 +242,3 @@ export function CompanyForm({ initial, readOnly }: { initial: CompanyInput; read
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* App manager                                                         */
-/* ------------------------------------------------------------------ */
-
-/** Create an app with just a name, description, theme and who can open it. */
-export function NewAppForm() {
-  const router = useRouter();
-  const [v, setV] = useState<NewAppInput>({ label: '', description: '', element: 'core', access: 'everyone' });
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-  return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="space-y-4">
-        {error && (
-          <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-            {error}
-          </p>
-        )}
-        <section className="card space-y-4 p-5">
-          <Field label="App name *">
-            <input className="field-input" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} placeholder="e.g. Field Sales, Projects, Recruitment" maxLength={40} autoFocus />
-          </Field>
-          <Field label="Description" hint="One line shown on the app launcher.">
-            <input className="field-input" value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} placeholder="e.g. Site visits, measurements and quotes for the field team" maxLength={300} />
-          </Field>
-          <div>
-            <span className="mb-1 block text-xs font-medium">Colour theme</span>
-            <ThemePicker value={v.element} onChange={(element) => setV({ ...v, element })} />
-          </div>
-          <div>
-            <span className="mb-1 block text-xs font-medium">Who can open it</span>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(
-                [
-                  ['everyone', 'Everyone', 'All users see it on their launcher'],
-                  ['admins', 'Only administrators', 'Keep it hidden while you set it up'],
-                ] as const
-              ).map(([val, label, hint]) => (
-                <label key={val} className={`cursor-pointer rounded-lg border p-3 transition ${v.access === val ? 'border-slate-900 bg-gray-50' : 'border-line hover:bg-gray-50'}`}>
-                  <input type="radio" name="access" className="sr-only" checked={v.access === val} onChange={() => setV({ ...v, access: val })} />
-                  <span className="block text-sm font-medium">{label}</span>
-                  <span className="block text-xs text-muted">{hint}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        </section>
-        <div className="flex items-center gap-2">
-          <button className="btn-secondary" onClick={() => router.push('/profile/apps')}>
-            Cancel
-          </button>
-          <button
-            className="btn-primary"
-            disabled={pending || v.label.trim().length < 2}
-            onClick={() =>
-              start(async () => {
-                setError(null);
-                const r = await createApp(v);
-                if (!r.ok) return setError(r.error);
-                router.push(`/app/${r.apiName}`);
-              })
-            }
-          >
-            {pending ? 'Creating…' : 'Create app'}
-          </button>
-        </div>
-        <p className="text-xs text-muted">The app starts with Home and Reports tabs. Next you’ll add objects to it — new custom ones or existing ones like Customers.</p>
-      </div>
-      <div>
-        <span className="mb-2 block text-xs font-medium text-muted">Launcher preview</span>
-        <LauncherCardPreview label={v.label} description={v.description} element={v.element} />
-      </div>
-    </div>
-  );
-}
-
-export function AppForm({ apiName, initial, options, isStandard }: { apiName: string; initial: AppInput; options: { key: string; label: string }[]; isStandard: boolean }) {
-  const router = useRouter();
-  const [v, setV] = useState(initial);
-  const { pending, run, status } = useSave();
-  const labelOf = new Map(options.map((o) => [o.key, o.label]));
-  const available = options.filter((o) => !v.navItems.includes(o.key));
-  const move = (i: number, d: -1 | 1) => {
-    const items = [...v.navItems];
-    [items[i], items[i + d]] = [items[i + d], items[i]];
-    setV({ ...v, navItems: items });
-  };
-  return (
-    <div className="space-y-4">
-      <section className="card p-5">
-        <h2 className="font-semibold">Details</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <Field label="App name *">
-            <input className="field-input" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} />
-          </Field>
-          <Field label="Description" hint="Shown on the app launcher card." wide>
-            <textarea className="field-input" rows={2} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} />
-          </Field>
-          <div className="sm:col-span-2">
-            <span className="mb-1 block text-xs font-medium">Colour theme</span>
-            <ThemePicker value={v.element} onChange={(element) => setV({ ...v, element })} />
-          </div>
-        </div>
-      </section>
-      <section className="card p-5">
-        <h2 className="font-semibold">Tabs</h2>
-        <p className="text-xs text-muted">The navigation bar inside the app, left to right.</p>
-        <ol className="mt-3 divide-y divide-line rounded-lg border border-line">
-          {v.navItems.map((k, i) => (
-            <li key={k} className="flex items-center gap-2 px-3 py-2 text-sm">
-              <span className="w-6 text-xs text-muted">{i + 1}</span>
-              <span className="flex-1">{labelOf.get(k) ?? k}</span>
-              <button type="button" className="rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move ${labelOf.get(k)} left`}>
-                <ArrowUp className="h-4 w-4" />
-              </button>
-              <button type="button" className="rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-30" disabled={i === v.navItems.length - 1} onClick={() => move(i, 1)} aria-label={`Move ${labelOf.get(k)} right`}>
-                <ArrowDown className="h-4 w-4" />
-              </button>
-              <button type="button" className="rounded p-1 text-gray-500 hover:bg-red-50 hover:text-red-600" onClick={() => setV({ ...v, navItems: v.navItems.filter((x) => x !== k) })} aria-label={`Remove ${labelOf.get(k)}`}>
-                <X className="h-4 w-4" />
-              </button>
-            </li>
-          ))}
-        </ol>
-        {available.length > 0 && (
-          <div className="mt-3 flex items-center gap-2">
-            <Plus className="h-4 w-4 text-el" />
-            <select className="field-input max-w-xs" value="" onChange={(e) => e.target.value && setV({ ...v, navItems: [...v.navItems, e.target.value] })} aria-label="Add a tab">
-              <option value="">Add a tab…</option>
-              {available.map((o) => (
-                <option key={o.key} value={o.key}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </section>
-      <div className="flex items-center gap-3">
-        <button className="btn-secondary" onClick={() => router.push('/profile/apps')}>
-          Back
-        </button>
-        <button className="btn-primary" disabled={pending} onClick={() => run(() => saveApp(apiName, v))}>
-          {pending ? 'Saving…' : 'Save app'}
-        </button>
-        {status}
-        {!isStandard && (
-          <button
-            className="btn-danger ml-auto"
-            disabled={pending}
-            onClick={() => {
-              if (!confirm(`Delete the ${v.label} app? Its objects and records are kept; only the app and its tabs are removed.`)) return;
-              run(
-                () => deleteApp(apiName),
-                () => router.push('/profile/apps'),
-              );
-            }}
-          >
-            <Trash2 className="h-4 w-4" /> Delete app
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
