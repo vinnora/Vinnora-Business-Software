@@ -15,7 +15,7 @@ export interface ElementTheme {
   primary: string;
   dark: string;
   tint: string;
-  /** Header / launcher gradient. */
+  /** Header gradient. */
   gradient: string;
 }
 
@@ -81,8 +81,6 @@ export const ELEMENTS: Record<ElementKey, ElementTheme> = {
     gradient: 'linear-gradient(135deg, #0F172A 0%, #334155 60%, #64748B 100%)',
   },
 };
-
-export const CLOUD_ELEMENTS: ElementKey[] = ['fire', 'water', 'air', 'earth', 'sky'];
 
 export function elementOf(key: string | null | undefined): ElementTheme {
   return ELEMENTS[(key as ElementKey) in ELEMENTS ? (key as ElementKey) : 'core'];

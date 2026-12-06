@@ -1,5 +1,6 @@
 'use client';
 
+import { ActiveSwitch } from '@/components/ui/status-toggle';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
@@ -62,7 +63,7 @@ export function AlertRuleForm({
   return (
     <div className="space-y-4">
       {error && (
-        <p role="alert" className="sticky top-2 z-30 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 shadow-md">
+        <p role="alert" className="sticky top-[calc(var(--shell-h,0px)+0.5rem)] z-30 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 shadow-md">
           {error}
         </p>
       )}
@@ -71,9 +72,9 @@ export function AlertRuleForm({
           <span className="mb-1 block text-xs font-medium">Rule name *</span>
           <input className="field-input" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} placeholder={isError ? 'e.g. Discount needs approval note' : 'e.g. Order confirmed'} />
         </label>
-        <label className="inline-flex items-center gap-2 self-end pb-2 text-sm">
-          <input type="checkbox" className="h-4 w-4 accent-[var(--el-primary)]" checked={v.isActive} onChange={(e) => setV({ ...v, isActive: e.target.checked })} /> Active
-        </label>
+        <div className="self-end pb-1.5">
+          <ActiveSwitch checked={v.isActive} onChange={(isActive) => setV({ ...v, isActive })} />
+        </div>
         <label className="block sm:col-span-2">
           <span className="mb-1 block text-xs font-medium">Description</span>
           <input className="field-input" value={v.description || ''} onChange={(e) => setV({ ...v, description: e.target.value })} />

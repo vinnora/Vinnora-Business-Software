@@ -1,5 +1,6 @@
 'use client';
 
+import { ActiveSwitch } from '@/components/ui/status-toggle';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
@@ -58,9 +59,9 @@ export function AutomationForm({ id, initial, data }: { id: string | null; initi
           <span className="mb-1 block text-xs font-medium">Automation name *</span>
           <input className="field-input" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} placeholder={`e.g. Welcome email for new ${data.objectLabel.toLowerCase()}`} />
         </label>
-        <label className="inline-flex items-center gap-2 pb-2 text-sm">
-          <input type="checkbox" className="h-4 w-4 accent-[var(--el-primary)]" checked={v.isActive} onChange={(e) => setV({ ...v, isActive: e.target.checked })} /> Active
-        </label>
+        <div className="pb-1.5">
+          <ActiveSwitch checked={v.isActive} onChange={(isActive) => setV({ ...v, isActive })} />
+        </div>
       </section>
 
       {/* Step 1 */}

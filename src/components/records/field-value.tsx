@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { Check, ExternalLink, Minus } from 'lucide-react';
+import { Check, ExternalLink, MessageCircle, Minus } from 'lucide-react';
+import { waNumber } from '@/lib/crm/whatsapp';
 import { formatDateIN, formatDateTimeIN, formatINR, formatNumberIN } from '@/lib/india';
 
 export interface DisplayField {
@@ -18,7 +19,7 @@ export function FieldValue({
   field: DisplayField;
   value: unknown;
   refName?: string;
-  /** Base path for Link fields, e.g. /app/sales */
+  /** Base path for Link fields, e.g. /app/crm */
   appHref?: string;
 }) {
   if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) {
@@ -48,10 +49,24 @@ export function FieldValue({
       );
     case 'phone': {
       const digits = String(value).replace(/[^\d+]/g, '');
+      const wa = waNumber(digits);
       return (
-        <a href={`tel:${digits}`} className="text-el hover:underline">
-          {String(value)}
-        </a>
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <a href={`tel:${digits}`} className="text-el hover:underline" title="Call">
+            {String(value)}
+          </a>
+          {wa && (
+            <a
+              href={`https://wa.me/${wa}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+              title="Chat on WhatsApp"
+            >
+              <MessageCircle className="h-3 w-3" aria-hidden /> WhatsApp
+            </a>
+          )}
+        </span>
       );
     }
     case 'url':

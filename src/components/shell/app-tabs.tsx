@@ -17,7 +17,7 @@ export function AppTabs({ tabs }: { tabs: Tab[] }) {
   const home = tabs.find((t) => t.key === 'home')?.href;
   const isActive = (t: Tab) => (t.href === home ? pathname === home : pathname === t.href || pathname.startsWith(`${t.href}/`));
   return (
-    <nav className="sticky top-0 z-30 border-b border-line bg-white/95 backdrop-blur">
+    <nav className="border-b border-line bg-white">
       <ul className="flex gap-1 overflow-x-auto px-3 sm:px-5 [scrollbar-width:none]">
         {tabs.map((t) => {
           const active = isActive(t);

@@ -15,7 +15,7 @@ async function MyProfile() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">My Profile</h1>
+        <h1 className="text-2xl font-semibold">Personal Information</h1>
         <p className="text-sm text-muted">
           {cu.profile?.name ? `${cu.profile.name} at ${cu.org.name}` : cu.org.name}
         </p>

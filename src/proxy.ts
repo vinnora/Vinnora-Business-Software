@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 const SESSION_COOKIE = 'vinnora_session';
-const PUBLIC = ['/login', '/signup'];
+const PUBLIC = ['/login', '/signup', '/pricing', '/f', '/d', '/api/v1', '/manifest.webmanifest', '/pwa'];
 
 /**
  * Optimistic check only: no session cookie → sign-in page. Pages still verify the session itself

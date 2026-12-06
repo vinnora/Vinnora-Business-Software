@@ -7,12 +7,39 @@ import { Search } from 'lucide-react';
 
 /** Settings menu. Items are added here as each area is built. */
 const GROUPS: { title: string; items: { label: string; href: string; keywords?: string }[] }[] = [
-  { title: 'Overview', items: [{ label: 'Settings Home', href: '/setup' }] },
+  {
+    title: 'Overview',
+    items: [
+      { label: 'Settings Home', href: '/setup' },
+      { label: 'Sample Data', href: '/setup/sample-data', keywords: 'demo test sample dummy example records load remove try' },
+    ],
+  },
+  {
+    title: 'App',
+    items: [{ label: 'Navigation', href: '/setup/navigation', keywords: 'tabs navigation bar menu show hide order app name' }],
+  },
   {
     title: 'Objects and Fields',
     items: [
-      { label: 'Object Manager', href: '/setup/objects', keywords: 'fields layouts record types alert rules validation rules error success message toast dropdown picklist custom object new create automations automation workflow email whatsapp follow-up assign' },
+      { label: 'Object Manager', href: '/setup/objects', keywords: 'fields relationships alerts alert rules validation rules error success message toast dropdown picklist custom object new create automations automation workflow email whatsapp follow-up assign' },
     ],
+  },
+  {
+    title: 'Data',
+    items: [{ label: 'Import / Export', href: '/setup/import-export', keywords: 'import export csv excel xlsx spreadsheet upload download field mapping bulk update tally' }],
+  },
+  {
+    title: 'Sales',
+    items: [
+      { label: 'What You Sell', href: '/setup/business-type', keywords: 'business type goods services products agency trader manufacturer deal stages units hsn sac pipeline' },
+      { label: 'Leads', href: '/setup/leads', keywords: 'lead scoring score rating hot warm cold routing round robin assignment assign owner enquiry' },
+      { label: 'Web Enquiry Form', href: '/setup/web-form', keywords: 'web to lead website form embed capture enquiry contact us' },
+      { label: 'Quotation Terms', href: '/setup/quote-terms', keywords: 'terms conditions t&c quotation quote validity jurisdiction payment terms delivery freight ex-works for advance' },
+    ],
+  },
+  {
+    title: 'Integrations',
+    items: [{ label: 'API & Webhooks', href: '/setup/integrations', keywords: 'api key rest webhook tally zoho shopify zapier make integration connect' }],
   },
 ];
 

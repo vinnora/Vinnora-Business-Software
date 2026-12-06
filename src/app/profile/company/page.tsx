@@ -17,7 +17,7 @@ async function Company() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Company</h1>
+        <h1 className="text-2xl font-semibold">Company Details</h1>
         <p className="text-sm text-muted">Business details used across the CRM, quotations and invoices.</p>
       </div>
       <CompanyForm
@@ -33,6 +33,15 @@ async function Company() {
           pincode: o.pincode ?? '',
           fiscalYearStartMonth: o.fiscalYearStartMonth,
           timezone: o.timezone,
+          payment: {
+            upiId: o.settings?.payment?.upiId ?? '',
+            payeeName: o.settings?.payment?.payeeName ?? '',
+            bankName: o.settings?.payment?.bankName ?? '',
+            accountName: o.settings?.payment?.accountName ?? '',
+            accountNumber: o.settings?.payment?.accountNumber ?? '',
+            ifsc: o.settings?.payment?.ifsc ?? '',
+            branch: o.settings?.payment?.branch ?? '',
+          },
         }}
       />
     </div>

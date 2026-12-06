@@ -13,11 +13,12 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { automationRuns, automations, records, users, type AutomationAction, type AutomationStepResult, type FilterCondition } from '@/lib/db/schema';
-import { matchCondition, recordGetter } from '@/lib/data/records';
+import { matchCondition } from '@/lib/data/conditions';
+import { calculatedValues, recordGetter } from '@/lib/data/records';
 import { coerceValue, FieldValueError, isBlank } from '@/lib/data/values';
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isRelationship } from '@/lib/metadata/field-types';
-import { formatDateIN, formatDateTimeIN, formatINR, formatNumberIN } from '@/lib/india';
+import { formatDateIN, formatDateTimeIN, formatINR, formatNumberIN, dateFromToday } from '@/lib/india';
 import { updatableFields } from './form-data';
 import { normalizeMobile, sendEmail, sendWhatsApp } from './senders';
 
@@ -78,7 +79,22 @@ class RecordContext {
       .from(records)
       .where(and(eq(records.id, id), eq(records.orgId, orgId), eq(records.objectId, target.id), eq(records.isDeleted, false)))
       .limit(1);
-    return row ? { obj: target, values: { ...row.data, name: row.name, ownerId: row.ownerId } } : null;
+    // Totals and formulas too, so messages can quote e.g. {{account.currentBalance}} or {{invoice.balanceDue}}.
+    return row ? { obj: target, values: await calculatedValues(this.cu, target, row.id, { ...row.data, name: row.name, ownerId: row.ownerId }) } : null;
+  }
+
+  private calc: Promise<Record<string, unknown>> | null = null;
+
+  /** This record's values with totals and formulas worked out (formulas may depend on totals). */
+  private calculated(): Promise<Record<string, unknown>> {
+    this.calc ??= calculatedValues(this.cu, this.obj, this.recordId, this.values);
+    return this.calc;
+  }
+
+  /** Change a value of this record (after an automation updated it). */
+  set(field: string, value: unknown) {
+    this.values[field] = value;
+    this.calc = null;
   }
 
   /** Raw value at a path ("status", "customer.email", "ownerId.email") with its field and Link display name. */
@@ -86,7 +102,8 @@ class RecordContext {
     const [head, sub] = path.split('.', 2);
     if (!sub) {
       const field = this.obj.byApi[head] ?? null;
-      const value = recordGetter(this.cu, this.obj, this.values)(head);
+      const value =
+        field && (field.type === 'rollup' || field.type === 'formula') ? ((await this.calculated())[head] ?? null) : recordGetter(this.cu, this.obj, this.values)(head);
       const refName = field && isRelationship(field.type) ? String((await this.linkedRecord(head))?.values.name ?? '') : undefined;
       return { value, field, refName };
     }
@@ -132,12 +149,6 @@ function formatValue(field: Pick<FieldDef, 'type' | 'settings'> | null, value: u
     default:
       return Array.isArray(value) ? value.join(', ') : String(value);
   }
-}
-
-/** Today (+ days) as YYYY-MM-DD in the workspace's time zone. */
-function dateFromToday(timeZone: string, days: number) {
-  const d = new Date(Date.now() + days * 86_400_000);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 
 async function activeUser(orgId: string, id: unknown) {
@@ -232,7 +243,7 @@ async function runAction(ctx: RecordContext, a: AutomationAction): Promise<Slot>
         .where(where)
         .returning({ id: records.id });
       if (!updated.length) return skipped('updateField', 'The record to update was not found');
-      if (target === obj) ctx.values[a.field] = value;
+      if (target === obj) ctx.set(a.field, value);
       const where_ = target === obj ? '' : ` on ${target.label}`;
       return done('updateField', `${field.label}${where_} set to ${formatValue(field, value) || 'empty'}`);
     }

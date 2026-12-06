@@ -5,9 +5,19 @@ import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { validationRules } from '@/lib/db/schema';
-import { deleteRecord, RecordError, saveRecord, type SaveMessage } from './records';
+import { deleteRecord, DuplicateError, RecordError, saveRecord, type SaveMessage } from './records';
 
-export type SaveState = { error?: string; fieldErrors?: Record<string, string>; messages?: SaveMessage[]; values?: Record<string, unknown> } | undefined;
+export type SaveState =
+  | {
+      error?: string;
+      fieldErrors?: Record<string, string>;
+      messages?: SaveMessage[];
+      values?: Record<string, unknown>;
+      /** Possible duplicates found by duplicate rules; `canOverride` = the user may save anyway. */
+      duplicates?: { id: string; name: string; canView: boolean }[];
+      canOverride?: boolean;
+    }
+  | undefined;
 
 const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
 const UUID_RE = /^[0-9a-f-]{36}$/i;
@@ -46,8 +56,11 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
 
   let saved: { id: string; notices: string[] };
   try {
-    saved = await saveRecord(cu, object, id, input);
+    saved = await saveRecord(cu, object, id, input, { allowDuplicates: form.get('allowDuplicates') === '1' });
   } catch (e) {
+    if (e instanceof DuplicateError) {
+      return { error: e.message, values: input, duplicates: e.duplicates.map((d) => ({ id: d.id, name: d.name, canView: d.canView })), canOverride: !e.blocking };
+    }
     if (e instanceof RecordError) return { error: e.message, fieldErrors: e.fieldErrors, messages: e.messages, values: input };
     throw e;
   }

@@ -2,9 +2,9 @@
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { getDb } from '@/lib/db';
-import { automations, fields, objects, pageLayouts, recordTypes, validationRules } from '@/lib/db/schema';
+import { automations, fields, objects, validationRules } from '@/lib/db/schema';
 
-export type SettingKind = 'object' | 'field' | 'layout' | 'recordType' | 'validationRule' | 'automation';
+export type SettingKind = 'object' | 'field' | 'validationRule' | 'automation';
 
 export interface RecentSetting {
   kind: SettingKind;
@@ -30,7 +30,7 @@ export async function recentSettings(org: { id: string; createdAt: Date }, limit
   const per = limit;
   const base = (id: string) => `/setup/objects/${id}`;
 
-  const [objs, flds, lays, rts, rules, autos] = await Promise.all([
+  const [objs, flds, rules, autos] = await Promise.all([
     db
       .select({ title: objects.label, api: objects.apiName, icon: objects.icon, createdAt: objects.createdAt, updatedAt: objects.updatedAt })
       .from(objects)
@@ -43,20 +43,6 @@ export async function recentSettings(org: { id: string; createdAt: Date }, limit
       .innerJoin(objects, eq(objects.id, fields.objectId))
       .where(and(eq(fields.orgId, org.id), gt(activity(fields.createdAt, fields.updatedAt), cutoff)))
       .orderBy(desc(activity(fields.createdAt, fields.updatedAt)))
-      .limit(per),
-    db
-      .select({ title: pageLayouts.name, key: pageLayouts.id, objLabel: objects.label, api: objects.apiName, icon: objects.icon, createdAt: pageLayouts.createdAt, updatedAt: pageLayouts.updatedAt })
-      .from(pageLayouts)
-      .innerJoin(objects, eq(objects.id, pageLayouts.objectId))
-      .where(and(eq(pageLayouts.orgId, org.id), gt(activity(pageLayouts.createdAt, pageLayouts.updatedAt), cutoff)))
-      .orderBy(desc(activity(pageLayouts.createdAt, pageLayouts.updatedAt)))
-      .limit(per),
-    db
-      .select({ title: recordTypes.label, key: recordTypes.id, objLabel: objects.label, api: objects.apiName, icon: objects.icon, createdAt: recordTypes.createdAt, updatedAt: recordTypes.updatedAt })
-      .from(recordTypes)
-      .innerJoin(objects, eq(objects.id, recordTypes.objectId))
-      .where(and(eq(recordTypes.orgId, org.id), gt(activity(recordTypes.createdAt, recordTypes.updatedAt), cutoff)))
-      .orderBy(desc(activity(recordTypes.createdAt, recordTypes.updatedAt)))
       .limit(per),
     db
       .select({ title: validationRules.name, key: validationRules.id, objLabel: objects.label, api: objects.apiName, icon: objects.icon, createdAt: validationRules.createdAt, updatedAt: validationRules.updatedAt })
@@ -82,8 +68,6 @@ export async function recentSettings(org: { id: string; createdAt: Date }, limit
   const all: RecentSetting[] = [
     ...objs.map((r) => ({ kind: 'object' as const, title: r.title, objectLabel: null, objectIcon: r.icon, href: base(r.api), ...stamp(r) })),
     ...flds.map((r) => ({ kind: 'field' as const, title: r.title, objectLabel: r.objLabel, objectIcon: r.icon, href: `${base(r.api)}/fields/${r.key}`, ...stamp(r) })),
-    ...lays.map((r) => ({ kind: 'layout' as const, title: r.title, objectLabel: r.objLabel, objectIcon: r.icon, href: `${base(r.api)}/layouts/${r.key}`, ...stamp(r) })),
-    ...rts.map((r) => ({ kind: 'recordType' as const, title: r.title, objectLabel: r.objLabel, objectIcon: r.icon, href: `${base(r.api)}/record-types/${r.key}`, ...stamp(r) })),
     ...rules.map((r) => ({ kind: 'validationRule' as const, title: r.title, objectLabel: r.objLabel, objectIcon: r.icon, href: `${base(r.api)}/alert-rules/${r.key}`, ...stamp(r) })),
     ...autos.map((r) => ({ kind: 'automation' as const, title: r.title, objectLabel: r.objLabel, objectIcon: r.icon, href: `${base(r.api)}/automations/${r.key}`, ...stamp(r) })),
   ];

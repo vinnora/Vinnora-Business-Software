@@ -11,6 +11,15 @@ export type CurrentUser = Awaited<ReturnType<typeof loadCurrentUser>>;
 async function loadCurrentUser() {
   const session = await readSession();
   if (!session) return null;
+  return userContext(session.userId, session.orgId);
+}
+
+/**
+ * The same shape as the signed-in user, for work done on someone's behalf without a session:
+ * API requests (the key's user) and web-form enquiries (the workspace's administrator).
+ */
+export async function userContext(userId: string, orgId: string) {
+  const session = { userId, orgId };
   const db = await getDb();
   const rows = await db
     .select({ user: users, org: orgs, profile: profiles })

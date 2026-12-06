@@ -14,7 +14,7 @@ export function ObjectForm({ initial, apps, preselectApp }: { initial?: ObjectFo
   const router = useRouter();
   const editing = Boolean(initial?.apiName);
   const [v, setV] = useState<ObjectFormValues>(
-    initial || { label: '', pluralLabel: '', nameFieldLabel: '', nameFieldType: 'text', autoNumberFormat: '', icon: 'box', defaultSharing: 'readwrite', allowActivities: true, allowReports: true, allowSearch: true, trackHistory: false, addToApps: preselectApp && apps.some((a) => a.apiName === preselectApp) ? [preselectApp] : [] },
+    initial || { label: '', pluralLabel: '', nameFieldLabel: '', nameFieldType: 'text', autoNumberFormat: '', icon: 'box', defaultSharing: 'readwrite', allowActivities: true, allowReports: true, allowSearch: true, trackHistory: true, addToApps: preselectApp && apps.some((a) => a.apiName === preselectApp) ? [preselectApp] : [] },
   );
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);

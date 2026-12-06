@@ -71,3 +71,27 @@ export const FIELD_TYPE_MAP = Object.fromEntries(FIELD_TYPES.map((t) => [t.type,
 export const isComputed = (type: string) => Boolean(FIELD_TYPE_MAP[type as FieldType]?.computed);
 export const isRelationship = (type: string) => type === 'lookup' || type === 'masterdetail';
 export const isNumeric = (type: string) => type === 'number' || type === 'currency' || type === 'percent';
+
+/** Types that can be changed straight from a list cell, a board or bulk edit. */
+export const INLINE_EDIT_TYPES = new Set([
+  'text',
+  'textarea',
+  'longtext',
+  'email',
+  'phone',
+  'url',
+  'number',
+  'currency',
+  'percent',
+  'checkbox',
+  'date',
+  'datetime',
+  'time',
+  'picklist',
+  'multipicklist',
+  'lookup',
+  'masterdetail',
+  'gstin',
+  'pan',
+  'pincode',
+]);

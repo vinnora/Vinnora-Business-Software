@@ -6,11 +6,16 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { getDb } from '@/lib/db';
 import { orgs, users } from '@/lib/db/schema';
+import { INDUSTRY_KEYS } from '@/lib/industries';
+import { isPlanKey, quote, TERM_MONTHS } from '@/lib/pricing';
 import { seedWorkspace } from '@/lib/metadata/seed';
+import { isBusinessType } from '@/lib/crm/business-type';
+import { applyBusinessType } from '@/lib/crm/business-type-apply';
 import { isValidGSTIN, stateCodeOf } from '@/lib/india';
 import { createSession, destroySession } from './session';
 
-export type AuthState = { error?: string; fields?: Record<string, string> } | undefined;
+/** `step`: the sign-up step (0 business, 1 industry, 2 plan) the error belongs to. */
+export type AuthState = { error?: string; fields?: Record<string, string>; step?: number } | undefined;
 
 const signupSchema = z.object({
   company: z.string().trim().min(2, 'Enter your company name').max(120),
@@ -23,26 +28,46 @@ const signupSchema = z.object({
 
 export async function signup(_prev: AuthState, form: FormData): Promise<AuthState> {
   const raw = Object.fromEntries(['company', 'name', 'email', 'password', 'state', 'gstin'].map((k) => [k, String(form.get(k) ?? '')]));
-  const parsed = signupSchema.safeParse(raw);
   const keep = { company: raw.company, name: raw.name, email: raw.email, state: raw.state, gstin: raw.gstin };
-  if (!parsed.success) return { error: parsed.error.issues[0].message, fields: keep };
+  const fail = (error: string, step: number): AuthState => ({ error, fields: keep, step });
+  const parsed = signupSchema.safeParse(raw);
+  if (!parsed.success) return fail(parsed.error.issues[0].message, 0);
   const d = parsed.data;
-  if (d.gstin && !isValidGSTIN(d.gstin)) return { error: 'That GSTIN is not valid. Check it or leave it blank for now.', fields: keep };
+  if (d.gstin && !isValidGSTIN(d.gstin)) return fail('That GSTIN is not valid. Check it or leave it blank for now.', 0);
   const stateCode = stateCodeOf(d.state);
-  if (!stateCode) return { error: 'Choose your state from the list', fields: keep };
-  if (d.gstin && d.gstin.slice(0, 2) !== stateCode) return { error: 'The GSTIN belongs to a different state than the one chosen.', fields: keep };
+  if (!stateCode) return fail('Choose your state from the list', 0);
+  if (d.gstin && d.gstin.slice(0, 2) !== stateCode) return fail('The GSTIN belongs to a different state than the one chosen.', 0);
+
+  const industry = String(form.get('industry') ?? '');
+  const sells = String(form.get('sells') ?? '');
+  if (!isBusinessType(sells)) return fail('Choose what you sell: goods or services', 1);
+  if (!INDUSTRY_KEYS.includes(industry)) return fail('Choose the industry your business is in', 1);
+  const months = Number(form.get('months'));
+  if (!TERM_MONTHS.includes(months)) return fail('Choose how often you want to be billed', 2);
+  const plan = String(form.get('plan') ?? '');
+  if (!isPlanKey(plan)) return fail('Choose a plan', 2);
+  const q = quote(plan, months);
 
   const db = await getDb();
   const existing = await db.select({ id: users.id }).from(users).where(eq(sql`lower(${users.email})`, d.email)).limit(1);
-  if (existing.length) return { error: 'An account with this email already exists. Sign in instead.', fields: keep };
+  if (existing.length) return fail('An account with this email already exists. Sign in instead.', 0);
 
   const passwordHash = await bcrypt.hash(d.password, 12);
   const { userId, orgId } = await db.transaction(async (tx) => {
     const [org] = await tx
       .insert(orgs)
-      .values({ name: d.company, legalName: d.company, gstin: d.gstin || null, pan: d.gstin ? d.gstin.slice(2, 12) : null, stateCode })
+      .values({
+        name: d.company,
+        legalName: d.company,
+        gstin: d.gstin || null,
+        pan: d.gstin ? d.gstin.slice(2, 12) : null,
+        stateCode,
+        industry,
+        subscription: { plan, months, pricePerMonth: q.perMonth, startedAt: new Date().toISOString() },
+      })
       .returning({ id: orgs.id });
-    const { adminProfileId } = await seedWorkspace(tx as never, org.id);
+    const { adminProfileId } = await seedWorkspace(tx as never, org.id, industry);
+    await applyBusinessType(tx as never, org.id, sells);
     const [user] = await tx
       .insert(users)
       .values({ orgId: org.id, name: d.name, email: d.email, passwordHash, profileId: adminProfileId, title: 'Administrator' })

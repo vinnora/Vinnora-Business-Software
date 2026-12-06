@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { getDb } from '@/lib/db';
 import {
   apps,
+  duplicateRules,
   fields,
   layoutAssignments,
   listViews,
@@ -13,11 +14,14 @@ import {
   profiles,
   recordTypes,
   validationRules,
+  type DuplicateMatch,
   type FieldSettings,
   type FilterCondition,
+  type FormatRule,
   type LayoutDefinition,
   type PicklistValue,
 } from '@/lib/db/schema';
+import { alertTemplate } from '@/lib/automation/templates';
 import { compile, FormulaError, referencedFields } from '@/lib/formula/engine';
 import { describeObject } from '@/lib/metadata/describe';
 import { FIELD_TYPE_MAP, type FieldType } from '@/lib/metadata/field-types';
@@ -105,7 +109,7 @@ export async function createObject(input: ObjectInput): Promise<Result<{ apiName
           allowActivities: input.allowActivities ?? true,
           allowReports: input.allowReports ?? true,
           allowSearch: input.allowSearch ?? true,
-          trackHistory: input.trackHistory ?? false,
+          trackHistory: input.trackHistory ?? true,
         })
         .returning({ id: objects.id });
       const layout: LayoutDefinition = {
@@ -526,59 +530,21 @@ function checkLayout(obj: Awaited<ReturnType<typeof loadObject>>, def: LayoutDef
   };
 }
 
-export async function saveLayout(objectApi: string, layoutId: string | null, name: string, def: LayoutDefinition): Promise<Result<{ id: string }>> {
+/** Save the object's one page layout (creating it if the object has none). Changed in place on the record page. */
+export async function saveObjectLayout(objectApi: string, def: LayoutDefinition): Promise<Result> {
   return run(async () => {
     const cu = await requireCustomize();
     const obj = await loadObject(cu.org.id, objectApi);
     const layout = checkLayout(obj, def);
-    const n = clean(name, 80);
-    if (!n) throw new SetupError('Name the layout');
     const db = await getDb();
-    if (layoutId) {
-      const [row] = await db.update(pageLayouts).set({ name: n, layout, updatedAt: new Date() }).where(and(eq(pageLayouts.id, layoutId), eq(pageLayouts.objectId, obj.id))).returning({ id: pageLayouts.id });
-      if (!row) throw new SetupError('Layout not found');
-      revalidateObject(objectApi);
-      return { id: row.id };
-    }
-    const [row] = await db.insert(pageLayouts).values({ orgId: cu.org.id, objectId: obj.id, name: n, layout }).returning({ id: pageLayouts.id });
+    const [row] = await db
+      .update(pageLayouts)
+      .set({ layout, updatedAt: new Date() })
+      .where(and(eq(pageLayouts.objectId, obj.id), eq(pageLayouts.isDefault, true)))
+      .returning({ id: pageLayouts.id });
+    if (!row) await db.insert(pageLayouts).values({ orgId: cu.org.id, objectId: obj.id, name: `${obj.label} Layout`, layout, isDefault: true });
     revalidateObject(objectApi);
-    return { id: row.id };
-  });
-}
-
-export async function deleteLayout(objectApi: string, layoutId: string): Promise<Result> {
-  return run(async () => {
-    const cu = await requireCustomize();
-    const obj = await loadObject(cu.org.id, objectApi);
-    const db = await getDb();
-    const [l] = await db.select().from(pageLayouts).where(and(eq(pageLayouts.id, layoutId), eq(pageLayouts.objectId, obj.id))).limit(1);
-    if (!l) throw new SetupError('Layout not found');
-    if (l.isDefault) throw new SetupError('The default layout cannot be deleted');
-    const [def] = await db.select({ id: pageLayouts.id }).from(pageLayouts).where(and(eq(pageLayouts.objectId, obj.id), eq(pageLayouts.isDefault, true))).limit(1);
-    await db.update(layoutAssignments).set({ layoutId: def.id }).where(eq(layoutAssignments.layoutId, layoutId));
-    await db.delete(pageLayouts).where(eq(pageLayouts.id, layoutId));
-    revalidateObject(objectApi);
-    return {};
-  });
-}
-
-/** assignments: [{ profileId, recordTypeId|null, layoutId }] — replaces all assignments for the object. */
-export async function saveLayoutAssignments(objectApi: string, assignments: { profileId: string; recordTypeId: string | null; layoutId: string }[]): Promise<Result> {
-  return run(async () => {
-    const cu = await requireCustomize();
-    const obj = await loadObject(cu.org.id, objectApi);
-    const db = await getDb();
-    const validLayouts = new Set((await db.select({ id: pageLayouts.id }).from(pageLayouts).where(eq(pageLayouts.objectId, obj.id))).map((l) => l.id));
-    const validProfiles = new Set((await db.select({ id: profiles.id }).from(profiles).where(eq(profiles.orgId, cu.org.id))).map((p) => p.id));
-    const validRts = new Set((await db.select({ id: recordTypes.id }).from(recordTypes).where(eq(recordTypes.objectId, obj.id))).map((r) => r.id));
-    const rows = assignments
-      .filter((a) => validLayouts.has(a.layoutId) && validProfiles.has(a.profileId) && (!a.recordTypeId || validRts.has(a.recordTypeId)))
-      .map((a) => ({ orgId: cu.org.id, objectId: obj.id, profileId: a.profileId, recordTypeId: a.recordTypeId || null, layoutId: a.layoutId }));
-    await db.transaction(async (tx) => {
-      await tx.delete(layoutAssignments).where(eq(layoutAssignments.objectId, obj.id));
-      if (rows.length) await tx.insert(layoutAssignments).values(rows);
-    });
-    revalidateObject(objectApi);
+    revalidatePath('/app', 'layout');
     return {};
   });
 }
@@ -654,22 +620,27 @@ export interface ValidationRuleInput {
   errorField?: string | null;
 }
 
+/** Validate and tidy an alert rule; throws SetupError / FormulaError with a message for the admin. */
+function normalizeRule(obj: Awaited<ReturnType<typeof loadObject>>, input: ValidationRuleInput) {
+  const name = clean(input.name, 80);
+  const errorMessage = clean(input.errorMessage, 255);
+  const formula = clean(input.formula, 4000);
+  if (!name) throw new SetupError('Name the rule');
+  const messageType = input.messageType === 'success' ? 'success' : 'error';
+  const display = input.display === 'toast' ? 'toast' : 'banner';
+  if (!formula) throw new SetupError(messageType === 'error' ? 'Enter the condition that makes a record wrong' : 'Enter the condition for showing the message');
+  if (!errorMessage) throw new SetupError('Enter the message users will see');
+  const missing = [...referencedFields(compile(formula))].filter((r) => !r.startsWith('$') && !obj.byApi[r]);
+  if (missing.length) throw new SetupError(`Unknown field${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`);
+  const errorField = messageType === 'error' && input.errorField && obj.byApi[input.errorField] ? input.errorField : null;
+  return { name, description: clean(input.description, 1000) || null, isActive: input.isActive, messageType, display, formula, errorMessage, errorField };
+}
+
 export async function saveValidationRule(objectApi: string, id: string | null, input: ValidationRuleInput): Promise<Result<{ id: string }>> {
   return run(async () => {
     const cu = await requireCustomize();
     const obj = await loadObject(cu.org.id, objectApi);
-    const name = clean(input.name, 80);
-    const errorMessage = clean(input.errorMessage, 255);
-    const formula = clean(input.formula, 4000);
-    if (!name) throw new SetupError('Name the rule');
-    const messageType = input.messageType === 'success' ? 'success' : 'error';
-    const display = input.display === 'toast' ? 'toast' : 'banner';
-    if (!formula) throw new SetupError(messageType === 'error' ? 'Enter the condition that makes a record wrong' : 'Enter the condition for showing the message');
-    if (!errorMessage) throw new SetupError('Enter the message users will see');
-    const missing = [...referencedFields(compile(formula))].filter((r) => !r.startsWith('$') && !obj.byApi[r]);
-    if (missing.length) throw new SetupError(`Unknown field${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`);
-    const errorField = messageType === 'error' && input.errorField && obj.byApi[input.errorField] ? input.errorField : null;
-    const values = { name, description: clean(input.description, 1000) || null, isActive: input.isActive, messageType, display, formula, errorMessage, errorField };
+    const values = normalizeRule(obj, input);
     const db = await getDb();
     if (id) {
       const [row] = await db.update(validationRules).set({ ...values, updatedAt: new Date() }).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id))).returning({ id: validationRules.id });
@@ -683,12 +654,120 @@ export async function saveValidationRule(objectApi: string, id: string | null, i
   });
 }
 
+export async function setValidationRuleActive(objectApi: string, id: string, isActive: boolean): Promise<Result> {
+  return run(async () => {
+    const cu = await requireCustomize();
+    const obj = await loadObject(cu.org.id, objectApi);
+    const db = await getDb();
+    await db
+      .update(validationRules)
+      .set({ isActive, updatedAt: new Date() })
+      .where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id), eq(validationRules.orgId, cu.org.id)));
+    revalidateObject(objectApi);
+    return {};
+  });
+}
+
+/** The workspace's copy of a ready-made alert rule, creating it (on or off) when there is none yet. */
+async function alertTemplateRow(objectApi: string, key: string, createActive: boolean) {
+  const cu = await requireCustomize();
+  const obj = await loadObject(cu.org.id, objectApi);
+  const t = alertTemplate(key);
+  if (!t || t.object !== obj.apiName) throw new SetupError('Ready-made alert rule not found');
+  const db = await getDb();
+  const [row] = await db
+    .select({ id: validationRules.id })
+    .from(validationRules)
+    .where(and(eq(validationRules.orgId, cu.org.id), eq(validationRules.objectId, obj.id), eq(validationRules.templateKey, key)))
+    .limit(1);
+  if (row) return { id: row.id, created: false, db, obj, cu };
+  let values;
+  try {
+    values = normalizeRule(obj, { name: t.name, description: t.description, isActive: createActive, messageType: t.messageType, display: t.display, formula: t.formula, errorMessage: t.message, errorField: t.errorField ?? null });
+  } catch (e) {
+    if (e instanceof SetupError || e instanceof FormulaError) throw new SetupError(`“${t.name}” no longer fits your ${obj.label} fields (${e.message}).`);
+    throw e;
+  }
+  const [created] = await db.insert(validationRules).values({ orgId: cu.org.id, objectId: obj.id, ...values, templateKey: key }).returning({ id: validationRules.id });
+  return { id: created.id, created: true, db, obj, cu };
+}
+
+/** Switch a ready-made alert rule on or off. */
+export async function setAlertTemplate(objectApi: string, key: string, isActive: boolean): Promise<Result> {
+  return run(async () => {
+    const r = await alertTemplateRow(objectApi, key, isActive);
+    if (!r.created) await r.db.update(validationRules).set({ isActive, updatedAt: new Date() }).where(and(eq(validationRules.id, r.id), eq(validationRules.orgId, r.cu.org.id)));
+    revalidateObject(objectApi);
+    return {};
+  });
+}
+
+/** Open a ready-made alert rule for editing (copied into the workspace switched off if it isn't there yet). */
+export async function customiseAlertTemplate(objectApi: string, key: string): Promise<Result<{ id: string }>> {
+  return run(async () => {
+    const r = await alertTemplateRow(objectApi, key, false);
+    revalidateObject(objectApi);
+    return { id: r.id };
+  });
+}
+
 export async function deleteValidationRule(objectApi: string, id: string): Promise<Result> {
   return run(async () => {
     const cu = await requireCustomize();
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
     await db.delete(validationRules).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id)));
+    revalidateObject(objectApi);
+    return {};
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Duplicate rules                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface DuplicateRuleInput {
+  name: string;
+  isActive: boolean;
+  action: 'warn' | 'block';
+  conditions: DuplicateMatch[];
+}
+
+const MATCH_METHODS = new Set(['exact', 'fuzzy', 'phone', 'email']);
+const MATCHABLE_TYPES = new Set(['text', 'email', 'phone', 'url', 'gstin', 'pan', 'pincode', 'number', 'picklist', 'lookup', 'masterdetail', 'date', 'textarea']);
+
+export async function saveDuplicateRule(objectApi: string, id: string | null, input: DuplicateRuleInput): Promise<Result<{ id: string }>> {
+  return run(async () => {
+    const cu = await requireCustomize();
+    const obj = await loadObject(cu.org.id, objectApi);
+    const name = clean(input.name, 80);
+    if (!name) throw new SetupError('Name the rule');
+    const seen = new Set<string>();
+    const conditions = (input.conditions || [])
+      .filter((c) => obj.byApi[c.field] && MATCHABLE_TYPES.has(obj.byApi[c.field].type === 'autonumber' ? 'text' : obj.byApi[c.field].type) && MATCH_METHODS.has(c.method) && !seen.has(c.field) && seen.add(c.field))
+      .slice(0, 5)
+      .map((c) => ({ field: c.field, method: c.method }));
+    if (!conditions.length) throw new SetupError('Choose at least one field to match on');
+    const values = { name, isActive: Boolean(input.isActive), action: input.action === 'block' ? 'block' : 'warn', conditions };
+    const db = await getDb();
+    if (id) {
+      const [row] = await db.update(duplicateRules).set({ ...values, updatedAt: new Date() }).where(and(eq(duplicateRules.id, id), eq(duplicateRules.objectId, obj.id))).returning({ id: duplicateRules.id });
+      if (!row) throw new SetupError('Rule not found');
+      revalidateObject(objectApi);
+      return { id: row.id };
+    }
+    const [row] = await db.insert(duplicateRules).values({ orgId: cu.org.id, objectId: obj.id, ...values }).returning({ id: duplicateRules.id });
+    revalidateObject(objectApi);
+    return { id: row.id };
+  });
+}
+
+export async function deleteDuplicateRule(objectApi: string, id: string): Promise<Result> {
+  return run(async () => {
+    const cu = await requireCustomize();
+    const obj = await loadObject(cu.org.id, objectApi);
+    const db = await getDb();
+    await db.delete(duplicateRules).where(and(eq(duplicateRules.id, id), eq(duplicateRules.objectId, obj.id)));
     revalidateObject(objectApi);
     return {};
   });
@@ -707,7 +786,12 @@ export interface ListViewInput {
   sortDir?: 'asc' | 'desc';
   /** Visible to everyone (needs Customise Application) or only to me. */
   shared: boolean;
+  formatRules?: FormatRule[];
+  kanbanField?: string;
+  kanbanSumField?: string;
 }
+
+const FORMAT_COLOR_NAMES = new Set(['red', 'amber', 'green', 'blue', 'violet', 'gray']);
 
 const OPERATORS = new Set(['equals', 'notEquals', 'contains', 'notContains', 'startsWith', 'lessThan', 'greaterThan', 'lessOrEqual', 'greaterOrEqual', 'isBlank', 'isNotBlank', 'in']);
 
@@ -732,6 +816,12 @@ export async function saveListView(objectApi: string, id: string | null, input: 
       sortField: input.sortField && obj.byApi[input.sortField] ? input.sortField : null,
       sortDir: input.sortDir === 'asc' ? 'asc' : 'desc',
       ownerId: input.shared && canShare ? null : cu.user.id,
+      formatRules: (input.formatRules || [])
+        .filter((r) => r?.when && obj.byApi[r.when.field] && OPERATORS.has(r.when.operator) && FORMAT_COLOR_NAMES.has(r.color) && (!r.target || r.target === '*' || obj.byApi[r.target]))
+        .slice(0, 10)
+        .map((r) => ({ when: { field: r.when.field, operator: r.when.operator, value: clean(r.when.value, 255) }, target: r.target && r.target !== '*' ? r.target : undefined, color: r.color, bold: Boolean(r.bold) })),
+      kanbanField: input.kanbanField && obj.byApi[input.kanbanField]?.type === 'picklist' ? input.kanbanField : null,
+      kanbanSumField: input.kanbanSumField && obj.byApi[input.kanbanSumField] ? input.kanbanSumField : null,
     };
     const db = await getDb();
     if (id) {

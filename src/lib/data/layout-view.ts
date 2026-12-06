@@ -3,7 +3,8 @@ import type { CurrentUser } from '@/lib/auth/current';
 import type { LayoutDefinition } from '@/lib/db/schema';
 import type { FormField, FormSection } from '@/components/records/record-form';
 import type { FieldDef, ObjectDef } from '@/lib/metadata/describe';
-import { isComputed } from '@/lib/metadata/field-types';
+import { INLINE_EDIT_TYPES, isComputed } from '@/lib/metadata/field-types';
+import { isManagedField } from '@/lib/crm/scoring';
 import { fieldAccess } from './access';
 
 type CU = NonNullable<CurrentUser>;
@@ -43,7 +44,7 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
     if (!f.isSystem && !fa.read) return null;
     const computed = isComputed(f.type) || (f.apiName === 'name' && obj.nameFieldType === 'autonumber');
     // Locked status fields on existing records stay editable; only computed values are read-only.
-    const editable = !computed && !readOnly.has(f.apiName) && (f.isSystem ? f.apiName === 'name' || f.apiName === 'ownerId' : fa.edit);
+    const editable = !computed && !readOnly.has(f.apiName) && !isManagedField(obj.apiName, f.apiName) && (f.isSystem ? f.apiName === 'name' || f.apiName === 'ownerId' : fa.edit);
     return {
       apiName: f.apiName,
       label: f.label,
@@ -75,3 +76,18 @@ export function columnFields(cu: CU, obj: ObjectDef, apiNames: string[]): FieldD
 
 /** Client-safe subset of a field for FieldValue. */
 export const displayField = (f: FieldDef) => ({ apiName: f.apiName, type: f.type, settings: f.settings });
+
+/** Can this user change the field from a list cell, a board or bulk edit? */
+export function inlineEditable(cu: CU, obj: ObjectDef, f: FieldDef): boolean {
+  if (!INLINE_EDIT_TYPES.has(f.type) || isComputed(f.type)) return false;
+  if (f.isSystem) return (f.apiName === 'name' && obj.nameFieldType !== 'autonumber') || f.apiName === 'ownerId';
+  return fieldAccess(cu, obj.apiName, f.apiName).edit;
+}
+
+/** Client-safe field for grid cells and editors. */
+export const editableField = (f: FieldDef) => ({
+  apiName: f.apiName,
+  label: f.label,
+  type: f.type,
+  settings: { scale: f.settings.scale, returnType: f.settings.returnType, referenceTo: f.settings.referenceTo, values: f.settings.values },
+});
