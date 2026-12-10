@@ -92,6 +92,20 @@
       "when": 1796563013782,
       "tag": "0012_tds_proforma",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796583184284,
+      "tag": "0013_sandboxes",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796891310935,
+      "tag": "0014_security",
+      "breakpoints": true
     }
   ]
 }

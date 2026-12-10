@@ -5,7 +5,7 @@
  * customisation (fields, layouts, rules, automation, permissions, list views).
  */
 import { sql } from 'drizzle-orm';
-import { boolean, customType, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, customType, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
   dataType: () => 'bytea',
@@ -43,8 +43,30 @@ export const orgs = pgTable('orgs', {
   subscription: jsonb('subscription').$type<Subscription>(),
   /** Workspace switches: lead scoring, lead routing, the web enquiry form. */
   settings: jsonb('settings').$type<OrgSettings>().notNull().default({}),
+  /** Set on a sandbox: the live workspace it was copied from. Deleting the live workspace deletes its sandboxes. */
+  parentOrgId: uuid('parent_org_id').references((): AnyPgColumn => orgs.id, { onDelete: 'cascade' }),
+  /** A sandbox's short name, also added to its users' emails (priya@firm.com.uat). */
+  sandboxName: text('sandbox_name'),
   createdAt: createdAt(),
 });
+
+/** Changes deployed from a sandbox to its live workspace. */
+export const deployments = pgTable(
+  'deployments',
+  {
+    id: id(),
+    /** The live workspace that received the changes. */
+    orgId: orgId(),
+    /** No foreign key: the history stays when the sandbox is deleted. */
+    sandboxOrgId: uuid('sandbox_org_id'),
+    sandboxName: text('sandbox_name').notNull(),
+    deployedById: uuid('deployed_by_id'),
+    deployedByName: text('deployed_by_name').notNull(),
+    items: jsonb('items').$type<DeployedItem[]>().notNull().default([]),
+    createdAt: createdAt(),
+  },
+  (t) => [index('deployments_org').on(t.orgId, t.createdAt)],
+);
 
 export const profiles = pgTable(
   'profiles',
@@ -91,6 +113,69 @@ export const users = pgTable(
 );
 
 /* ------------------------------------------------------------------ */
+/* Security: roles and record sharing                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Role hierarchy. A user sees and edits the records owned by users in the roles below theirs, as if
+ * they owned them. Profiles say what a user may do; roles say whose records they reach.
+ */
+export const roles = pgTable(
+  'roles',
+  {
+    id: id(),
+    orgId: orgId(),
+    name: text('name').notNull(),
+    description: text('description'),
+    /** The role this one reports to; null at the top. */
+    parentRoleId: uuid('parent_role_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('roles_org').on(t.orgId)],
+);
+
+/**
+ * Owner-based sharing rules: records of an object owned by users in one role (and the roles below
+ * it) are shared with the users of another role (and the roles below it). Opens up Private objects.
+ */
+export const sharingRules = pgTable(
+  'sharing_rules',
+  {
+    id: id(),
+    orgId: orgId(),
+    objectApiName: text('object_api_name').notNull(),
+    name: text('name').notNull(),
+    ownerRoleId: uuid('owner_role_id').notNull(),
+    shareWithRoleId: uuid('share_with_role_id').notNull(),
+    /** read | edit */
+    access: text('access').notNull().default('read'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index('sharing_rules_org').on(t.orgId, t.objectApiName)],
+);
+
+/** A record shared by hand with one user (the Share button on a record). */
+export const recordShares = pgTable(
+  'record_shares',
+  {
+    id: id(),
+    orgId: orgId(),
+    recordId: uuid('record_id')
+      .notNull()
+      .references(() => records.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** read | edit */
+    access: text('access').notNull().default('read'),
+    sharedById: uuid('shared_by_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('record_shares_record_user').on(t.recordId, t.userId), index('record_shares_user').on(t.userId)],
+);
+
+/* ------------------------------------------------------------------ */
 /* Metadata                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -102,7 +187,7 @@ export const apps = pgTable(
     apiName: text('api_name').notNull(),
     label: text('label').notNull(),
     description: text('description'),
-    /** Element theme: fire | water | air | earth | sky | core */
+    /** Element theme: fire | tide | stone | breeze | horizon | core (src/lib/elements.ts) */
     element: text('element').notNull().default('core'),
     /** Navigation tabs in order: object api names or page keys (home, reports, …). */
     navItems: jsonb('nav_items').$type<string[]>().notNull().default([]),
@@ -519,7 +604,204 @@ export const webhooks = pgTable(
 /* Shared JSON types                                                   */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A printed document template, made from a ready-made sample and saved under its own name
+ * (Settings → object → Templates). Blank sender fields fall back to Company Settings.
+ */
+export interface SavedDocTemplate {
+  id: string;
+  name: string;
+  /** The document it is for: Invoice, Quotation, SalesOrder, PurchaseOrder. */
+  object: string;
+  /** The ready-made sample it started from. */
+  sample: string;
+  style: 'classic' | 'modern' | 'compact';
+  accent: string;
+  font: 'sans' | 'serif' | 'mono';
+  logoUrl?: string;
+  footer?: string;
+  signatory?: string;
+  sender?: { name?: string; address?: string; gstin?: string; phone?: string; email?: string };
+  recipient?: { label?: string; showContact?: boolean; showGstin?: boolean; showShipTo?: boolean };
+  updatedAt: string;
+}
+
+export interface DocumentSettings {
+  templates?: SavedDocTemplate[];
+  /** Template id in use for each document, org-wide. */
+  active?: Record<string, string>;
+}
+
+/** Finance app settings (Settings → Finance). */
+export interface FinanceSettings {
+  /** Look of printed quotations, orders and invoices. */
+  template?: {
+    accent?: string;
+    font?: 'sans' | 'serif' | 'mono';
+    style?: 'classic' | 'modern' | 'compact';
+    logoUrl?: string;
+    footer?: string;
+    signatory?: string;
+  };
+  /** The UPI payment QR code on documents. */
+  paymentQr?: {
+    enabled: boolean;
+    /** Documents that show it. */
+    on: string[];
+    /** Put the amount due in the QR, so the payer cannot change it. */
+    includeAmount: boolean;
+    size: 'small' | 'medium' | 'large';
+    position: 'payment' | 'header';
+    /** Override the UPI ID and payee name from Payment Details. */
+    upiId?: string;
+    payeeName?: string;
+    caption?: string;
+    /** Note sent with the payment; {number} is the document number. */
+    note?: string;
+    showApps: boolean;
+    /** Also print a link to pay online with any UPI app, card or net banking. */
+    payLink: boolean;
+  };
+  /** No entries dated on or before these days. */
+  lockDates?: { all?: string; others?: string };
+  /** Sales orders and invoices for customers over their credit limit. */
+  creditLimit?: 'off' | 'warn' | 'block';
+  /** When GST is due: on the invoice, or when it is paid. */
+  taxBasis?: 'accrual' | 'cash';
+  /** Automatic reminders for overdue invoices, by follow-up level. */
+  reminders?: { enabled: boolean };
+  /** Update currency rates every day. */
+  autoRates?: boolean;
+  /** How often currency rates update when autoRates is on. */
+  rateFrequency?: 'daily' | 'weekly' | 'monthly';
+  /** Invoices and credit notes get their number when confirmed (drafts don't use up numbers). */
+  numberOnConfirm?: boolean;
+  /** Round invoice totals to the nearest rupee (the difference is shown as Round Off). */
+  roundTotals?: boolean;
+  /** 3-way matching of vendor bills with purchase orders and goods received. */
+  threeWay?: { enabled: boolean; tolerancePct: number; block: boolean };
+  /** Customer portal: invoices, orders, quotations and documents to sign, with pay links. */
+  portal?: { enabled: boolean };
+  /** Day the daily finance jobs last ran (YYYY-MM-DD). */
+  lastDailyRun?: string;
+}
+
+export interface ChatRule {
+  /** Words in the visitor's message (comma separated) that trigger the reply. */
+  keywords: string;
+  reply: string;
+}
+
+/** Inventory: perpetual stock valuation, automatic replenishment, expiry alerts. */
+export interface InventorySettings {
+  /** Journal entries for stock movements (stock in hand against purchases, cost of goods sold and adjustments). */
+  perpetual?: boolean;
+  /** Movements dated before this day are not posted (the day perpetual valuation was switched on). */
+  perpetualFrom?: string;
+  /** Reordering rules set to Automatic raise draft orders in the daily run (on unless switched off). */
+  autoReplenish?: boolean;
+  /** Days before a lot expires that the warehouse is alerted, for products without their own. */
+  expiryAlertDays?: number;
+}
+
+export interface HrSettings {
+  /** Employees can change their own contact, address, emergency and bank details from My Space. */
+  employeeEditing?: boolean;
+  /** State whose professional-tax slab payslips use; none when blank. */
+  ptState?: string;
+  /** Day of the month salaries are paid, for the payroll to-do list. */
+  payDay?: number;
+  /** The attendance kiosk is open (its link works). */
+  kiosk?: boolean;
+  /** The careers page is open. */
+  careers?: boolean;
+}
+
+/** Service settings: how hours are entered and checked, reminders, and the background jobs' clocks. */
+export interface ServiceSettings {
+  timesheet?: {
+    /** Hours are typed as hours (1.5, 1:30, 90m) or as days (0.5 = half a day). */
+    unit?: 'hours' | 'days';
+    /** Timer and typed hours rounded to this many minutes (0: not rounded). */
+    roundMinutes?: number;
+    roundUp?: boolean;
+    /** Nobody can add or change hours on or before this day (YYYY-MM-DD). */
+    lockBefore?: string;
+    /** Approved weeks lock: no changes before an employee's last approved day. */
+    lockApproved?: boolean;
+    /** Email people whose week has fewer hours than their schedule: day of the week (1 = Monday), 0 = never. */
+    remindDay?: number;
+    /** Email approvers with timesheets waiting: day of the week, 0 = never. */
+    remindApproversDay?: number;
+    /** Share of logged hours that should be billable, in %, for the leaderboard. */
+    billingTarget?: number;
+    /** Start a timer on the open task in progress when someone checks in. */
+    startOnCheckIn?: boolean;
+  };
+  lastRunAt?: string;
+  lastReminderDay?: string;
+}
+
+export interface MarketingSettings {
+  /** Addresses campaigns may be sent from ("Send From"), each with a reply-to. They must be on a domain verified with the email provider. */
+  aliases?: { email: string; name: string; replyTo?: string }[];
+  /** A dedicated outgoing mail server for mass mailings: the workspace's own Resend key and From address (key encrypted). */
+  mailServer?: { apiKey: string; from: string };
+  /** SMS gateway: Twilio, or any gateway behind a webhook. Secrets encrypted. */
+  sms?: { provider: 'twilio' | 'webhook'; accountSid?: string; authToken?: string; from?: string; webhookUrl?: string; webhookToken?: string };
+  /** SMS credits left (one per SMS part), and the purchases and uses that made the balance. */
+  smsCredits?: number;
+  creditLog?: { at: string; change: number; note: string; by?: string }[];
+  /** Your own Meta developer app for social accounts (secret encrypted). */
+  metaApp?: { appId: string; appSecret: string };
+  /** Footer under every marketing email (company address is required by law in many countries). */
+  footer?: string;
+  /** When the marketing runner last ran, for the dashboard. */
+  lastRunAt?: string;
+  /** This site's address as last seen by a page, for links in scheduled messages when APP_URL is not set. */
+  origin?: string;
+  /** When post likes, comments and reach were last fetched. */
+  lastMetricsAt?: string;
+  /** When owners were last told about undelivered messages. */
+  lastUndeliveredAt?: string;
+}
+
+export interface SalesSettings {
+  /** Points on paid invoices: one point per rupeesPerPoint spent; a point is worth pointValue rupees when redeemed. */
+  loyalty?: { enabled: boolean; rupeesPerPoint: number; pointValue: number };
+  /** Website visit tracking: the script on the company website records pages viewed. */
+  tracking?: { enabled: boolean; geoLookup?: boolean };
+  /** Live chat on the website: a greeting, auto replies by keyword, and the enquiry it creates. */
+  chat?: { enabled: boolean; greeting: string; offlineMessage: string; rules: ChatRule[]; countries?: string[]; pages?: string[] };
+  /** Win chance learnt from past enquiries (on unless switched off). */
+  predictive?: { enabled: boolean };
+  /** What customers can do on a quotation link: enter a coupon, change quantities, and pay when they accept (which confirms the order and issues the invoice). */
+  portal?: { coupons: boolean; editQuantities: boolean; payOnAccept: boolean };
+}
+
+/** Workspace-wide security: passwords, sessions and where users may sign in from. */
+export interface SecurityPolicy {
+  /** Shortest password allowed (8–64). */
+  passwordMinLength?: number;
+  /** Passwords must mix letters and numbers. */
+  passwordNeedsMix?: boolean;
+  /** Sign users out after this many hours (1–720). Default 168 (7 days). */
+  sessionHours?: number;
+  /** Sign-in allowed only from these IP addresses or ranges (203.0.113.7, 203.0.113.0/24). Empty: anywhere. */
+  allowedIps?: string[];
+  /** Managers see and edit the records of the roles below them. Default on. */
+  hierarchyAccess?: boolean;
+}
+
 export interface OrgSettings {
+  /** Version of the standard metadata the workspace has (src/lib/metadata/upgrade.ts). */
+  metadataVersion?: number;
+  /** Passwords, sessions and sign-in IPs (Settings → Security). */
+  security?: SecurityPolicy;
+  /** Finance app: invoice look, payment QR, lock dates, credit limits, tax basis, reminders. */
+  finance?: FinanceSettings;
+  /** Printed document templates (invoices, quotations, orders) and the one each document uses. */
+  documents?: DocumentSettings;
   /** What the business sells; sets deal stages, units, HSN or SAC and the quotation presets. */
   businessType?: 'goods' | 'services';
   /** Bank and UPI details printed on quotations and invoices, with a UPI QR code. */
@@ -539,6 +821,13 @@ export interface OrgSettings {
     /** Index of the user who gets the next enquiry. */
     next?: number;
   };
+  /** Sales: loyalty points, website tracking with live chat, predictive scoring. */
+  sales?: SalesSettings;
+  inventory?: InventorySettings;
+  hr?: HrSettings;
+  marketing?: MarketingSettings;
+  /** Service: timesheets, planning, booking, helpdesk (src/lib/service). */
+  service?: ServiceSettings;
   /** Public enquiry form for the company website. */
   webForm?: {
     enabled: boolean;
@@ -551,9 +840,20 @@ export interface OrgSettings {
   };
 }
 
+export interface DeployedItem {
+  kind: string;
+  key: string;
+  label: string;
+  /** created: new in live · updated: replaced the live version · failed: not deployed (see error). */
+  result: 'created' | 'updated' | 'failed';
+  error?: string;
+}
+
 export interface Subscription {
   /** Plan key from src/lib/pricing.ts: starter, growth or scale. Missing on per-user subscriptions from before company plans. */
   plan?: string;
+  /** Apps paid for (src/lib/app-catalog.ts keys). Missing on subscriptions from before app pricing: every app. */
+  apps?: string[];
   /** Billing period in months: 1 or 12 (older subscriptions may have 24 or 36). */
   months: number;
   /** Price a month for the whole company, before GST (kept for the record). */
@@ -635,7 +935,22 @@ export interface LayoutDefinition {
   /** Per-field behaviour on this layout. */
   readOnly?: string[];
   required?: string[];
+  /** Blocks on the record page besides fields and related lists. Absent: the defaults (src/lib/layout-widgets.ts). */
+  widgets?: LayoutWidget[];
 }
+
+/**
+ * A block on the record page. top: above the details, full width. main: under the field sections.
+ * side: the right-hand column, above the related lists.
+ */
+export type LayoutWidget =
+  | { id: string; type: 'path'; column: 'top' }
+  | { id: string; type: 'appPanels'; column: 'top' }
+  | { id: string; type: 'activity'; column: 'main' | 'side' }
+  /** The record a Link field points to, with a few of its fields (e.g. the customer on a deal). */
+  | { id: string; type: 'relatedRecord'; column: 'main' | 'side'; field: string; fields: string[]; title?: string }
+  /** Fixed text, e.g. instructions for whoever fills in the record. */
+  | { id: string; type: 'text'; column: 'main' | 'side'; title: string; body: string };
 
 /**
  * A field "path" is a field api name on the record (`email`) or one hop through a Link field
@@ -667,7 +982,9 @@ export type AutomationAction =
       days?: number;
     }
   | { type: 'followUp'; subject: string; dueInDays: number; assignTo: string; priority: string }
-  | { type: 'assignOwner'; userId: string };
+  | { type: 'assignOwner'; userId: string }
+  /** Draft invoice from a sales order, delivery, timesheet or project (src/lib/finance/draft-invoice.ts). */
+  | { type: 'draftInvoice'; issue: boolean };
 
 export interface AutomationStepResult {
   action: AutomationAction['type'];

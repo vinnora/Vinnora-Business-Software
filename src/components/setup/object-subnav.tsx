@@ -4,12 +4,16 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ChevronLeft } from 'lucide-react';
 
+/** An object's settings, in the order they are usually set up: data, page, automation, templates, security. */
 const ITEMS = [
   { label: 'Details', path: '' },
   { label: 'Fields & Relationships', path: '/fields' },
+  { label: 'Page Layouts', path: '/layouts' },
   { label: 'Automations', path: '/automations' },
   { label: 'Alerts', path: '/alert-rules' },
   { label: 'Duplicate Rules', path: '/duplicate-rules' },
+  { label: 'Templates', path: '/templates' },
+  { label: 'Access', path: '/access' },
 ];
 
 /** Where the user is inside an object's settings: the section, and whether it's one item's page. */

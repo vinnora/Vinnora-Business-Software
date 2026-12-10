@@ -23,7 +23,11 @@ export interface FormField {
     values?: { value: string; label?: string; isActive?: boolean }[];
     controllingField?: string;
     dependencies?: Record<string, string[]>;
+    /** New records only: the value a dropdown starts with. */
+    defaultValue?: string;
   };
+  /** New records only: a required dropdown with no default starts on its first value. */
+  prefillFirst?: boolean;
 }
 
 export interface FormSection {
@@ -57,7 +61,19 @@ export function RecordForm({
   recordTypeId?: string | null;
 }) {
   const [state, action, pending] = useActionState<SaveState, FormData>(saveRecordAction, undefined);
-  const current = { ...values, ...(state?.values || {}) };
+  const current: Record<string, unknown> = { ...values, ...(state?.values || {}) };
+  // New records: dropdowns start on their default value, or a required one on its first value.
+  // Controlling dropdowns are filled before the ones that depend on them.
+  if (!id && !state) {
+    const picks = sections.flatMap((s) => s.fields.flat()).filter((f) => f.type === 'picklist');
+    for (const dependent of [false, true]) {
+      for (const f of picks) {
+        if (Boolean(f.settings.controllingField) !== dependent || !isEmpty(current[f.apiName])) continue;
+        const v = initialPick(f, f.settings.controllingField ? String(current[f.settings.controllingField] ?? '') : undefined);
+        if (v) current[f.apiName] = v;
+      }
+    }
+  }
   const errors = state?.fieldErrors || {};
   // Values of controlling dropdowns, so dependent dropdowns can filter as the user changes them.
   const [live, setLive] = useState<Record<string, string>>({});
@@ -178,6 +194,26 @@ export function RecordForm({
   );
 }
 
+const isEmpty = (v: unknown) => v === undefined || v === null || v === '';
+
+/** Active dropdown values, narrowed by the controlling dropdown's value when the field depends on one. */
+function pickOptions(f: FormField, controllingValue: string | undefined, keep = '') {
+  let opts = (f.settings.values || []).filter((v) => v.isActive !== false || v.value === keep);
+  if (f.settings.controllingField && f.settings.dependencies && controllingValue !== undefined) {
+    const allowed = f.settings.dependencies[controllingValue];
+    if (allowed) opts = opts.filter((o) => allowed.includes(o.value) || o.value === keep);
+  }
+  return opts;
+}
+
+/** The value a dropdown starts with on a new record: its default, else (when required) its first value. */
+function initialPick(f: FormField, controllingValue: string | undefined): string {
+  const opts = pickOptions(f, controllingValue);
+  const def = f.settings.defaultValue;
+  if (def && opts.some((o) => o.value === def)) return def;
+  return f.prefillFirst ? (opts[0]?.value ?? '') : '';
+}
+
 /** Typing a GSTIN fills an empty State and Place of Supply from its first two digits (e.g. 33 → Tamil Nadu). */
 function fillStateFromGstin(e: React.ChangeEvent<HTMLInputElement>) {
   const code = e.target.value.trim().slice(0, 2);
@@ -289,13 +325,11 @@ function FieldInput({
       input = <input {...common} type="text" autoComplete="off" placeholder={str ? 'Leave as is to keep the saved value' : ''} defaultValue={str} className={`${cls} font-mono`} />;
       break;
     case 'picklist': {
-      let opts = (f.settings.values || []).filter((v) => v.isActive !== false || v.value === str);
-      if (f.settings.controllingField && f.settings.dependencies && controllingValue !== undefined) {
-        const allowed = f.settings.dependencies[controllingValue];
-        if (allowed) opts = opts.filter((o) => allowed.includes(o.value) || o.value === str);
-      }
+      const opts = pickOptions(f, controllingValue, f.prefillFirst ? '' : str);
+      // A required dropdown on a new record keeps a value when its controlling dropdown changes.
+      const start = f.prefillFirst && !opts.some((o) => o.value === str) ? initialPick(f, controllingValue) : str;
       input = (
-        <select {...common} defaultValue={str} className={cls} onChange={(e) => onChangeValue(e.target.value)}>
+        <select key={f.prefillFirst ? controllingValue : undefined} {...common} defaultValue={start} className={cls} onChange={(e) => onChangeValue(e.target.value)}>
           <option value="">--None--</option>
           {opts.map((o) => (
             <option key={o.value} value={o.value}>

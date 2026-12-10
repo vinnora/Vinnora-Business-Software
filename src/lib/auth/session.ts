@@ -6,11 +6,14 @@ import { cookies } from 'next/headers';
 import { jwtVerify, SignJWT } from 'jose';
 
 export const SESSION_COOKIE = 'vinnora_session';
-const MAX_AGE = 60 * 60 * 24 * 7; // 7 days
+/** Longest a session can last; Settings → Security can shorten it (sessionHours). */
+const MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
 export interface Session {
   userId: string;
   orgId: string;
+  /** When the user signed in (seconds since epoch). */
+  issuedAt?: number;
 }
 
 let cachedKey: Uint8Array | null = null;
@@ -64,7 +67,7 @@ export async function readSession(): Promise<Session | null> {
   try {
     const { payload } = await jwtVerify(token, key(), { algorithms: ['HS256'] });
     if (!payload.sub || typeof payload.org !== 'string') return null;
-    return { userId: payload.sub, orgId: payload.org };
+    return { userId: payload.sub, orgId: payload.org, issuedAt: payload.iat };
   } catch {
     return null;
   }

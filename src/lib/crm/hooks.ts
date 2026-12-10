@@ -59,6 +59,27 @@ const blankValue = (v: unknown) => v === undefined || v === null || String(v).tr
 const stateFromGstin = (g: unknown) => (typeof g === 'string' && /^\d{2}/.test(g) ? STATES.find((s) => s.code === g.slice(0, 2))?.name : undefined);
 const DOCUMENTS = ['Quotation', 'SalesOrder', 'Invoice'];
 
+/** Objects with finance rules (lock dates, credit limits, postings, matching…): src/lib/finance/hooks.ts. */
+const FINANCE_RULES = new Set([
+  'Invoice',
+  'SalesOrder',
+  'Payment',
+  'CreditNote',
+  'VendorBill',
+  'VendorPayment',
+  'JournalEntry',
+  'Expense',
+  'BankStatementLine',
+  'DepreciationLine',
+  'OnlinePayment',
+  'Asset',
+  'BankConnection',
+  'Subscription',
+  'InvoiceLine',
+  'ExpenseClaim',
+  'Deposit',
+]);
+
 /** A customer's state: billing state, else the state in its GSTIN. */
 async function customerState(orgId: string, customerId: unknown): Promise<{ state?: string; gstin?: string }> {
   if (typeof customerId !== 'string' || !/^[0-9a-f-]{36}$/i.test(customerId)) return {};
@@ -106,6 +127,26 @@ export async function beforeSave(
   before: Record<string, unknown> | null = null,
 ) {
   await gstDefaults(cu, obj, next, isNew, before, errors);
+  // Loaded lazily: the finance rules save records themselves, and a static import would be a cycle.
+  if (FINANCE_RULES.has(obj.apiName)) await (await import('@/lib/finance/hooks')).financeBeforeSave(cu, obj, id, next, isNew, errors, before);
+  // Loaded lazily for the same reason: the sales rules save line items and follow-ups.
+  const sales = await import('@/lib/sales/rules');
+  const assigned = sales.SALES_RULES.has(obj.apiName) ? await sales.salesBeforeSave(cu, obj, id, next, isNew, errors, before) : false;
+  // Stock rules (putaway, lots, locked orders, purchase prices…): src/lib/inventory/rules.ts.
+  const inventory = await import('@/lib/inventory/rules');
+  if (inventory.INVENTORY_RULES.has(obj.apiName)) await inventory.inventoryBeforeSave(cu, obj, id, next, isNew, errors, before);
+  // Manufacturing rules (work orders, shop floor, unbuild, repairs, engineering changes): src/lib/manufacturing/rules.ts.
+  const mfg = await import('@/lib/manufacturing/rules');
+  if (mfg.MFG_RULES.has(obj.apiName)) await mfg.mfgBeforeSave(cu, obj, id, next, isNew, errors, before);
+  // People rules (time off, attendance, contracts, skills, recruitment, timesheets…): src/lib/hr/rules.ts.
+  const hr = await import('@/lib/hr/rules');
+  if (hr.HR_RULES.has(obj.apiName)) await hr.hrBeforeSave(cu, obj, id, next, isNew, errors, before);
+  // Marketing rules (tracked links, survey links, sending addresses, subscribers): src/lib/marketing/rules.ts.
+  const marketing = await import('@/lib/marketing/rules');
+  if (marketing.MARKETING_RULES.has(obj.apiName)) await marketing.marketingBeforeSave(cu, obj, next, errors);
+  // Service rules (tickets, tasks, timesheets, shifts, bookings): src/lib/service/rules.ts.
+  const service = await import('@/lib/service/rules');
+  if (service.SERVICE_RULES.has(obj.apiName)) await service.serviceBeforeSave(cu, obj, id, next, isNew, errors, before);
   if (obj.apiName === 'Quotation' && isNew) return quotationDefaults(cu, obj, next);
   if (obj.apiName !== 'Enquiry') return;
   if (obj.byApi.score) {
@@ -115,15 +156,33 @@ export async function beforeSave(
     if (scoringOn(cu.org.settings) && obj.byApi.rating?.settings.values?.some((v) => v.value === rating)) next.rating = rating;
   }
   // Routing only replaces the default owner (whoever is creating it), never an owner picked on purpose.
-  if (isNew && next.ownerId === cu.user.id) {
+  if (isNew && !assigned && next.ownerId === cu.user.id) {
     const assignee = await nextAssignee(cu, channel);
     if (assignee) next.ownerId = assignee;
   }
 }
 
-export async function afterSave(cu: CU, obj: ObjectDef, id: string, saved: Record<string, unknown>, isNew: boolean, quiet = false) {
+export async function afterSave(cu: CU, obj: ObjectDef, id: string, saved: Record<string, unknown>, isNew: boolean, quiet = false, before: Record<string, unknown> | null = null) {
   if ((obj.apiName === 'FollowUp' || obj.apiName === 'Meeting') && saved.relatedObject === 'Enquiry' && typeof saved.relatedId === 'string') {
     await rescoreEnquiry(cu.org.id, saved.relatedId, scoringOn(cu.org.settings));
+  }
+  if (FINANCE_RULES.has(obj.apiName)) await (await import('@/lib/finance/hooks')).financeAfterSave(cu, obj, id, saved);
+  const sales = await import('@/lib/sales/rules');
+  if (sales.SALES_RULES.has(obj.apiName)) await sales.salesAfterSave(cu, obj, id, saved, isNew, before);
+  const inventory = await import('@/lib/inventory/rules');
+  if (inventory.INVENTORY_RULES.has(obj.apiName)) await inventory.inventoryAfterSave(cu, obj, id, saved, isNew, before);
+  const mfg = await import('@/lib/manufacturing/rules');
+  if (mfg.MFG_RULES.has(obj.apiName)) await mfg.mfgAfterSave(cu, obj, id, saved, isNew, before);
+  const hr = await import('@/lib/hr/rules');
+  if (hr.HR_RULES.has(obj.apiName)) await hr.hrAfterSave(cu, obj, id, saved, isNew, before);
+  const marketing = await import('@/lib/marketing/rules');
+  if (marketing.MARKETING_RULES.has(obj.apiName)) await marketing.marketingAfterSave(cu, obj, id, saved, isNew);
+  const service = await import('@/lib/service/rules');
+  if (service.SERVICE_RULES.has(obj.apiName)) await service.serviceAfterSave(cu, obj, id, saved, isNew, before);
+  if (before && !quiet) await sales.notifyFollowers(cu, obj, id, saved, before);
+  // A person correcting a bill read from a document teaches the vendor's bill template.
+  if (obj.apiName === 'VendorBill' && !isNew && !quiet && typeof saved.sourceDocument === 'string') {
+    await (await import('@/lib/finance/capture/template')).learnFromBill(cu, id, saved).catch((e) => console.error('[bill capture] learning', e));
   }
   if (!quiet) await fireWebhooks(cu.org.id, obj, isNew ? 'created' : 'updated', id, { id, ...saved });
 }

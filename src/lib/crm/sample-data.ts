@@ -410,7 +410,7 @@ export async function loadSampleData(cu: CU): Promise<SampleResult> {
     { first: 'Rohan', last: 'Das', company: 'Eastern Logistics', designation: 'Operations Manager', status: 'Contacted', source: 'JustDial', industry: 'Logistics', city: 'Kolkata', state: 'West Bengal', pin: '700091', value: 320000, req: services ? 'Fleet-tracking dashboard consulting' : 'Fire-fighting pump set for the warehouse' },
     { first: 'Neha', last: 'Kulkarni', company: 'Kulkarni Foods', designation: 'Director', status: 'Not Interested', source: 'Cold Call', industry: 'Manufacturing', city: 'Nashik', state: 'Maharashtra', pin: '422007', value: 90000, req: services ? 'SEO retainer' : 'Replacement motor' },
     { first: 'Imran', last: 'Khan', company: 'Khan Hardware Mart', designation: 'Owner', status: 'New', source: 'Walk-in', industry: 'Retail', city: 'Lucknow', state: 'Uttar Pradesh', pin: '226001', value: 150000, req: services ? 'Staff training on digital marketing' : 'Dealership for pumps and pipes' },
-    { first: 'Priya', last: 'Menon', company: 'Menon Ayurveda', designation: 'Founder', status: 'Qualified', source: 'Partner', industry: 'Healthcare', city: 'Thrissur', state: 'Kerala', pin: '680001', value: 560000, req: services ? 'E-commerce website and hosting' : 'Water pumps for a new wellness centre' },
+    { first: 'Priya', last: 'Menon', company: 'Menon Ayurveda', designation: 'Founder', status: 'Qualified', source: 'Partner', industry: 'Healthcare', city: 'Thrissur', state: 'Kerala', pin: '680001', value: 560000, req: services ? 'E-commerce website and hosting' : 'Pumps and filtration for a new wellness centre' },
   ];
   const enquiryIds: string[] = [];
   for (const e of enquiries) {
@@ -446,7 +446,7 @@ export async function loadSampleData(cu: CU): Promise<SampleResult> {
     { name: services ? 'Website revamp' : 'Pump sets for dyeing unit', c: 0, stage: open[0] ?? 'New Enquiry', close: 25, picks: [[0, 4], [3, 2]], type: 'New Business', forecast: 'Pipeline', next: 'Visit the site and take measurements' },
     { name: services ? 'SEO and social media retainer' : 'Irrigation pumps, Phase 1', c: 1, stage: open[1] ?? open[0] ?? 'New Enquiry', close: 18, picks: [[1, 3], [4, 40]], type: 'New Business', forecast: 'Best Case', next: 'Share samples and catalogue' },
     { name: services ? 'Annual support plan' : 'Dealer stock order', c: 2, stage: open[2] ?? open[0] ?? 'New Enquiry', close: 10, picks: [[0, 10, 10], [5, 25, 10]], type: 'Repeat Order', forecast: 'Commit', next: 'Follow up on the quotation' },
-    { name: services ? 'Hospital patient portal' : 'Hospital water system upgrade', c: 3, stage: open[open.length - 1] ?? 'Negotiation', close: 6, picks: [[2, 2], [3, 2], [6, 2]], type: 'New Business', forecast: 'Commit', next: 'Final price discussion' },
+    { name: services ? 'Hospital patient portal' : 'Hospital plumbing system upgrade', c: 3, stage: open[open.length - 1] ?? 'Negotiation', close: 6, picks: [[2, 2], [3, 2], [6, 2]], type: 'New Business', forecast: 'Commit', next: 'Final price discussion' },
     { name: services ? 'Brand identity project' : 'Motor replacement order', c: 0, stage: won, close: -12, picks: [[2, 1], [6, 1]], type: 'Repeat Order', forecast: 'Closed' },
     { name: services ? 'Staff training' : 'Hospital AMC', c: 3, stage: won, close: -30, picks: [[7, 1]], type: 'AMC', forecast: 'Closed' },
     { name: services ? 'Hosting for resort website' : 'Resort pool pumps', c: 5, stage: lost, close: -20, picks: [[1, 2]], type: 'New Business', forecast: 'Omitted', lossReason: 'Price' },
@@ -667,7 +667,7 @@ export async function loadSampleData(cu: CU): Promise<SampleResult> {
 
   const ticketPlans = [
     { subject: services ? 'Website down since morning' : 'Pump not starting', c: 3, status: 'In Progress', priority: 'Critical', type: 'Breakdown', channel: 'Phone', reason: 'Product Defect', ip: 1, amc: 0, created: 0 },
-    { subject: services ? 'Change the banner on the home page' : 'Low water pressure', c: 0, status: 'New', priority: 'Medium', type: 'Service Request', channel: 'WhatsApp', reason: 'Usage Help', ip: 0, amc: 1, created: 0 },
+    { subject: services ? 'Change the banner on the home page' : 'Low pump pressure', c: 0, status: 'New', priority: 'Medium', type: 'Service Request', channel: 'WhatsApp', reason: 'Usage Help', ip: 0, amc: 1, created: 0 },
     { subject: 'Invoice copy needed for audit', c: 1, status: 'Waiting on Customer', priority: 'Low', type: 'Query', channel: 'Email', reason: 'Billing', created: -2 },
     { subject: services ? 'Monthly report not received' : 'Motor overheating', c: 2, status: 'Escalated', priority: 'High', type: 'Complaint', channel: 'Phone', reason: 'Product Defect', ip: 2, amc: 2, created: -4 },
     { subject: services ? 'Login help for new staff' : 'Installation of new panel', c: 3, status: 'Resolved', priority: 'Medium', type: 'Installation', channel: 'Web Form', reason: 'Installation Issue', created: -9, resolved: true },

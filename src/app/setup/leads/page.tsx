@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { and, asc, eq } from 'drizzle-orm';
 import { LeadSettingsForm } from '@/components/setup/lead-settings-form';
+import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { users } from '@/lib/db/schema';
@@ -16,6 +17,8 @@ export default function LeadsSettingsPage() {
 
 async function Leads() {
   const cu = await requireSetupAccess();
+  const elsewhere = await settingOutsideApp(cu, '/setup/leads');
+  if (elsewhere) return elsewhere;
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
   const db = await getDb();
   const people = await db

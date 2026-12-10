@@ -2,15 +2,17 @@ import { Suspense } from 'react';
 import { ArrowUpRight, Check, Sparkles } from 'lucide-react';
 import { IndustryForm } from '@/components/profile/plan-settings';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
-import { ELEMENTS } from '@/lib/elements';
+import { elementOf, ELEMENTS } from '@/lib/elements';
 import { industryOf } from '@/lib/industries';
 import { planUsage } from '@/lib/plan-limits';
-import { nextPlan, priceLabel, rupees, UPGRADE_URL, yearlySaving } from '@/lib/pricing';
+import { ElementIcon } from '@/components/icons';
+import { APP_CATALOG, APP_KEYS, isAppKey } from '@/lib/app-catalog';
+import { appRate, appsLabel, nextPlan, priceLabel, quote, rupees, subscribedApps, UPGRADE_URL, yearlySaving } from '@/lib/pricing';
 
-export default function PlanPage() {
+export default function PlanPage(props: PageProps<'/profile/plan'>) {
   return (
     <Suspense fallback={<div className="card h-64 animate-pulse" />}>
-      <Plan />
+      <Plan searchParams={props.searchParams} />
     </Suspense>
   );
 }
@@ -57,32 +59,46 @@ function Meter({ label, used, limit, hint }: { label: string; used: number; limi
   );
 }
 
-async function Plan() {
+async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>['searchParams'] }) {
   const cu = await requireUser();
   const isAdmin = hasSystemPermission(cu, 'customizeApplication');
   const sub = cu.org.subscription;
   const industry = industryOf(cu.org.industry);
   const usage = await planUsage(cu);
   const plan = usage.plan;
+  const apps = subscribedApps(sub);
   // Workspaces created before plans are treated as yearly.
   const months = sub?.months ?? 12;
-  const perMonth = months === 1 ? plan.monthly : plan.yearly;
-  const renews = sub?.startedAt && perMonth > 0 ? addMonths(sub.startedAt, months) : null;
+  const q = quote({ apps, plan: plan.key, months: months === 1 ? 1 : 12 });
+  const renews = sub?.startedAt && q.perMonth > 0 ? addMonths(sub.startedAt, months) : null;
   const up = nextPlan(plan.key);
+  const upQuote = up ? quote({ apps, plan: up.key, months: 12 }) : null;
   const fire = ELEMENTS.fire;
   const nearLimit =
     (plan.limits.contacts !== null && usage.contacts >= plan.limits.contacts * 0.8) || (plan.limits.quotesPerMonth !== null && usage.quotesThisMonth >= plan.limits.quotesPerMonth * 0.8);
+  // ?add=finance: someone opened an app the workspace doesn't have.
+  const wanted = (await searchParams).add;
+  const add = isAppKey(wanted) && !apps.includes(wanted) ? wanted : null;
+  const priced = plan.key === 'starter' ? 'growth' : plan.key;
 
   return (
     <div className="space-y-8">
+      {add && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <strong>{APP_CATALOG[add].name}</strong> ({APP_CATALOG[add].subtitle}) is not part of your plan yet. {isAdmin ? 'Add it below.' : 'Ask your administrator to add it.'}
+        </p>
+      )}
+
       {/* Current plan */}
       <section>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-muted">Your plan</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-          Vinnora CRM <span style={{ color: fire.primary }}>{plan.name}</span>
+          Vinnora <span style={{ color: fire.primary }}>{plan.name}</span>
         </h1>
         <p className="mt-1 text-muted">
-          {perMonth > 0 ? `${rupees(perMonth)} a month for the company · ${billedLabel(months)}` : 'Free forever'}
+          {appsLabel(apps)}
+          {q.perMonth > 0 ? ` · ${rupees(q.perMonth)} a month for the company · ${billedLabel(months)}` : ' · Free forever'}
+          {q.combo ? ` · ${q.combo.name} combo price` : ''}
           {renews ? ` · Renews ${renews}` : ''}
           {industry ? ` · Set up for ${industry.label}` : ''}
         </p>
@@ -94,8 +110,55 @@ async function Plan() {
         </dl>
       </section>
 
+      {/* Apps in the plan, and the ones that could be added */}
+      <section>
+        <h2 className="text-lg font-semibold">Your apps</h2>
+        <p className="text-sm text-muted">Customers, contacts and products are shared, so a new app starts with your data already in it.</p>
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {APP_KEYS.map((k) => {
+            const a = APP_CATALOG[k];
+            const e = elementOf(a.element);
+            const have = apps.includes(k);
+            const withIt = quote({ apps: [...apps, k], plan: priced, months: 12 });
+            const without = quote({ apps, plan: priced, months: 12 });
+            const extra = withIt.perMonth - (plan.key === 'starter' ? quote({ apps, plan: 'growth', months: 12 }).perMonth : without.perMonth);
+            return (
+              <li key={k} className={`rounded-xl border bg-white p-4 ${k === add ? 'ring-2 ring-amber-400' : 'border-line'}`}>
+                <div className="flex items-center gap-3">
+                  <span className="grid h-9 w-9 place-items-center rounded-lg text-white" style={{ background: e.gradient }}>
+                    <ElementIcon element={a.element} className="h-4.5 w-4.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold" style={{ color: e.dark }}>
+                      {a.name}
+                    </div>
+                    <div className="text-xs text-muted">{a.subtitle}</div>
+                  </div>
+                  {have && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">In your plan</span>}
+                </div>
+                {!have && (
+                  <div className="mt-3 text-sm">
+                    <p className="text-gray-700">{a.summary}</p>
+                    <p className="mt-2">
+                      <span className="font-semibold">+{rupees(extra)}</span>
+                      <span className="text-muted"> a month, billed yearly{withIt.combo && withIt.combo !== without.combo ? ` · ${withIt.combo.name} combo price` : ''}</span>
+                    </p>
+                    <p className="text-xs text-muted">or {rupees(appRate(k, priced).monthly)} a month billed monthly</p>
+                    {isAdmin && (
+                      <a href={`${UPGRADE_URL}?${new URLSearchParams({ apps: [...apps, k].join(','), plan: priced })}`} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm font-medium hover:underline" style={{ color: e.primary }}>
+                        Add {a.name} <ArrowUpRight className="h-4 w-4" />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
       {/* The one recommended next step */}
-      {up ? (
+      {up && upQuote ? (
         <section className="overflow-hidden rounded-2xl border border-line bg-white">
           <div className="grid gap-6 p-6 md:grid-cols-[minmax(0,1fr)_16rem] md:p-8">
             <div className="min-w-0">
@@ -110,15 +173,13 @@ async function Plan() {
             </div>
             <div className="flex flex-col justify-center rounded-xl p-5" style={{ background: fire.tint }}>
               <div className="text-xs" style={{ color: fire.dark }}>
-                {up.name} plan
+                {up.name} · {appsLabel(apps)}
               </div>
-              <div className="mt-1 text-3xl font-bold tracking-tight">{priceLabel(up.yearly)}</div>
+              <div className="mt-1 text-3xl font-bold tracking-tight">{priceLabel(upQuote.perMonth)}</div>
               <div className="text-xs text-muted">a month, billed yearly</div>
-              <div className="mt-1 text-xs text-muted">
-                or {rupees(up.monthly)} billed monthly · save {rupees(yearlySaving(up))} a year
-              </div>
+              <div className="mt-1 text-xs text-muted">save {rupees(yearlySaving(apps, up.key))} a year against monthly billing</div>
               {isAdmin ? (
-                <a href={UPGRADE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary mt-4 justify-center !bg-slate-900">
+                <a href={`${UPGRADE_URL}?${new URLSearchParams({ apps: apps.join(','), plan: up.key })}`} target="_blank" rel="noopener noreferrer" className="btn-primary mt-4 justify-center !bg-slate-900">
                   Upgrade to {up.name} <ArrowUpRight className="h-4 w-4" />
                 </a>
               ) : (

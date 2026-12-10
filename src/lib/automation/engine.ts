@@ -275,6 +275,22 @@ async function runAction(ctx: RecordContext, a: AutomationAction): Promise<Slot>
       ctx.values.ownerId = u.id;
       return done('assignOwner', `Assigned to ${u.name}`);
     }
+
+    case 'draftInvoice': {
+      // Loaded lazily: it saves records, which run automations.
+      const { draftInvoiceFrom } = await import('@/lib/finance/draft-invoice');
+      const r = await draftInvoiceFrom(cu, obj.apiName, ctx.recordId, ctx.values);
+      if (!r.ok) return skipped('draftInvoice', r.reason);
+      if (a.issue) {
+        const { saveRecord } = await import('@/lib/data/records');
+        try {
+          await saveRecord(cu, 'Invoice', r.id, { status: 'Issued' });
+        } catch (e) {
+          return { action: 'draftInvoice', status: 'failed', message: `Draft invoice ${r.name} created but not issued: ${e instanceof Error ? e.message : String(e)}` };
+        }
+      }
+      return done('draftInvoice', `${a.issue ? 'Issued' : 'Draft'} invoice ${r.name} with ${r.lines} line${r.lines === 1 ? '' : 's'}`);
+    }
   }
 }
 
@@ -362,4 +378,9 @@ export async function runAutomations(cu: CU, obj: ObjectDef, recordId: string, v
   } catch (e) {
     console.error('[automations]', e);
   }
+}
+
+/** Fills {{path}} merge fields from a record, as automation messages do (email templates use it). */
+export async function renderTemplate(cu: CU, obj: ObjectDef, recordId: string, values: Record<string, unknown>, template: string): Promise<string> {
+  return new RecordContext(cu, obj, recordId, { ...values }).render(template);
 }

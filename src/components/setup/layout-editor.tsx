@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState, useTransition } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Lock, Plus, Search, Trash2, X } from 'lucide-react';
-import type { LayoutDefinition, LayoutSection } from '@/lib/db/schema';
+import type { LayoutDefinition, LayoutSection, LayoutWidget } from '@/lib/db/schema';
+import { WIDGET_INFO, widgetsOf } from '@/lib/layout-widgets';
 import { saveObjectLayout } from '@/lib/setup/actions';
 
 export interface LayoutField {
@@ -14,6 +15,14 @@ export interface LayoutField {
   required: boolean;
   computed: boolean;
   system: boolean;
+}
+
+export interface LinkOption {
+  /** Link field on this object. */
+  field: string;
+  label: string;
+  /** Fields of the record it points to. */
+  fields: { apiName: string; label: string }[];
 }
 
 export interface RelatedOption {
@@ -37,6 +46,7 @@ export function LayoutEditor({
   initial,
   fields,
   related,
+  links = [],
   previews = {},
 }: {
   objectApi: string;
@@ -46,6 +56,8 @@ export function LayoutEditor({
   initial: LayoutDefinition;
   fields: LayoutField[];
   related: RelatedOption[];
+  /** Link fields, for linked-record widgets. */
+  links?: LinkOption[];
   /** The current record's value per field, already rendered. */
   previews?: Record<string, React.ReactNode>;
 }) {
@@ -55,6 +67,7 @@ export function LayoutEditor({
   const [readOnly, setReadOnly] = useState<string[]>(initial.readOnly || []);
   const [required, setRequired] = useState<string[]>(initial.required || []);
   const [rels, setRels] = useState(initial.relatedLists || []);
+  const [widgets, setWidgets] = useState<LayoutWidget[]>(() => structuredClone(widgetsOf(initial)));
   const [q, setQ] = useState('');
   const [dragging, setDragging] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +119,7 @@ export function LayoutEditor({
   const save = () =>
     start(async () => {
       setError(null);
-      const r = await saveObjectLayout(objectApi, { sections, highlights, readOnly, required, relatedLists: rels });
+      const r = await saveObjectLayout(objectApi, { sections, highlights, readOnly, required, relatedLists: rels, widgets });
       if (!r.ok) return setError(r.error);
       setSaved(true);
       router.replace(doneHref);
@@ -261,6 +274,8 @@ export function LayoutEditor({
             <Plus className="h-4 w-4" /> Add Section
           </button>
 
+          <WidgetsPanel widgets={widgets} links={links} onChange={(w) => (touch(), setWidgets(w))} />
+
           {/* Highlights */}
           <section className="card p-4">
             <h3 className="font-semibold">Header highlights</h3>
@@ -374,6 +389,111 @@ export function LayoutEditor({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Blocks of the record page besides fields: add, remove, reorder and move between the main and side
+ * columns. Built-in blocks can be on the page once; a linked-record card once per Link field.
+ */
+function WidgetsPanel({ widgets, links, onChange }: { widgets: LayoutWidget[]; links: LinkOption[]; onChange: (w: LayoutWidget[]) => void }) {
+  const update = (i: number, patch: Partial<LayoutWidget>) => onChange(widgets.map((w, j) => (j === i ? ({ ...w, ...patch } as LayoutWidget) : w)));
+  const has = (type: LayoutWidget['type']) => widgets.some((w) => w.type === type);
+  const freeLinks = links.filter((l) => !widgets.some((w) => w.type === 'relatedRecord' && w.field === l.field));
+  const add = (value: string) => {
+    const id = newId();
+    if (value === 'path' || value === 'appPanels') return onChange([{ id, type: value, column: 'top' }, ...widgets]);
+    if (value === 'activity') return onChange([...widgets, { id, type: 'activity', column: 'side' }]);
+    if (value === 'text') return onChange([...widgets, { id, type: 'text', column: 'main', title: 'Note', body: '' }]);
+    if (value.startsWith('rel:')) {
+      const l = links.find((x) => x.field === value.slice(4));
+      if (l) onChange([...widgets, { id, type: 'relatedRecord', column: 'side', field: l.field, fields: l.fields.filter((f) => f.apiName !== 'name').slice(0, 4).map((f) => f.apiName) }]);
+    }
+  };
+  const addable = [
+    ...(['path', 'appPanels', 'activity'] as const).filter((t) => !has(t)).map((t) => ({ value: t, label: WIDGET_INFO[t].label })),
+    { value: 'text', label: WIDGET_INFO.text.label },
+    ...freeLinks.map((l) => ({ value: `rel:${l.field}`, label: `Linked record: ${l.label}` })),
+  ];
+  return (
+    <section className="card p-4">
+      <h3 className="font-semibold">Widgets</h3>
+      <p className="mb-2 text-xs text-muted">Blocks on the page besides the fields. Top blocks sit above the details; Main goes under the fields; Side goes above the related lists.</p>
+      {widgets.length === 0 && <p className="text-sm text-muted">No widgets: the page shows only fields and related lists.</p>}
+      <ul className="space-y-2">
+        {widgets.map((w, i) => {
+          const link = w.type === 'relatedRecord' ? links.find((l) => l.field === w.field) : undefined;
+          return (
+            <li key={w.id} className="rounded-md border border-line p-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">{w.type === 'relatedRecord' ? `Linked record: ${link?.label ?? w.field}` : WIDGET_INFO[w.type].label}</span>
+                <span className="hidden text-xs text-muted md:inline">{WIDGET_INFO[w.type].hint}</span>
+                <div className="ml-auto flex items-center gap-1">
+                  {w.column !== 'top' && (
+                    <select className="rounded border border-line px-1 py-0.5 text-xs" value={w.column} onChange={(e) => update(i, { column: e.target.value as 'main' | 'side' })} aria-label="Column">
+                      <option value="main">Main</option>
+                      <option value="side">Side</option>
+                    </select>
+                  )}
+                  {w.column === 'top' && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600">Top</span>}
+                  <button type="button" className="btn-ghost !p-1" disabled={i === 0} onClick={() => onChange(swap(widgets, i, i - 1))} aria-label="Move up">
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                  <button type="button" className="btn-ghost !p-1" disabled={i === widgets.length - 1} onClick={() => onChange(swap(widgets, i, i + 1))} aria-label="Move down">
+                    <ArrowDown className="h-4 w-4" />
+                  </button>
+                  <button type="button" className="btn-ghost !p-1 !text-red-600" onClick={() => onChange(widgets.filter((_, j) => j !== i))} aria-label="Remove widget">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              {w.type === 'text' && (
+                <div className="mt-2 space-y-1.5">
+                  <input className="field-input !py-1" value={w.title} onChange={(e) => update(i, { title: e.target.value })} placeholder="Title" aria-label="Title" />
+                  <textarea className="field-input" rows={3} value={w.body} onChange={(e) => update(i, { body: e.target.value })} placeholder="Text shown on every record (empty notes are dropped)" aria-label="Text" />
+                </div>
+              )}
+              {w.type === 'relatedRecord' && link && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                  <input className="rounded border border-line px-1.5 py-0.5" value={w.title ?? ''} onChange={(e) => update(i, { title: e.target.value })} placeholder={`Title (default: ${link.label})`} aria-label="Title" />
+                  <span className="text-muted">Fields:</span>
+                  {w.fields.map((c) => (
+                    <span key={c} className="inline-flex items-center gap-1 rounded bg-gray-100 px-1.5 py-0.5">
+                      {link.fields.find((f) => f.apiName === c)?.label || c}
+                      <button type="button" onClick={() => update(i, { fields: w.fields.filter((y) => y !== c) })} aria-label={`Remove ${c}`}>
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                  {w.fields.length < 8 && (
+                    <select className="rounded border border-line px-1 py-0.5" value="" onChange={(e) => e.target.value && update(i, { fields: [...w.fields, e.target.value] })} aria-label="Add field">
+                      <option value="">+ field</option>
+                      {link.fields
+                        .filter((f) => !w.fields.includes(f.apiName))
+                        .map((f) => (
+                          <option key={f.apiName} value={f.apiName}>
+                            {f.label}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {addable.length > 0 && (
+        <select className="field-input mt-2 !w-80" value="" onChange={(e) => e.target.value && add(e.target.value)} aria-label="Add widget">
+          <option value="">+ Add a widget…</option>
+          {addable.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      )}
+    </section>
   );
 }
 

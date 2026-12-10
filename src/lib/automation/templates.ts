@@ -8,6 +8,7 @@
  */
 import type { AutomationAction, FilterCondition } from '@/lib/db/schema';
 import type { IndustryKey } from '@/lib/industries';
+import { APP_ALERT_TEMPLATES, APP_AUTOMATION_TEMPLATES } from './app-templates';
 import type { Trigger } from './catalog';
 
 export interface AutomationTemplate {
@@ -48,7 +49,7 @@ const SELLS_GOODS: IndustryKey[] = ['manufacturing', 'wholesale', 'retail', 'aut
 /* Automations                                                         */
 /* ------------------------------------------------------------------ */
 
-export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
+const CRM_AUTOMATION_TEMPLATES: AutomationTemplate[] = [
   /* Service */
   {
     key: 'ticket-acknowledge',
@@ -396,7 +397,7 @@ export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
 /* Alert rules                                                         */
 /* ------------------------------------------------------------------ */
 
-export const ALERT_TEMPLATES: AlertTemplate[] = [
+const CRM_ALERT_TEMPLATES: AlertTemplate[] = [
   /* Service */
   {
     key: 'ticket-resolution-required',
@@ -616,6 +617,10 @@ export const ALERT_TEMPLATES: AlertTemplate[] = [
     errorField: 'ifsc',
   },
 ];
+
+/** Every ready-made automation and alert rule: the CRM's, then the other apps' (app-templates.ts). */
+export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [...CRM_AUTOMATION_TEMPLATES, ...APP_AUTOMATION_TEMPLATES];
+export const ALERT_TEMPLATES: AlertTemplate[] = [...CRM_ALERT_TEMPLATES, ...APP_ALERT_TEMPLATES];
 
 export const automationTemplate = (key: string) => AUTOMATION_TEMPLATES.find((t) => t.key === key) ?? null;
 export const alertTemplate = (key: string) => ALERT_TEMPLATES.find((t) => t.key === key) ?? null;

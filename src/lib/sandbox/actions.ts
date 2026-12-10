@@ -1,0 +1,132 @@
+'use server';
+
+/** Create, open, delete and deploy from sandboxes. Administrators only. */
+import { eq } from 'drizzle-orm';
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { hasSystemPermission, requireUser, userContext } from '@/lib/auth/current';
+import { createSession } from '@/lib/auth/session';
+import { loadSampleData } from '@/lib/crm/sample-data';
+import { getDb } from '@/lib/db';
+import { orgs, profiles, users, type DeployedItem } from '@/lib/db/schema';
+import { cloneWorkspace, counterpartUser, findSandbox, isLiveWorkspace, listSandboxes, liveEmail, MAX_SANDBOXES, SANDBOX_NAME_RE, sandboxEmail } from './clone';
+import { deployToLive } from './deploy';
+
+export type SandboxResult = { ok: true; message?: string } | { ok: false; error: string };
+
+async function requireAdmin() {
+  const cu = await requireUser();
+  if (!hasSystemPermission(cu, 'customizeApplication')) throw new SandboxError('Only administrators can manage sandboxes');
+  return cu;
+}
+
+/** A problem to show the admin as it is; anything else is logged and shown as a general error. */
+class SandboxError extends Error {}
+
+function fail(e: unknown): { ok: false; error: string } {
+  if (e instanceof SandboxError) return { ok: false, error: e.message };
+  console.error('[sandbox]', e);
+  return { ok: false, error: 'Something went wrong. Please try again.' };
+}
+
+/** Copy the live workspace's setup into a new sandbox and fill it with sample records. */
+export async function createSandbox(rawName: string): Promise<SandboxResult> {
+  try {
+    const cu = await requireAdmin();
+    if (!(await isLiveWorkspace(cu.org.id))) throw new SandboxError('Create sandboxes from the live workspace, not from a sandbox');
+    const name = rawName.trim().toLowerCase();
+    if (!SANDBOX_NAME_RE.test(name)) throw new SandboxError('Use 2 to 20 lowercase letters and numbers, starting with a letter (e.g. uat or test2)');
+    const existing = await listSandboxes(cu.org.id);
+    if (existing.some((s) => s.name === name)) throw new SandboxError(`There is already a sandbox called ${name}`);
+    if (existing.length >= MAX_SANDBOXES) throw new SandboxError(`You can have up to ${MAX_SANDBOXES} sandboxes. Delete one to make another.`);
+
+    const { orgId, userMap } = await cloneWorkspace(cu.org.id, name);
+    // Sample records, created as the administrator's sandbox user.
+    const me = userMap.get(cu.user.id);
+    const sbx = me ? await userContext(me, orgId) : null;
+    let note = '';
+    if (sbx) {
+      const r = await loadSampleData(sbx);
+      note = ` with ${r.created} sample records`;
+    }
+    revalidatePath('/setup/sandboxes');
+    return { ok: true, message: `Sandbox ${name} is ready${note}. Sign in to it as ${sandboxEmail(cu.user.email, name)} with your usual password, or use Open.` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Delete a sandbox and everything in it. The live workspace is not touched. */
+export async function deleteSandbox(sandboxOrgId: string): Promise<SandboxResult> {
+  try {
+    const cu = await requireAdmin();
+    const sbx = await findSandbox(cu.org.id, sandboxOrgId);
+    if (!sbx) throw new SandboxError('Sandbox not found');
+    const db = await getDb();
+    await db.transaction(async (tx) => {
+      // Users point at profiles without a cascade; clear them first so the workspace deletes cleanly.
+      await tx.delete(users).where(eq(users.orgId, sbx.id));
+      await tx.delete(profiles).where(eq(profiles.orgId, sbx.id));
+      await tx.delete(orgs).where(eq(orgs.id, sbx.id));
+    });
+    revalidatePath('/setup/sandboxes');
+    return { ok: true, message: `Sandbox ${sbx.sandboxName} deleted.` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Switch the session to the same person's user in the sandbox. */
+export async function openSandbox(sandboxOrgId: string): Promise<SandboxResult> {
+  let target: { userId: string; orgId: string } | null = null;
+  try {
+    const cu = await requireAdmin();
+    const sbx = await findSandbox(cu.org.id, sandboxOrgId);
+    if (!sbx?.sandboxName) throw new SandboxError('Sandbox not found');
+    const userId = await counterpartUser(sbx.id, sandboxEmail(cu.user.email, sbx.sandboxName));
+    if (!userId) throw new SandboxError(`You don't have a user in sandbox ${sbx.sandboxName}`);
+    target = { userId, orgId: sbx.id };
+  } catch (e) {
+    return fail(e);
+  }
+  await createSession(target);
+  redirect('/');
+}
+
+/** From a sandbox, switch back to the same person's user in the live workspace. */
+export async function backToLive(): Promise<SandboxResult> {
+  let target: { userId: string; orgId: string } | null = null;
+  try {
+    const cu = await requireUser();
+    if (!cu.org.parentOrgId || !cu.org.sandboxName) throw new SandboxError('You are already in the live workspace');
+    const email = liveEmail(cu.user.email, cu.org.sandboxName);
+    const userId = email ? await counterpartUser(cu.org.parentOrgId, email) : null;
+    if (!userId) throw new SandboxError('You have no active user in the live workspace');
+    target = { userId, orgId: cu.org.parentOrgId };
+  } catch (e) {
+    return fail(e);
+  }
+  await createSession(target);
+  redirect('/setup/sandboxes');
+}
+
+export type DeployResult = { ok: true; items: DeployedItem[] } | { ok: false; error: string };
+
+/** From a sandbox: deploy the chosen changes ("kind:key") to the live workspace. */
+export async function deploy(chosen: string[]): Promise<DeployResult> {
+  try {
+    const cu = await requireAdmin();
+    if (!cu.org.parentOrgId || !cu.org.sandboxName) throw new SandboxError('Deploy from a sandbox');
+    if (!Array.isArray(chosen) || !chosen.length) throw new SandboxError('Choose at least one change to deploy');
+    // The person must also be an administrator in the live workspace.
+    const email = liveEmail(cu.user.email, cu.org.sandboxName);
+    const liveUserId = email ? await counterpartUser(cu.org.parentOrgId, email) : null;
+    const live = liveUserId ? await userContext(liveUserId, cu.org.parentOrgId) : null;
+    if (!live || !hasSystemPermission(live, 'customizeApplication')) throw new SandboxError('Only administrators of the live workspace can deploy to it');
+    const items = await deployToLive(cu.org, chosen.slice(0, 500).map(String), { liveUserId: live.user.id, name: live.user.name });
+    revalidatePath('/', 'layout');
+    return { ok: true, items };
+  } catch (e) {
+    return fail(e);
+  }
+}

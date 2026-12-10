@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { WebFormSettings } from '@/components/setup/web-form-settings';
+import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { formableFields } from '@/lib/crm/web-form';
 import { WEB_FORM_DEFAULT_FIELDS, WEB_FORM_REQUIRED } from '@/lib/crm/web-form-fields';
@@ -17,6 +18,8 @@ export default function WebFormSettingsPage() {
 
 async function Settings() {
   const cu = await requireSetupAccess();
+  const elsewhere = await settingOutsideApp(cu, '/setup/web-form');
+  if (elsewhere) return elsewhere;
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
   const enquiry = await describeObject(cu.org.id, 'Enquiry');
   if (!enquiry) return <p className="card p-8 text-center text-muted">The Enquiry object is missing.</p>;

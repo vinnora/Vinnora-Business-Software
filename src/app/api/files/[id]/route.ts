@@ -5,6 +5,15 @@ import { getRecord, RecordError } from '@/lib/data/records';
 import { getDb } from '@/lib/db';
 import { recordFiles } from '@/lib/db/schema';
 import { getObjectById } from '@/lib/metadata/describe';
+import { seesExpense } from '@/lib/finance/expenses';
+import { rawRecord } from '@/lib/finance/system';
+
+async function expenseReviewer(cu: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>, object: string, recordId: string) {
+  if (object === 'Expense') return seesExpense(cu, recordId);
+  if (object !== 'CapturedDocument') return false;
+  const doc = await rawRecord(cu.org.id, 'CapturedDocument', recordId);
+  return doc?.data.kind === 'Expense Receipt' && seesExpense(cu, doc.data.expense);
+}
 
 /** Types safe to show in the browser; everything else downloads. */
 const INLINE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain']);
@@ -23,8 +32,9 @@ export async function GET(req: NextRequest, ctx: RouteContext<'/api/files/[id]'>
   try {
     await getRecord(cu, obj.apiName, f.recordId);
   } catch (e) {
-    if (e instanceof RecordError) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    throw e;
+    if (!(e instanceof RecordError)) throw e;
+    // A manager reviewing an expense claim sees the receipts of the expenses in it.
+    if (!(await expenseReviewer(cu, obj.apiName, f.recordId))) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
   const inline = INLINE.has(f.contentType) && req.nextUrl.searchParams.get('download') !== '1';
   const ascii = f.fileName.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'");

@@ -6,8 +6,8 @@ const sans = Plus_Jakarta_Sans({ variable: '--font-sans-face', subsets: ['latin'
 
 export const metadata: Metadata = {
   title: { default: 'Vinnora', template: '%s · Vinnora' },
-  description: 'Vinnora CRM: enquiries, deals, GST quotations, invoices and after-sales service for Indian businesses.',
-  applicationName: 'Vinnora CRM',
+  description: 'Vinnora: CRM, Finance, Operations, Marketing and People apps for Indian businesses, with GST at the core.',
+  applicationName: 'Vinnora',
   appleWebApp: { capable: true, title: 'Vinnora', statusBarStyle: 'black-translucent' },
   icons: { apple: '/pwa/icon-180.png' },
 };

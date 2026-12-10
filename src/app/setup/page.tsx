@@ -1,7 +1,11 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { Box, History, ShieldCheck, TextCursorInput, Zap, type LucideIcon } from 'lucide-react';
+import { isStdApp, objectSettingsInApp, SETTINGS_APPS } from '@/lib/app-scope';
 import { requireSetupAccess } from '@/lib/auth/current';
+import { listObjects } from '@/lib/metadata/queries';
+import { currentSetupApp } from '@/lib/setup/current-app';
+import { APP_SETTINGS, COMMON_SETTINGS } from '@/lib/settings-catalog';
 import { recentSettings, type SettingKind } from '@/lib/setup/recent';
 
 const KINDS: Record<SettingKind, { label: string; icon: LucideIcon }> = {
@@ -33,13 +37,74 @@ function timeAgo(d: Date, now = Date.now()) {
 
 async function Home() {
   const cu = await requireSetupAccess();
-  const items = await recentSettings(cu.org);
+  const [recent, current, objs] = await Promise.all([recentSettings(cu.org, 40), currentSetupApp(cu), listObjects(cu.org.id)]);
+  // Recent changes on this app's objects only.
+  const byApi = new Map(objs.map((o) => [o.apiName, o]));
+  const items = recent
+    .filter((i) => {
+      const o = byApi.get(i.href.split('/')[3] ?? '');
+      return !current || !o || objectSettingsInApp(current, o);
+    })
+    .slice(0, 9);
+  // Only the app the user is working in; another app's settings open from that app.
+  const apps = current && isStdApp(current.apiName) ? [current] : [];
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Settings</h1>
-        <p className="text-muted">Shape the CRM around how {cu.org.name} works.</p>
+        <p className="text-muted">
+          {current ? `Shape ${current.label} around how ${cu.org.name} works. For another app's settings, switch to that app and open Settings there.` : `Shape Vinnora around how ${cu.org.name} works.`}
+        </p>
       </div>
+
+      {/* Where each setting lives: per app first, then what every app shares. */}
+      <section className="space-y-3">
+        {apps.length > 0 && <h2 className="font-semibold">{apps[0].label} settings</h2>}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {apps.map((a) => (
+            <div key={a.apiName} className="card p-4">
+              <div className="mb-2 font-semibold">{a.label}</div>
+              <ul className="space-y-1 text-sm">
+                {APP_SETTINGS.filter((i) => (SETTINGS_APPS[i.href] || []).includes(a.apiName as never)).map((i) => (
+                  <li key={i.href}>
+                    <Link href={i.href} className="text-el hover:underline">
+                      {i.label}
+                    </Link>
+                  </li>
+                ))}
+                <li>
+                  <Link href="/setup/objects" className="text-el hover:underline">
+                    Objects in {a.label}
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/setup/navigation" className="text-el hover:underline">
+                    Tabs of {a.label}
+                  </Link>
+                </li>
+              </ul>
+            </div>
+          ))}
+        </div>
+        <h2 className="pt-2 font-semibold">Common to all apps</h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {COMMON_SETTINGS.filter((g) => g.title !== 'Overview').map((g) => (
+            <div key={g.title} className="card p-4">
+              <div className="mb-2 font-semibold">{g.title}</div>
+              <ul className="space-y-1 text-sm">
+                {g.items.map((i) => (
+                  <li key={i.href}>
+                    <Link href={i.href} className="text-el hover:underline">
+                      {i.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-muted">Per object (fields, page layout, rules, automations, access): Object Manager → the object. Per record page: open a record and choose Edit page.</p>
+      </section>
 
       <section className="space-y-3">
         <div className="flex items-center gap-2">
@@ -66,7 +131,7 @@ async function Home() {
                   <div className="mt-2 truncate font-semibold group-hover:text-el">{i.title}</div>
                   <div className="truncate text-sm text-muted">{i.objectLabel ? `on ${i.objectLabel}` : 'Object'}</div>
                   <div className="mt-3 text-xs text-gray-500">
-                    <span className={i.action === 'Created' ? 'text-emerald-700' : 'text-sky-700'}>{i.action}</span> · {timeAgo(i.at)}
+                    <span className={i.action === 'Created' ? 'text-emerald-700' : 'text-blue-700'}>{i.action}</span> · {timeAgo(i.at)}
                   </div>
                 </Link>
               );

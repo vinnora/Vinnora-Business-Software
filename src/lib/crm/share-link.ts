@@ -39,6 +39,33 @@ export async function openShareToken(token: string) {
   return null;
 }
 
+const portalSig = (id: string) => createHmac('sha256', getSecret()).update(`vinnora-portal:Customer:${id}`).digest('base64url').slice(0, 24);
+
+/** Path of a customer's portal: their quotations, orders and invoices, with pay links. */
+export const portalPath = (customerId: string) => `/portal/${customerId}.${portalSig(customerId)}`;
+
+/** The customer behind a portal link, and a user to read their documents as (the customer's owner). */
+export async function openPortalToken(token: string) {
+  const m = /^([0-9a-f-]{36})\.([A-Za-z0-9_-]{24})$/.exec(token);
+  if (!m) return null;
+  const [, id, given] = m;
+  const want = Buffer.from(portalSig(id));
+  if (want.length !== Buffer.from(given).length || !timingSafeEqual(want, Buffer.from(given))) return null;
+  const db = await getDb();
+  const [row] = await db
+    .select({ orgId: records.orgId, ownerId: records.ownerId, createdById: records.createdById, name: records.name })
+    .from(records)
+    .innerJoin(objects, eq(objects.id, records.objectId))
+    .where(and(eq(records.id, id), eq(records.isDeleted, false), eq(objects.apiName, 'Customer')))
+    .limit(1);
+  if (!row) return null;
+  for (const uid of [row.ownerId, row.createdById]) {
+    const cu = uid ? await userContext(uid, row.orgId) : null;
+    if (cu) return { cu, customerId: id, customerName: row.name };
+  }
+  return null;
+}
+
 /** This site's address for links sent to customers: APP_URL when set, else the request's host. */
 export async function siteOrigin(): Promise<string> {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');

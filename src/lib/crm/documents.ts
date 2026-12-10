@@ -6,9 +6,21 @@ export interface PrintableDoc {
   parentField: string;
   /** Header facts shown under the document number: [field, label]. */
   facts: [string, string][];
+  /** Who it is addressed to; a customer unless said. */
+  party?: { field: string; object: string; label: string };
 }
 
 export const PRINTABLE: Record<string, PrintableDoc> = {
+  PurchaseOrder: {
+    title: (v) => (['Draft', 'Awaiting Approval', 'Sent'].includes(String(v.status ?? 'Draft')) ? 'Request for Quotation' : 'Purchase Order'),
+    lineObject: 'PurchaseOrderLine',
+    parentField: 'purchaseOrder',
+    facts: [
+      ['orderDate', 'Date'],
+      ['expectedDate', 'Deliver by'],
+    ],
+    party: { field: 'vendor', object: 'Vendor', label: 'Vendor' },
+  },
   Quotation: {
     title: () => 'Quotation',
     lineObject: 'QuotationLine',

@@ -5,9 +5,10 @@ import { ChevronLeft } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
 import { ReportBuilder } from '@/components/reports/report-builder';
 import { requireUser } from '@/lib/auth/current';
+import { objectInApp } from '@/lib/app-scope';
 import { objectAccess } from '@/lib/data/access';
 import { describeObject } from '@/lib/metadata/describe';
-import { listObjects } from '@/lib/metadata/queries';
+import { getApp, listObjects } from '@/lib/metadata/queries';
 import { canManageShared, reportFields } from '@/lib/reports/engine';
 
 export default function NewReportPage(props: PageProps<'/app/[app]/reports/new'>) {
@@ -26,7 +27,8 @@ async function NewReport({ params, searchParams }: PageProps<'/app/[app]/reports
   const objectApi = typeof sp.object === 'string' ? sp.object : '';
 
   if (!objectApi) {
-    const objs = (await listObjects(cu.org.id)).filter((o) => o.allowReports && objectAccess(cu, o.apiName).read);
+    const appRow = await getApp(cu.org.id, app);
+    const objs = (await listObjects(cu.org.id)).filter((o) => o.allowReports && objectAccess(cu, o.apiName).read && (!appRow || objectInApp(appRow, o)));
     return (
       <div className="mx-auto max-w-4xl space-y-4">
         <Link href={`${appHref}/reports`} className="inline-flex items-center gap-1 text-sm text-el hover:underline">

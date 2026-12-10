@@ -1,9 +1,9 @@
 import type { MetadataRoute } from 'next';
 
-/** Install Vinnora CRM on a phone's home screen (Android, iOS) or as a desktop app. */
+/** Install Vinnora on a phone's home screen (Android, iOS) or as a desktop app. */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Vinnora CRM',
+    name: 'Vinnora',
     short_name: 'Vinnora',
     description: 'Enquiries, follow-ups, GST quotations and WhatsApp for Indian businesses.',
     start_url: '/',

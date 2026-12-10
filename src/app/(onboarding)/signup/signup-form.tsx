@@ -2,33 +2,54 @@
 
 import Link from 'next/link';
 import { useActionState, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
-import { PlanCards, PlanSummary, TermToggle, type PlanValue } from '@/components/pricing/plan-picker';
+import { ArrowLeft, ArrowRight, Check, HelpCircle, Sparkles } from 'lucide-react';
+import { GoogleButton } from '@/components/auth/google-button';
+import { AppPicker, PlanCards, PlanSummary, TermToggle, type PlanValue } from '@/components/pricing/plan-picker';
+import { APP_CATALOG } from '@/lib/app-catalog';
+import { GOALS, suggestApps } from '@/lib/app-suggest';
 import { signup } from '@/lib/auth/actions';
 import { BUSINESS_PRESETS, BUSINESS_TYPES, type BusinessType } from '@/lib/crm/business-type';
 import { STATES } from '@/lib/india';
 import { INDUSTRIES } from '@/lib/industries';
-import { quote, rupees } from '@/lib/pricing';
+import { COMBOS, quote, rupees } from '@/lib/pricing';
 
-const STEPS = ['Your business', 'What you sell', 'Your plan'] as const;
+const STEPS = ['Your account', 'Your business', 'Apps & plan'] as const;
 
-interface Business {
-  company: string;
-  state: string;
-  gstin: string;
+interface Fields {
   name: string;
   email: string;
   password: string;
+  company: string;
+  state: string;
+  gstin: string;
 }
 
-export function SignupForm({ initialPlan, initialIndustry }: { initialPlan: PlanValue; initialIndustry: string }) {
+const choice = (on: boolean) => `flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition ${on ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900' : 'border-line hover:border-slate-400'}`;
+
+export function SignupForm({
+  initialPlan,
+  fromPricing,
+  initialIndustry,
+  google,
+  googleEnabled,
+}: {
+  initialPlan: PlanValue;
+  fromPricing: boolean;
+  initialIndustry: string;
+  google: { email: string; name: string } | null;
+  googleEnabled: boolean;
+}) {
   const [state, action, pending] = useActionState(signup, undefined);
   const formRef = useRef<HTMLFormElement>(null);
   const [step, setStep] = useState(0);
-  const [biz, setBiz] = useState<Business>({ company: '', state: '', gstin: '', name: '', email: '', password: '' });
+  const [f, setF] = useState<Fields>({ name: google?.name ?? '', email: google?.email ?? '', password: '', company: '', state: '', gstin: '' });
   const [industry, setIndustry] = useState(initialIndustry);
   const [sells, setSells] = useState<BusinessType | ''>('');
-  const [plan, setPlan] = useState<PlanValue>(initialPlan);
+  const [goals, setGoals] = useState<string[]>([]);
+  const [unsure, setUnsure] = useState(false);
+  const [plan, setPlan] = useState<PlanValue>(initialPlan.apps.length ? initialPlan : { ...initialPlan, apps: ['crm'] });
+  // Once the person picks apps themselves, the suggestion no longer replaces their choice.
+  const [picked, setPicked] = useState(fromPricing);
 
   // A server error sends the person back to the step with the problem.
   const [seenState, setSeenState] = useState(state);
@@ -37,13 +58,31 @@ export function SignupForm({ initialPlan, initialIndustry }: { initialPlan: Plan
     if (state?.step !== undefined) setStep(state.step);
   }
 
-  const next = () => {
-    if (!formRef.current?.reportValidity()) return;
-    setStep((s) => Math.min(STEPS.length - 1, s + 1));
+  const suggestion = suggestApps(unsure ? [] : goals, industry, sells);
+  const go = (to: number) => {
+    if (to === 2 && !picked) setPlan({ ...plan, apps: suggestion.apps });
+    setStep(to);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  const set = (k: keyof Business) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setBiz({ ...biz, [k]: e.target.value });
-  const q = quote(plan.plan, plan.months);
+  const next = () => {
+    if (!formRef.current?.reportValidity()) return;
+    if (step === 1 && !goals.length && !unsure) {
+      setUnsure(true);
+    }
+    go(Math.min(STEPS.length - 1, step + 1));
+  };
+  const set = (k: keyof Fields) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const choose = (v: PlanValue) => {
+    setPicked(true);
+    setPlan(v);
+  };
+  const toggleGoal = (k: string) => {
+    setUnsure(false);
+    setGoals(goals.includes(k) ? goals.filter((g) => g !== k) : [...goals, k]);
+  };
+  const q = quote(plan);
+  const withAddOns = quote({ ...plan, apps: [...new Set([...plan.apps, ...suggestion.addOns])] });
+  const addOnCombo = suggestion.addOns.length ? COMBOS.filter((c) => c.apps.length === 2 && c.apps.every((a) => suggestion.apps.includes(a) || suggestion.addOns.includes(a))).sort((a, b) => b.discount - a.discount)[0] : undefined;
 
   return (
     <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -65,7 +104,7 @@ export function SignupForm({ initialPlan, initialIndustry }: { initialPlan: Plan
               <button
                 type="button"
                 disabled={i > step}
-                onClick={() => setStep(i)}
+                onClick={() => go(i)}
                 aria-current={i === step ? 'step' : undefined}
                 className={`flex items-center gap-2 rounded-full px-3 py-1 ${i === step ? 'bg-slate-900 text-white' : i < step ? 'bg-emerald-50 text-emerald-800' : 'bg-white text-muted'}`}
               >
@@ -85,60 +124,83 @@ export function SignupForm({ initialPlan, initialIndustry }: { initialPlan: Plan
           </p>
         )}
 
-        {/* Values of the steps not on screen still go with the form. */}
-        {step !== 0 && (Object.keys(biz) as (keyof Business)[]).map((k) => <input key={k} type="hidden" name={k} value={biz[k]} />)}
-        {step !== 1 && <input type="hidden" name="industry" value={industry} />}
-        {step !== 1 && <input type="hidden" name="sells" value={sells} />}
+        {/* Everything the server needs, whichever step is on screen. */}
+        {(Object.keys(f) as (keyof Fields)[]).map((k) => (
+          <input key={k} type="hidden" name={k} value={f[k]} />
+        ))}
+        <input type="hidden" name="industry" value={industry} />
+        <input type="hidden" name="sells" value={sells} />
+        <input type="hidden" name="apps" value={plan.apps.join(',')} />
         <input type="hidden" name="months" value={plan.months} />
         <input type="hidden" name="plan" value={plan.plan} />
 
         {step === 0 && (
           <section className="card space-y-4 p-6">
-            <label className="block">
-              <span className="mb-1 block text-sm font-medium">Company name</span>
-              <input className="field-input" name="company" required minLength={2} value={biz.company} onChange={set('company')} placeholder="Shree Ganesh Industries Pvt Ltd" />
-            </label>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium">State</span>
-                <select className="field-input" name="state" required value={biz.state} onChange={set('state')}>
-                  <option value="" disabled>
-                    Choose…
-                  </option>
-                  {STATES.map((s) => (
-                    <option key={s.code} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium">
-                  GSTIN <span className="font-normal text-muted">(optional)</span>
-                </span>
-                <input className="field-input uppercase" name="gstin" maxLength={15} value={biz.gstin} onChange={set('gstin')} placeholder="27ABCDE1234F1Z5" />
-              </label>
-            </div>
+            {google ? (
+              <p className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+                <Check className="h-4 w-4 shrink-0" /> Signed up with Google as <strong>{google.email}</strong>. No password needed: you will sign in with Google.
+              </p>
+            ) : (
+              googleEnabled && (
+                <>
+                  <GoogleButton label="Sign up with Google" next="" />
+                  <div className="flex items-center gap-3 text-xs uppercase tracking-wider text-muted">
+                    <span className="h-px flex-1 bg-gray-200" /> or with your email <span className="h-px flex-1 bg-gray-200" />
+                  </div>
+                </>
+              )
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 block text-sm font-medium">Your name</span>
-                <input className="field-input" name="name" required minLength={2} autoComplete="name" value={biz.name} onChange={set('name')} />
+                <input className="field-input" required minLength={2} autoComplete="name" value={f.name} onChange={set('name')} />
               </label>
               <label className="block">
                 <span className="mb-1 block text-sm font-medium">Work email</span>
-                <input className="field-input" type="email" name="email" required autoComplete="email" value={biz.email} onChange={set('email')} />
+                <input className="field-input disabled:bg-gray-50" type="email" required autoComplete="email" value={f.email} onChange={set('email')} disabled={Boolean(google)} />
               </label>
             </div>
-            <label className="block">
-              <span className="mb-1 block text-sm font-medium">Password</span>
-              <input className="field-input" type="password" name="password" required minLength={8} autoComplete="new-password" value={biz.password} onChange={set('password')} />
-              <span className="mt-1 block text-xs text-muted">At least 8 characters.</span>
-            </label>
+            {!google && (
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Password</span>
+                <input className="field-input" type="password" required minLength={8} autoComplete="new-password" value={f.password} onChange={set('password')} />
+                <span className="mt-1 block text-xs text-muted">At least 8 characters.</span>
+              </label>
+            )}
           </section>
         )}
 
         {step === 1 && (
           <section className="space-y-5">
+            <div className="card space-y-4 p-6">
+              <h2 className="font-semibold">About your business</h2>
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Company name</span>
+                <input className="field-input" required minLength={2} value={f.company} onChange={set('company')} placeholder="Shree Ganesh Industries Pvt Ltd" />
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block text-sm font-medium">State</span>
+                  <select className="field-input" required value={f.state} onChange={set('state')}>
+                    <option value="" disabled>
+                      Choose…
+                    </option>
+                    {STATES.map((s) => (
+                      <option key={s.code} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-sm font-medium">
+                    GSTIN <span className="font-normal text-muted">(optional)</span>
+                  </span>
+                  <input className="field-input uppercase" maxLength={15} value={f.gstin} onChange={set('gstin')} placeholder="27ABCDE1234F1Z5" />
+                </label>
+              </div>
+            </div>
+
             <div className="card p-6">
               <h2 className="font-semibold">What do you sell?</h2>
               <p className="text-sm text-muted">Sets your deal stages, units, HSN or SAC codes and quotation terms. You can switch later in Settings.</p>
@@ -146,31 +208,25 @@ export function SignupForm({ initialPlan, initialIndustry }: { initialPlan: Plan
                 {BUSINESS_TYPES.map((t) => {
                   const p = BUSINESS_PRESETS[t];
                   return (
-                    <label
-                      key={t}
-                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition ${sells === t ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900' : 'border-line hover:border-slate-400'}`}
-                    >
-                      <input type="radio" name="sells" value={t} required checked={sells === t} onChange={() => setSells(t)} className="mt-0.5 h-4 w-4 accent-slate-900" />
+                    <label key={t} className={choice(sells === t)}>
+                      <input type="radio" name="sells-choice" value={t} required checked={sells === t} onChange={() => setSells(t)} className="mt-0.5 h-4 w-4 accent-slate-900" />
                       <span>
                         <span className="font-medium">{p.label}</span>
                         <span className="block text-xs text-muted">{p.hint}</span>
-                        <span className="mt-1 block text-xs text-gray-600">{[...p.stages.open, p.stages.won[0]].join(' → ')}</span>
                       </span>
                     </label>
                   );
                 })}
               </div>
             </div>
+
             <div className="card p-6">
               <h2 className="font-semibold">What industry is your business in?</h2>
-              <p className="text-sm text-muted">We switch on nothing without asking — but we will recommend the ready-made processes businesses like yours follow.</p>
+              <p className="text-sm text-muted">We recommend the apps and ready-made processes businesses like yours use.</p>
               <div className="mt-4 grid gap-2 sm:grid-cols-2">
                 {INDUSTRIES.map((ind) => (
-                  <label
-                    key={ind.key}
-                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition ${industry === ind.key ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900' : 'border-line hover:border-slate-400'}`}
-                  >
-                    <input type="radio" name="industry" value={ind.key} required checked={industry === ind.key} onChange={() => setIndustry(ind.key)} className="mt-0.5 h-4 w-4 accent-slate-900" />
+                  <label key={ind.key} className={choice(industry === ind.key)}>
+                    <input type="radio" name="industry-choice" value={ind.key} required checked={industry === ind.key} onChange={() => setIndustry(ind.key)} className="mt-0.5 h-4 w-4 accent-slate-900" />
                     <span>
                       <span className="font-medium">{ind.label}</span>
                       <span className="block text-xs text-muted">{ind.hint}</span>
@@ -178,54 +234,114 @@ export function SignupForm({ initialPlan, initialIndustry }: { initialPlan: Plan
                   </label>
                 ))}
               </div>
-              {industry === 'banking' && (
-                <p className="mt-3 rounded-lg bg-sky-50 p-3 text-xs text-sky-900">
-                  Banking workspaces also get <strong>Bank Accounts</strong> and <strong>Transactions</strong> with a live balance, plus ready-made deposit and withdrawal alerts.
-                </p>
-              )}
             </div>
 
+            <div className="card p-6">
+              <h2 className="font-semibold">What do you want to manage in Vinnora?</h2>
+              <p className="text-sm text-muted">Tick all that apply, or let us suggest.</p>
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {GOALS.map((g) => (
+                  <label key={g.key} className={choice(goals.includes(g.key) && !unsure)}>
+                    <input type="checkbox" checked={goals.includes(g.key) && !unsure} onChange={() => toggleGoal(g.key)} className="mt-0.5 h-4 w-4 accent-slate-900" />
+                    <span>
+                      <span className="font-medium">{g.label}</span>
+                      <span className="block text-xs text-muted">{APP_CATALOG[g.app].name}</span>
+                    </span>
+                  </label>
+                ))}
+                <label className={choice(unsure)}>
+                  <input
+                    type="checkbox"
+                    checked={unsure}
+                    onChange={() => {
+                      setUnsure(!unsure);
+                      setGoals([]);
+                    }}
+                    className="mt-0.5 h-4 w-4 accent-slate-900"
+                  />
+                  <span>
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <HelpCircle className="h-4 w-4" /> Not sure, suggest for me
+                    </span>
+                    <span className="block text-xs text-muted">From your industry and what you sell</span>
+                  </span>
+                </label>
+              </div>
+            </div>
           </section>
         )}
 
         {step === 2 && (
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h2 className="font-semibold">Choose your plan</h2>
-                <p className="text-sm text-muted">One price for the whole company, not per user. Start free and upgrade when you need to.</p>
-              </div>
-              <TermToggle value={plan} onChange={setPlan} />
+          <section className="space-y-6">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+              <p className="flex items-center gap-2 font-semibold text-emerald-900">
+                <Sparkles className="h-4 w-4" /> Suggested for {f.company || 'you'}: {suggestion.apps.map((a) => `${APP_CATALOG[a].name} (${APP_CATALOG[a].subtitle})`).join(' + ')}
+              </p>
+              <p className="mt-1 text-sm text-emerald-900/80">{suggestion.reason}</p>
+              {suggestion.addOns.length > 0 && plan.plan !== 'starter' && suggestion.addOns.some((a) => !plan.apps.includes(a)) && (
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-white/70 p-3 text-sm">
+                  <span>
+                    Add <strong>{suggestion.addOns.filter((a) => !plan.apps.includes(a)).map((a) => APP_CATALOG[a].name).join(' and ')}</strong>
+                    {addOnCombo ? ` as the ${addOnCombo.name} combo (${Math.round(addOnCombo.discount * 100)}% off)` : ''}: {rupees(withAddOns.perMonth)} a month instead of {rupees(withAddOns.listPerMonth)}.
+                  </span>
+                  <button type="button" className="btn-secondary !py-1 text-xs" onClick={() => choose({ ...plan, apps: withAddOns.apps })}>
+                    Add {suggestion.addOns.length > 1 ? 'them' : 'it'}
+                  </button>
+                </div>
+              )}
+              {picked && (
+                <button type="button" className="mt-2 text-xs font-medium text-emerald-900 underline" onClick={() => setPlan({ ...plan, apps: suggestion.apps })}>
+                  Use the suggestion
+                </button>
+              )}
             </div>
-            <PlanCards value={plan} onChange={setPlan} />
+
+            <div>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold">Your apps</h2>
+                  <p className="text-sm text-muted">Tick the apps you want. You can add more later from your Plan page.</p>
+                </div>
+                <TermToggle value={plan} onChange={choose} />
+              </div>
+              <div className="mt-4">
+                <AppPicker value={plan} onChange={choose} suggested={suggestion.apps} addOns={suggestion.addOns} />
+              </div>
+            </div>
+
+            <div>
+              <h2 className="font-semibold">Your team size</h2>
+              <p className="text-sm text-muted">One price for the whole company, not per user. Start free and upgrade when you need to.</p>
+              <div className="mt-4">
+                <PlanCards value={plan} onChange={choose} />
+              </div>
+            </div>
+
             <div className="card p-5 text-sm">
               {q.total === 0 ? (
                 <p>
-                  <span className="font-semibold">{q.plan.name}</span>, free forever. No card needed.
+                  <span className="font-semibold">Starter</span>, free forever for 1 user. No card needed.
                 </p>
               ) : (
-                <>
-                  <p>
-                    <span className="font-semibold">{q.plan.name}</span> for up to {q.plan.limits.users} users, billed {q.months === 1 ? 'monthly' : 'once a year'}.
-                  </p>
-                  <p className="mt-1 text-muted">
-                    {rupees(q.totalWithGst)} including GST{q.termSaving > 0 ? ` · you save ${rupees(q.termSaving)} against monthly billing` : ''}.
-                  </p>
-                </>
+                <p>
+                  <span className="font-semibold">{q.plan.name}</span> for up to {q.plan.limits.users} users, billed {q.months === 1 ? 'monthly' : 'once a year'}: {rupees(q.totalWithGst)} including GST
+                  {q.termSaving > 0 ? `, saving ${rupees(q.termSaving)} against monthly billing` : ''}.
+                </p>
               )}
+              <p className="mt-1 text-muted">After creating your workspace you will sign in with {google ? 'Google' : 'your email and password'}.</p>
             </div>
           </section>
         )}
 
         <div className="mt-6 flex items-center gap-3">
           {step > 0 && (
-            <button type="button" className="btn-secondary" onClick={() => setStep(step - 1)}>
+            <button type="button" className="btn-secondary" onClick={() => go(step - 1)}>
               <ArrowLeft className="h-4 w-4" /> Back
             </button>
           )}
           {step < STEPS.length - 1 ? (
             <button type="button" className="btn-primary !bg-slate-900" onClick={next}>
-              Continue <ArrowRight className="h-4 w-4" />
+              {step === 1 ? 'See suggested apps' : 'Continue'} <ArrowRight className="h-4 w-4" />
             </button>
           ) : (
             <button type="submit" className="btn-primary !bg-slate-900" disabled={pending}>
@@ -242,7 +358,21 @@ export function SignupForm({ initialPlan, initialIndustry }: { initialPlan: Plan
       </form>
 
       <aside className="lg:sticky lg:top-6 lg:self-start">
-        <PlanSummary value={plan} onChange={setPlan} />
+        {step === 2 ? (
+          <PlanSummary value={plan} onChange={choose} />
+        ) : (
+          <div className="rounded-2xl border border-line bg-white p-5 text-sm shadow-sm">
+            <h2 className="font-semibold">Five apps, one business</h2>
+            <ul className="mt-3 space-y-2">
+              {Object.values(APP_CATALOG).map((a) => (
+                <li key={a.key}>
+                  <span className="font-medium">{a.name}</span> <span className="text-muted">· {a.subtitle}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs text-muted">Tell us about your business and we will suggest where to start.</p>
+          </div>
+        )}
       </aside>
     </div>
   );

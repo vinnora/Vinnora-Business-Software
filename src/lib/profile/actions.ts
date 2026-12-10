@@ -1,6 +1,8 @@
 'use server';
 
 import bcrypt from 'bcryptjs';
+import { objectInApp, PAGE_LABELS, pageInApp } from '@/lib/app-scope';
+import { passwordProblem } from '@/lib/auth/sharing';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
@@ -8,7 +10,7 @@ import { getDb } from '@/lib/db';
 import { apps, objects, orgs, users } from '@/lib/db/schema';
 import { isValidGSTIN, isValidIndianMobile, isValidPAN, isValidPIN, stateCodeOf } from '@/lib/india';
 import { INDUSTRY_KEYS } from '@/lib/industries';
-import { installIndustryPack } from '@/lib/metadata/seed';
+import { installIndustryPack, MAX_TABS } from '@/lib/metadata/seed';
 import { TIMEZONES } from './options';
 
 export type Result = { ok: true; message?: string } | { ok: false; error: string };
@@ -57,8 +59,9 @@ export async function updateMyProfile(input: MyProfileInput): Promise<Result> {
 
 export async function changePassword(current: string, next: string): Promise<Result> {
   const cu = await requireUser();
-  if (typeof next !== 'string' || next.length < 8) return fail('Use at least 8 characters for the new password');
-  if (next.length > 128) return fail('The new password is too long');
+  if (typeof next !== 'string') return fail('Enter a new password');
+  const problem = passwordProblem(next, cu.org.settings?.security);
+  if (problem) return fail(problem);
   const db = await getDb();
   const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, cu.user.id)).limit(1);
   if (!u || !(await bcrypt.compare(String(current ?? ''), u.hash))) return fail('Your current password is incorrect');
@@ -166,8 +169,12 @@ export async function saveApp(apiName: string, input: AppInput): Promise<Result>
   const label = clean(input.label, 40);
   if (label.length < 2) return fail('Give the app a name');
   const db = await getDb();
-  const objs = new Set((await db.select({ api: objects.apiName }).from(objects).where(eq(objects.orgId, cu.org.id))).map((o) => o.api));
-  const navItems = [...new Set((input.navItems || []).filter((k) => k === 'home' || k === 'reports' || k === 'forecast' || objs.has(k)))].slice(0, 25);
+  const [app] = await db.select().from(apps).where(and(eq(apps.orgId, cu.org.id), eq(apps.apiName, apiName))).limit(1);
+  if (!app) return fail('App not found');
+  const objs = new Map((await db.select({ apiName: objects.apiName, element: objects.element, isCustom: objects.isCustom }).from(objects).where(eq(objects.orgId, cu.org.id))).map((o) => [o.apiName, o]));
+  // Only tabs that belong in this app (see app-scope); tabs it already had are kept.
+  const fits = (k: string) => (k in PAGE_LABELS ? pageInApp(app, k) : objs.has(k) && objectInApp(app, objs.get(k)!));
+  const navItems = [...new Set((input.navItems || []).filter(fits))].slice(0, MAX_TABS);
   if (!navItems.length) return fail('Add at least one tab');
   const [row] = await db
     .update(apps)

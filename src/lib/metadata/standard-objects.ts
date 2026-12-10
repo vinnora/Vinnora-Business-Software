@@ -6,159 +6,49 @@
  * Naming: plain Indian business English (Enquiry, Customer, Deal, Quotation, Ticket, Job Card…).
  * API names are camelCase; custom objects/fields the admin creates get a `c_` prefix.
  */
-import type { FieldSettings, PicklistValue } from '@/lib/db/schema';
 import type { ElementKey } from '@/lib/elements';
-import { STATES } from '@/lib/india';
-import type { FieldType } from './field-types';
-
-export interface StdField {
-  apiName: string;
-  label: string;
-  type: FieldType;
-  required?: boolean;
-  unique?: boolean;
-  locked?: boolean;
-  settings?: FieldSettings;
-  helpText?: string;
-}
-
-export interface StdObject {
-  apiName: string;
-  label: string;
-  pluralLabel: string;
-  element: ElementKey;
-  icon: string;
-  description: string;
-  nameFieldLabel: string;
-  /** Auto-numbered name, e.g. "QTN-{00000}". */
-  autoNumber?: string;
-  defaultSharing?: 'private' | 'read' | 'readwrite';
-  fields: StdField[];
-  /** Columns of the default "All" list view. */
-  listColumns: string[];
-  /** Fields in the record header. */
-  highlights: string[];
-}
-
-/* ------------------------------------------------------------------ */
-/* Field helpers                                                       */
-/* ------------------------------------------------------------------ */
-
-const vals = (...v: string[]): PicklistValue[] => v.map((value) => ({ value }));
-const withDefault = (def: string, ...v: string[]): PicklistValue[] => v.map((value) => ({ value, ...(value === def ? { isDefault: true } : {}) }));
-
-const text = (apiName: string, label: string, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'text', ...o });
-const area = (apiName: string, label: string, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'longtext', ...o });
-const email = (apiName: string, label = 'Email', o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'email', ...o });
-const phone = (apiName: string, label = 'Phone', o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'phone', ...o });
-const url = (apiName: string, label = 'Website', o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'url', ...o });
-/** Social media profiles. */
-const social = (): StdField[] => [url('linkedin', 'LinkedIn'), url('instagram', 'Instagram'), url('facebook', 'Facebook')];
-const num = (apiName: string, label: string, scale = 0, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'number', settings: { precision: 18, scale }, ...o });
-const money = (apiName: string, label: string, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'currency', settings: { precision: 18, scale: 2 }, ...o });
-const pct = (apiName: string, label: string, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'percent', settings: { precision: 5, scale: 2 }, ...o });
-const check = (apiName: string, label: string, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'checkbox', settings: { defaultValue: false }, ...o });
-const date = (apiName: string, label: string, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'date', ...o });
-const dt = (apiName: string, label: string, o: Partial<StdField> = {}): StdField => ({ apiName, label, type: 'datetime', ...o });
-const pick = (apiName: string, label: string, values: PicklistValue[], o: Partial<StdField> = {}): StdField => ({
-  apiName,
-  label,
-  type: 'picklist',
-  ...o,
-  settings: { values, ...(o.settings || {}) },
-});
-const multi = (apiName: string, label: string, values: PicklistValue[], o: Partial<StdField> = {}): StdField => ({
-  apiName,
-  label,
-  type: 'multipicklist',
-  ...o,
-  settings: { values, ...(o.settings || {}) },
-});
-const link = (apiName: string, label: string, referenceTo: string, o: Partial<StdField> & { relationshipLabel?: string } = {}): StdField => {
-  const { relationshipLabel, ...rest } = o;
-  return { apiName, label, type: 'lookup', ...rest, settings: { referenceTo, relationshipLabel, ...(rest.settings || {}) } };
-};
-const parent = (apiName: string, label: string, referenceTo: string, relationshipLabel?: string): StdField => ({
-  apiName,
-  label,
-  type: 'masterdetail',
-  required: true,
-  locked: true,
-  settings: { referenceTo, relationshipLabel },
-});
-const formula = (apiName: string, label: string, expr: string, returnType: string, o: Partial<StdField> = {}): StdField => ({
-  apiName,
-  label,
-  type: 'formula',
-  ...o,
-  settings: { formula: expr, returnType, scale: returnType === 'currency' ? 2 : undefined, ...(o.settings || {}) },
-});
-const rollup = (
-  apiName: string,
-  label: string,
-  childObject: string,
-  relationshipField: string,
-  operation: 'count' | 'sum' | 'min' | 'max',
-  field?: string,
-  returnType = 'currency',
-): StdField => ({ apiName, label, type: 'rollup', locked: true, settings: { rollup: { childObject, relationshipField, operation, field }, returnType } });
-
-const gstin = (apiName = 'gstin', label = 'GSTIN'): StdField => ({ apiName, label, type: 'gstin' });
-const pan = (apiName = 'pan', label = 'PAN'): StdField => ({ apiName, label, type: 'pan' });
-const pin = (apiName: string, label = 'PIN Code'): StdField => ({ apiName, label, type: 'pincode' });
-/** Indian states and UTs, shown with their GST state code: "33 - Tamil Nadu". The stored value is the name. */
-const STATE_VALUES: PicklistValue[] = STATES.map((st) => ({ value: st.name, label: `${st.code} - ${st.name}` }));
-const state = (apiName: string, label = 'State'): StdField => pick(apiName, label, STATE_VALUES, { settings: { restricted: true } });
-
-/** Billing / shipping style address block. */
-const address = (prefix: string, label: string): StdField[] => [
-  area(`${prefix}Street`, `${label} Street / Building`, { type: 'textarea' }),
-  text(`${prefix}Locality`, `${label} Area / Locality`),
-  text(`${prefix}City`, `${label} City`),
-  { ...state(`${prefix}State`, `${label} State`) },
-  pin(`${prefix}Pincode`, `${label} PIN Code`),
-  text(`${prefix}Country`, `${label} Country`, { settings: { defaultValue: 'India' } }),
-];
-
-const GST_RATE = pick('gstRate', 'GST Rate (%)', withDefault('18', '0', '0.25', '3', '5', '12', '18', '28'), {
-  settings: { restricted: true },
-});
-/** Ready-made terms; admins can edit the lists in Object Manager. */
-export const PAYMENT_TERMS = withDefault('50% Advance, 50% on Delivery', '100% Advance', '50% Advance, 50% on Delivery', 'Against Delivery', 'Net 15 Days', 'Net 30 Days', 'Net 45 Days', 'Net 60 Days');
-export const DELIVERY_TERMS = withDefault('Ex-Works', 'Ex-Works', 'FOR Destination', 'Door Delivery (Freight Included)', 'Freight Extra at Actuals', 'Courier Charges Extra');
-
-export const CALL_OUTCOMES = vals('Answered', 'Busy', 'No Answer', 'Call Back Later', 'Switched Off', 'Wrong Number');
-
-const UNITS = vals('Nos', 'Pcs', 'Kg', 'Gram', 'Litre', 'Metre', 'Box', 'Set', 'Pair', 'Dozen', 'Hour', 'Day', 'Month', 'Service');
-
-/** Shared line-item fields for quotations, orders, invoices and deals. */
-const lineItemFields = (parentObj: string, parentLabel: string, relLabel: string): StdField[] => [
-  parent(parentObj === 'Deal' ? 'deal' : parentObj.charAt(0).toLowerCase() + parentObj.slice(1), parentLabel, parentObj, relLabel),
-  link('product', 'Product', 'Product', { required: true }),
-  text('hsnCode', 'HSN/SAC'),
-  num('quantity', 'Quantity', 2, { required: true, settings: { precision: 18, scale: 2, defaultValue: 1 } }),
-  pick('unit', 'Unit', UNITS),
-  money('unitPrice', 'Rate', { required: true }),
-  pct('discount', 'Discount (%)'),
-  formula('taxableValue', 'Taxable Value', 'ROUND(quantity * unitPrice * (1 - BLANKVALUE(discount, 0) / 100), 2)', 'currency'),
+import {
+  vals,
+  withDefault,
+  text,
+  area,
+  email,
+  phone,
+  url,
+  social,
+  num,
+  money,
+  pct,
+  check,
+  date,
+  dt,
+  pick,
+  multi,
+  link,
+  parent,
+  formula,
+  rollup,
+  gstin,
+  pan,
+  pin,
+  state,
+  address,
   GST_RATE,
-  formula('taxAmount', 'GST Amount', 'ROUND(taxableValue * VALUE(gstRate) / 100, 2)', 'currency'),
-  formula('lineTotal', 'Line Total', 'taxableValue + taxAmount', 'currency'),
-  text('description', 'Line Description'),
-];
+  PAYMENT_TERMS,
+  DELIVERY_TERMS,
+  CALL_OUTCOMES,
+  UNITS,
+  lineItemFields,
+  documentTotals,
+  type StdField,
+  type StdObject,
+} from './field-helpers';
+import { APP_OBJECTS, FIELD_ADDITIONS, FINANCE_OBJECTS, MARKETING_OBJECTS, OPERATIONS_OBJECTS, PEOPLE_OBJECTS, SERVICES_OBJECTS } from './app-objects';
+import { INVOICE_GRAND_TOTAL, PICKLIST_ADDITIONS } from './finance-objects';
+import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS, SALES_EXTRA_OBJECTS } from './sales-objects';
 
-/** Header totals + GST split (intra-state CGST/SGST, inter-state IGST) for a document with lines. */
-const documentTotals = (lineObject: string, relField: string): StdField[] => [
-  state('placeOfSupply', 'Place of Supply'),
-  rollup('subtotal', 'Taxable Total', lineObject, relField, 'sum', 'taxableValue'),
-  rollup('totalTax', 'Total GST', lineObject, relField, 'sum', 'taxAmount'),
-  formula('cgst', 'CGST', 'IF(placeOfSupply = $Org.State, ROUND(totalTax / 2, 2), 0)', 'currency'),
-  formula('sgst', 'SGST / UTGST', 'IF(placeOfSupply = $Org.State, totalTax - ROUND(totalTax / 2, 2), 0)', 'currency'),
-  formula('igst', 'IGST', 'IF(placeOfSupply = $Org.State, 0, totalTax)', 'currency'),
-  money('shippingCharges', 'Freight / Other Charges'),
-  formula('grandTotal', 'Grand Total', 'subtotal + totalTax + BLANKVALUE(shippingCharges, 0)', 'currency'),
-  rollup('lineCount', 'Line Items', lineObject, relField, 'count', undefined, 'number'),
-];
+export type { StdField, StdObject } from './field-helpers';
+export { CALL_OUTCOMES, DELIVERY_TERMS, PAYMENT_TERMS } from './field-helpers';
 
 /* ------------------------------------------------------------------ */
 /* Shared (all clouds)                                                 */
@@ -358,7 +248,7 @@ const shared: StdObject[] = [
 ];
 
 /* ------------------------------------------------------------------ */
-/* Sales (Fire)                                                        */
+/* Sales (Fire: Vinnora CRM)                                           */
 /* ------------------------------------------------------------------ */
 
 const sales: StdObject[] = [
@@ -555,13 +445,13 @@ const sales: StdObject[] = [
       check('reverseCharge', 'Reverse Charge'),
       text('eWayBillNo', 'E-way Bill No.'),
       text('irn', 'IRN (e-Invoice)'),
-      ...documentTotals('InvoiceLine', 'invoice'),
+      ...documentTotals('InvoiceLine', 'invoice').map((f) => (f.apiName === 'grandTotal' ? { ...f, settings: { ...f.settings, formula: INVOICE_GRAND_TOTAL } } : f)),
       rollup('amountReceived', 'Amount Received', 'Payment', 'invoice', 'sum', 'amount'),
       rollup('tdsDeducted', 'TDS Deducted', 'Payment', 'invoice', 'sum', 'tdsDeducted'),
-      formula('balanceDue', 'Balance Due', 'grandTotal - BLANKVALUE(amountReceived, 0) - BLANKVALUE(tdsDeducted, 0)', 'currency', {
-        helpText: 'Grand total less payments received and TDS deducted by the customer.',
+      formula('balanceDue', 'Balance Due', 'grandTotal - BLANKVALUE(amountReceived, 0) - BLANKVALUE(tdsDeducted, 0) - BLANKVALUE(creditNotes, 0)', 'currency', {
+        helpText: 'Grand total less payments received, TDS deducted by the customer and credit notes adjusted.',
       }),
-      formula('paymentStatus', 'Payment Status', 'IF(BLANKVALUE(amountReceived, 0) + BLANKVALUE(tdsDeducted, 0) >= grandTotal, "Paid", IF(BLANKVALUE(amountReceived, 0) + BLANKVALUE(tdsDeducted, 0) > 0, "Partially Paid", "Unpaid"))', 'text'),
+      formula('paymentStatus', 'Payment Status', 'IF(BLANKVALUE(amountReceived, 0) + BLANKVALUE(tdsDeducted, 0) + BLANKVALUE(creditNotes, 0) >= grandTotal, "Paid", IF(BLANKVALUE(amountReceived, 0) + BLANKVALUE(tdsDeducted, 0) + BLANKVALUE(creditNotes, 0) > 0, "Partially Paid", "Unpaid"))', 'text'),
       ...address('billing', 'Bill To'),
       ...address('shipping', 'Ship To'),
     ],
@@ -650,7 +540,7 @@ const sales: StdObject[] = [
 ];
 
 /* ------------------------------------------------------------------ */
-/* Service (Water)                                                       */
+/* Service (Fire: Vinnora CRM)                                         */
 /* ------------------------------------------------------------------ */
 
 const service: StdObject[] = [
@@ -850,22 +740,118 @@ const service: StdObject[] = [
   },
 ];
 
-export const STANDARD_OBJECTS: StdObject[] = [...shared, ...sales, ...service];
+/** Adds the fields other apps contribute (FIELD_ADDITIONS) to the objects they extend. */
+const withAdditions = (objs: StdObject[]) =>
+  objs.map((o) => {
+    const fields = [...o.fields, ...(FIELD_ADDITIONS[o.apiName] || [])].map((f) => {
+      // Dropdown values added later, so new workspaces start with them too.
+      const more = PICKLIST_ADDITIONS.filter((u) => u.object === o.apiName && u.field === f.apiName).flatMap((u) => u.values);
+      if (more.length && f.settings?.values) f = { ...f, settings: { ...f.settings, values: [...f.settings.values, ...more.filter((v) => !f.settings!.values!.some((x) => x.value === v)).map((value) => ({ value }))] } };
+      // Quotation totals leave out optional extras.
+      if (o.apiName === 'Quotation' && QUOTATION_ROLLUP_FILTERS.includes(f.apiName) && f.settings?.rollup) f = { ...f, settings: { ...f.settings, rollup: { ...f.settings.rollup, filters: [NOT_OPTIONAL] } } };
+      return f;
+    });
+    return { ...o, fields };
+  });
+
+export const STANDARD_OBJECTS: StdObject[] = withAdditions([...shared, ...sales, ...SALES_EXTRA_OBJECTS, ...service, ...APP_OBJECTS]);
 
 /** Object api names by area, for profile permissions. */
 export const SHARED_OBJECTS = shared.map((o) => o.apiName);
-export const SALES_OBJECTS = sales.map((o) => o.apiName);
-export const SERVICE_OBJECTS = service.map((o) => o.apiName);
+export const SALES_OBJECTS = [...sales, ...SALES_EXTRA_OBJECTS].map((o) => o.apiName);
+export const SERVICE_OBJECTS = [...service, ...SERVICES_OBJECTS].map((o) => o.apiName);
+export const FINANCE_OBJECT_NAMES = FINANCE_OBJECTS.map((o) => o.apiName);
+export const OPERATIONS_OBJECT_NAMES = OPERATIONS_OBJECTS.map((o) => o.apiName);
+export const MARKETING_OBJECT_NAMES = MARKETING_OBJECTS.map((o) => o.apiName);
+export const PEOPLE_OBJECT_NAMES = PEOPLE_OBJECTS.map((o) => o.apiName);
 
-/** The one app: Vinnora CRM, in the Fire theme. */
+export interface StdApp {
+  apiName: string;
+  label: string;
+  element: ElementKey;
+  description: string;
+  navItems: string[];
+  /** "New …" buttons on the app's home page. */
+  quickCreate: string[];
+}
+
+/**
+ * The apps, one per element. Objects are shared: an invoice or a timesheet is the same record in
+ * every app whose tabs show it.
+ */
 export const CRM_APP = 'crm';
-export const STANDARD_APPS: { apiName: string; label: string; element: ElementKey; description: string; navItems: string[] }[] = [
+
+/**
+ * Version of the standard metadata. Raise it when standard objects, fields, formulas or app tabs
+ * change, so existing workspaces are brought up to date once (see upgrade.ts).
+ */
+export const METADATA_VERSION = 13;
+export const STANDARD_APPS: StdApp[] = [
   {
     apiName: CRM_APP,
-    label: 'Vinnora CRM',
+    label: 'CRM',
     element: 'fire',
-    description: 'Enquiry to cash and every service request after it: deals, GST quotations, orders, invoices, payments, tickets with SLAs, AMCs and field service.',
-    navItems: ['home', 'Enquiry', 'Customer', 'Contact', 'Deal', 'Quotation', 'SalesOrder', 'Invoice', 'Payment', 'Ticket', 'ServiceContract', 'JobCard', 'Visit', 'InstalledProduct', 'Product', 'FollowUp', 'forecast', 'reports'],
+    description: 'Sales & Service. Enquiry to cash and every service after it: deals, GST quotations, orders, invoices, payments, helpdesk with SLAs, live chat, appointments, AMCs, field service and projects.',
+    navItems: ['home', 'Enquiry', 'Customer', 'Contact', 'Deal', 'Quotation', 'SalesOrder', 'Invoice', 'Payment', 'helpdesk', 'Ticket', 'livechat', 'ChatConversation', 'booking', 'Appointment', 'ServiceContract', 'JobCard', 'Visit', 'projects', 'Project', 'timesheets', 'planning', 'Timesheet', 'Product', 'FollowUp', 'calls', 'forecast', 'analysis', 'reports'],
+    quickCreate: ['Enquiry', 'Deal', 'Quotation', 'Ticket'],
+  },
+  {
+    apiName: 'finance',
+    label: 'Finance',
+    element: 'tide',
+    description: 'Accounting & Invoicing. Full accounting: invoicing, credit notes and subscriptions, online and UPI payments with follow-ups, vendor bills and payments, bank and cash reconciliation, GST, financial statements, assets, analytic accounts, budgets and ESG.',
+    navItems: [
+      'home',
+      'Invoice',
+      'CreditNote',
+      'Subscription',
+      'Payment',
+      'OnlinePayment',
+      'VendorBill',
+      'scan',
+      'VendorPayment',
+      'PaymentBatch',
+      'BankStatement',
+      'JournalEntry',
+      'LedgerAccount',
+      'statements',
+      'Asset',
+      'DeferralSchedule',
+      'AnalyticAccount',
+      'Budget',
+      'ExpenseClaim',
+      'Customer',
+      'Vendor',
+      'SignRequest',
+      'EsgRecord',
+      'Company',
+      'reports',
+    ],
+    quickCreate: ['Invoice', 'CreditNote', 'VendorBill', 'VendorPayment', 'JournalEntry'],
+  },
+  {
+    apiName: 'operations',
+    label: 'Operations',
+    element: 'stone',
+    description: 'Manufacturing & Inventory. Supply chain from purchase to dispatch: vendors, purchase orders, stock across warehouses, bills of materials, work orders, maintenance, engineering changes and quality.',
+    navItems: ['home', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'Product', 'StockMove', 'Warehouse', 'StorageLocation', 'StockLot', 'PurchaseOrder', 'PurchaseTender', 'Vendor', 'ReorderRule', 'ReturnOrder', 'PickBatch', 'StockCount', 'RentalOrder', 'BillOfMaterials', 'WorkOrder', 'WorkCenter', 'Routing', 'RepairOrder', 'UnbuildOrder', 'Equipment', 'MaintenanceRequest', 'EngineeringChange', 'QualityCheck', 'QualityAlert', 'SalesOrder', 'reports'],
+    quickCreate: ['PurchaseOrder', 'WorkOrder', 'StockMove', 'RepairOrder'],
+  },
+  {
+    apiName: 'marketing',
+    label: 'Marketing',
+    element: 'breeze',
+    description: 'Campaigns & Journeys. Campaigns that bring in enquiries: social posts, email, SMS and WhatsApp broadcasts, marketing journeys and customer surveys.',
+    navItems: ['home', 'mailings', 'audience', 'social', 'whatsapp', 'Campaign', 'SocialPost', 'EmailCampaign', 'SmsCampaign', 'WhatsappCampaign', 'MarketingJourney', 'Survey', 'SurveyResponse', 'MailingList', 'MarketingLink', 'Enquiry', 'Contact', 'reports'],
+    quickCreate: ['Campaign', 'SocialPost', 'EmailCampaign', 'WhatsappCampaign'],
+  },
+  {
+    apiName: 'people',
+    label: 'People',
+    element: 'horizon',
+    description: 'HR & Payroll. Human resources: employees with skills, resumes and org chart, onboarding plans, contracts, time off with allocations and accruals, attendance kiosk, payroll with PF, ESI, PT and TDS, recruitment with a careers page and online offers, appraisals with 360° feedback and goals, timesheets, shift planning and the company fleet.',
+    navItems: ['home', 'myspace', 'hr', 'timeoff', 'payroll', 'Employee', 'Department', 'EmployeeContract', 'LeaveRequest', 'LeaveAllocation', 'Attendance', 'PayrollRun', 'Payslip', 'PayslipInput', 'SalaryStructure', 'JobOpening', 'Applicant', 'Appraisal', 'AppraisalGoal', 'ActivityPlan', 'Course', 'Timesheet', 'Shift', 'Vehicle', 'FleetContract', 'ExpenseClaim', 'Expense', 'expenses', 'reports'],
+    quickCreate: ['LeaveRequest', 'Employee', 'Applicant', 'Timesheet'],
   },
 ];
 
