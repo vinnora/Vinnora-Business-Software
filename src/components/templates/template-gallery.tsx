@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import { Check, Eye, Mail, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { SavedDocTemplate } from '@/lib/db/schema';
 import { addEmailTemplate, deleteDocTemplate, setActiveDocTemplate } from '@/lib/templates/actions';
 import { DOC_SAMPLES, draftFromSample, type DocDraft } from '@/lib/templates/documents';
 import type { EmailSample } from '@/lib/templates/email-samples';
 import { DocPreview, type CompanyDetails } from './doc-preview';
+import { useDialogFocus } from '@/components/ui/popover';
 
 /** A page-size preview shrunk into a card. */
 function Thumb({ draft, company }: { draft: DocDraft; company: CompanyDetails }) {
@@ -22,9 +23,12 @@ function Thumb({ draft, company }: { draft: DocDraft; company: CompanyDetails })
 }
 
 function PreviewDialog({ draft, company, title, onClose, actionHref }: { draft: DocDraft; company: CompanyDetails; title: string; onClose: () => void; actionHref: string }) {
+  // Focus moves in on open, Escape closes, focus goes back to the Preview button after.
+  const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box, onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div className="my-8 w-full max-w-3xl rounded-xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="my-8 w-full max-w-3xl rounded-xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 className="font-semibold">{title}</h2>
           <div className="flex items-center gap-2">

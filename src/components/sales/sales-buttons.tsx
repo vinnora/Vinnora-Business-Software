@@ -1,10 +1,12 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import { Bell, BellOff, Grid3x3, Mail, Star, Truck } from 'lucide-react';
 import type { ActionResult } from '@/lib/sales/actions';
 import { previewTemplate, sendRecordEmail, templateChoices } from '@/lib/sales/actions';
+import { mascotReact } from '@/lib/mascot-events';
+import { Popover } from '@/components/ui/popover';
 
 function Result({ msg }: { msg: { ok: boolean; text: string } | null }) {
   if (!msg) return null;
@@ -27,11 +29,16 @@ export function ActionButton({ action, label, busy, title, primary, icon }: { ac
         className={primary ? 'btn-primary' : 'btn-secondary'}
         disabled={pending}
         title={title}
+        aria-label={label ? undefined : title}
         onClick={() =>
           start(async () => {
             setMsg(null);
             const r = await action();
-            if (!r.ok) return setMsg({ ok: false, text: r.error });
+            if (!r.ok) {
+              mascotReact({ mood: 'sad' });
+              return setMsg({ ok: false, text: r.error });
+            }
+            mascotReact({ mood: 'happy' });
             if (r.href) router.push(r.href);
             else {
               setMsg({ ok: true, text: r.message ?? 'Done' });
@@ -50,8 +57,10 @@ export function ActionButton({ action, label, busy, title, primary, icon }: { ac
 export function FollowButton({ action, following }: { action: () => Promise<ActionResult>; following: boolean }) {
   const router = useRouter();
   const [on, setOn] = useState(following);
+  const [error, setError] = useState('');
   const [pending, start] = useTransition();
   return (
+    <span className="inline-flex flex-col">
     <button
       type="button"
       className="btn-secondary"
@@ -60,16 +69,19 @@ export function FollowButton({ action, following }: { action: () => Promise<Acti
       title={on ? 'Stop getting emails when this record changes stage or status' : 'Get an email when this record changes stage or status'}
       onClick={() =>
         start(async () => {
+          setError('');
           const r = await action();
           if (r.ok) {
             setOn(!on);
             router.refresh();
-          }
+          } else setError(r.error);
         })
       }
     >
       {on ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />} {on ? 'Following' : 'Follow'}
     </button>
+      <Result msg={error ? { ok: false, text: error } : null} />
+    </span>
   );
 }
 
@@ -77,6 +89,7 @@ export function FollowButton({ action, following }: { action: () => Promise<Acti
 export function TemplateEmailButton({ appHref, object, id }: { appHref: string; object: string; id: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   const [templates, setTemplates] = useState<{ id: string; name: string }[] | null>(null);
   const [to, setTo] = useState('');
   const [cc, setCc] = useState('');
@@ -102,12 +115,12 @@ export function TemplateEmailButton({ appHref, object, id }: { appHref: string; 
 
   return (
     <span className="relative inline-flex">
-      <button type="button" className="btn-secondary" onClick={toggle} aria-expanded={open} title="Write an email from a template; it is logged on this record">
+      <button ref={btn} type="button" className="btn-secondary" onClick={toggle} aria-expanded={open} aria-haspopup="dialog" title="Write an email from a template; it is logged on this record">
         <Mail className="h-4 w-4" /> Send email
       </button>
-      {open && (
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} align="right" label="Send email" className="w-[26rem] max-w-[92vw]">
         <form
-          className="absolute right-0 top-full z-20 mt-1 w-[26rem] max-w-[90vw] space-y-2 rounded-lg border border-line bg-white p-3 shadow-lg"
+          className="space-y-2 p-3"
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
@@ -181,7 +194,7 @@ export function TemplateEmailButton({ appHref, object, id }: { appHref: string; 
           </div>
           <Result msg={msg} />
         </form>
-      )}
+      </Popover>
     </span>
   );
 }
@@ -190,16 +203,17 @@ export function RedeemPointsButton({ action, points, pointValue }: { action: (po
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [n, setN] = useState(String(points));
+  const btn = useRef<HTMLButtonElement>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   return (
     <span className="relative inline-flex">
-      <button type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open} title="Turn loyalty points into eWallet credit">
+      <button ref={btn} type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title="Turn loyalty points into eWallet credit">
         <Star className="h-4 w-4" /> {points} points
       </button>
-      {open && (
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} align="right" label="Redeem points" className="w-72 max-w-[92vw]">
         <form
-          className="absolute right-0 top-full z-20 mt-1 w-72 space-y-2 rounded-lg border border-line bg-white p-3 shadow-lg"
+          className="space-y-2 p-3"
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
@@ -219,7 +233,7 @@ export function RedeemPointsButton({ action, points, pointValue }: { action: (po
           </button>
           <Result msg={msg} />
         </form>
-      )}
+      </Popover>
     </span>
   );
 }
@@ -250,16 +264,17 @@ export function DispatchButton({
   const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(lines.map((l) => [l.id, String(l.left)])));
   const [tracking, setTracking] = useState('');
   const [packages, setPackages] = useState('');
+  const btn = useRef<HTMLButtonElement>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   return (
     <span className="relative inline-flex">
-      <button type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open} title="Send all or part of this order from a warehouse">
+      <button ref={btn} type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title="Send all or part of this order from a warehouse">
         <Truck className="h-4 w-4" /> Dispatch
       </button>
-      {open && (
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} align="right" label="Dispatch" className="w-[26rem] max-w-[92vw]">
         <form
-          className="absolute right-0 top-full z-20 mt-1 w-[26rem] max-w-[90vw] space-y-3 rounded-lg border border-line bg-white p-3 shadow-lg"
+          className="space-y-3 p-3"
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
@@ -327,7 +342,7 @@ export function DispatchButton({
           </button>
           <Result msg={msg} />
         </form>
-      )}
+      </Popover>
       {!open && <Result msg={msg} />}
     </span>
   );

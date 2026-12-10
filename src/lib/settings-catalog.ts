@@ -52,7 +52,7 @@ export const COMMON_SETTINGS: { title: string; items: SettingItem[] }[] = [
 /** Settings of particular apps; which apps each belongs to is in SETTINGS_APPS (app-scope). */
 export const APP_SETTINGS: SettingItem[] = [
   { label: 'What You Sell', href: '/setup/business-type', keywords: 'business type goods services products agency trader manufacturer deal stages units hsn sac pipeline' },
-  { label: 'Leads', href: '/setup/leads', keywords: 'lead scoring score rating hot warm cold routing round robin assignment assign owner enquiry' },
+  { label: 'Enquiries', href: '/setup/leads', keywords: 'lead scoring score rating hot warm cold routing round robin assignment assign owner enquiry' },
   { label: 'Sales', href: '/setup/sales', keywords: 'sales team quota assignment rules territory stage guide email template quotation template coupon promotion gift card ewallet loyalty points delivery shipping freight price list website tracking visitors geoip live chat chatbot mail gateway email in phone calls telephony exotel lead forms facebook linkedin predictive win chance' },
   { label: 'Web Enquiry Form', href: '/setup/web-form', keywords: 'web to lead website form embed capture enquiry contact us' },
   { label: 'Quotation Templates', href: '/setup/objects/Quotation/templates', keywords: 'quotation template print pdf look logo layout design ready-made sample' },

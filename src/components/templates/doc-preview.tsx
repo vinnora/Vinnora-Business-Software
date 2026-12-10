@@ -2,6 +2,7 @@
 
 import { FONT_STACKS } from '@/lib/finance/settings';
 import type { DocDraft } from '@/lib/templates/documents';
+import { formatINR } from '@/lib/india';
 
 /** The workspace's own details, shown where a template leaves the sender blank. */
 export interface CompanyDetails {
@@ -19,7 +20,7 @@ const SAMPLE_LINES = [
   { item: 'PTFE seal kit', hsn: '39269099', qty: 4, unit: 'Set', rate: 320 },
 ];
 
-const inr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const inr = (n: number) => formatINR(n);
 
 /** An inline field: plain text in a preview, an input that looks like the text when editing. */
 function Inline({

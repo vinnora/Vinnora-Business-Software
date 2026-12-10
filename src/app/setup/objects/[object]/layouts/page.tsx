@@ -10,6 +10,9 @@ import { widgetsOf, WIDGET_INFO } from '@/lib/layout-widgets';
 import { describeObject } from '@/lib/metadata/describe';
 import { currentSetupApp } from '@/lib/setup/current-app';
 import { recordApp } from '@/lib/templates/page-data';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/layouts'>) => objectTitle(params, (o) => `Page Layouts · ${o.label}`, 'Page Layouts');
 
 export default function LayoutsPage(props: PageProps<'/setup/objects/[object]/layouts'>) {
   return (

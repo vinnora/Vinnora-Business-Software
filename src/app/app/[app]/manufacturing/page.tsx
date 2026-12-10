@@ -18,6 +18,9 @@ import { inboundPath } from '@/lib/finance/capture/inbound';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { Gantt, type GanttRow } from '@/components/manufacturing/mfg-controls';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Manufacturing' };
 
 const VIEWS = [
   ['overview', 'To do'],

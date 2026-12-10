@@ -7,6 +7,9 @@ import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { getRecord, listRecords, RecordError, searchRecords } from '@/lib/data/records';
 import { dateFromToday } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Convert Enquiry' };
 
 export default function ConvertPage(props: PageProps<'/app/[app]/[object]/[id]/convert'>) {
   return (
@@ -54,7 +57,7 @@ async function Convert({ params }: PageProps<'/app/[app]/[object]/[id]/convert'>
         <ChevronLeft className="h-4 w-4" /> {String(e.name || 'Enquiry')}
       </Link>
       <div>
-        <h1 className="text-2xl font-semibold">Convert enquiry</h1>
+        <h1 className="text-2xl font-semibold">Convert Enquiry</h1>
         <p className="text-sm text-muted">Turn {String(e.name || 'this enquiry')} into a customer and contact, and start a deal. The enquiry is kept and marked Converted.</p>
       </div>
       <ConvertForm

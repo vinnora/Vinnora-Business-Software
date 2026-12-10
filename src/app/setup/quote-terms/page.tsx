@@ -4,6 +4,9 @@ import { QuoteTermsForm } from '@/components/setup/quote-terms-form';
 import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { defaultTermsFor, quoteTermsOf } from '@/lib/crm/quote-terms';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Quotation Terms' };
 
 export default function QuoteTermsPage() {
   return (

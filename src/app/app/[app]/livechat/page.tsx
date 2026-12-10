@@ -16,6 +16,9 @@ import { today, transcriptLines } from '@/lib/service/views';
 import { VisitorMessenger } from '@/components/marketing/controls';
 import { AutoRefresh, ChatConsole } from '@/components/service/service-ui';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Live Chat' };
 
 const VIEWS = [
   ['console', 'Conversations'],

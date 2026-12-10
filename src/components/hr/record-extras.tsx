@@ -17,6 +17,7 @@ import { formatDateIN, formatINR } from '@/lib/india';
 import { eqData } from '@/lib/inventory/stock';
 import { WEEKDAYS, WORK_PLACES } from '@/lib/metadata/hr-objects';
 import { ActionButton } from '@/components/sales/sales-buttons';
+import { ConfirmActionButton } from '@/components/marketing/confirm-action-button';
 import { MiniForm, type FormField } from '@/components/manufacturing/mfg-controls';
 import {
   askForFeedback,
@@ -143,7 +144,7 @@ export async function HrButtons({ cu, object, record, appHref }: { cu: CU; objec
       out.push(<ActionButton key="a" primary action={decideLeave.bind(null, appHref, id, 'approve', undefined)} label={str(v.approvalStage) === 'Manager' ? 'Approve' : 'Approve (HR)'} busy="Approving…" />);
       out.push(<MiniForm key="r" danger action={decideLeave.bind(null, appHref, id, 'refuse')} fields={[{ name: 'comment', label: 'Why?', type: 'textarea', required: true }]} label="Refuse" submit="Refuse" busy="Refusing…" />);
     }
-    if (['Submitted', 'Approved'].includes(status) && (hr || emp?.data.user === cu.user.id)) out.push(<ActionButton key="c" action={decideLeave.bind(null, appHref, id, 'cancel', undefined)} label="Cancel time off" busy="Cancelling…" />);
+    if (['Submitted', 'Approved'].includes(status) && (hr || emp?.data.user === cu.user.id)) out.push(<ConfirmActionButton key="c" action={decideLeave.bind(null, appHref, id, 'cancel', undefined)} label="Cancel time off" busy="Cancelling…" confirm={status === 'Approved' ? 'Cancel this approved time off?' : 'Cancel this time off request?'} />);
     return out.length ? <>{out}</> : null;
   }
   if (object === 'LeaveAllocation' && hr && v.status === 'Requested') {
@@ -221,7 +222,7 @@ export async function HrButtons({ cu, object, record, appHref }: { cu: CU; objec
             title="The candidate opens the offer, picks benefits within the CTC and signs; signing hires them"
           />
         )}
-        {objectAccess(cu, 'Employee').create && <ActionButton action={hireApplicant.bind(null, appHref, id)} label="Hire" busy="Hiring…" title="Create the employee and their contract, launch onboarding and send the welcome form" />}
+        {objectAccess(cu, 'Employee').create && <ConfirmActionButton action={hireApplicant.bind(null, appHref, id)} label="Hire" busy="Hiring…" confirm={`Hire ${str(v.name) || 'this candidate'}? This creates their employee record and emails them.`} title="Create the employee and their contract, launch onboarding and send the welcome form" />}
       </>
     );
   }

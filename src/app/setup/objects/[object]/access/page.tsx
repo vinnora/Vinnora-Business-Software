@@ -6,6 +6,9 @@ import { requireSetupAccess } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { fieldSecurityRows } from '@/lib/security/fields';
 import { ADMIN_PROFILE, can, securityLists } from '@/lib/security/queries';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/access'>) => objectTitle(params, (o) => `Access · ${o.label}`, 'Access');
 
 export default function ObjectAccessPage(props: PageProps<'/setup/objects/[object]/access'>) {
   return (

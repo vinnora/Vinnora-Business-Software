@@ -6,6 +6,9 @@ import { canOpenApp, requireSetupAccess } from '@/lib/auth/current';
 import { rawRecords, str } from '@/lib/finance/system';
 import { listApps, listObjects } from '@/lib/metadata/queries';
 import { EMAIL_SAMPLES, EMAIL_TEMPLATE_OBJECTS } from '@/lib/templates/email-samples';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Email Templates' };
 
 export default function EmailTemplatesPage() {
   return (

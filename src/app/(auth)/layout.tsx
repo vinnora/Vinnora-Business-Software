@@ -8,12 +8,15 @@ export default function AuthLayout({ children }: LayoutProps<'/'>) {
   const fire = ELEMENTS.fire;
   return (
     <div className="grid min-h-screen lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-      <div className="flex flex-col justify-center bg-white px-6 py-10 sm:px-12 lg:px-20">
-        <Link href="/pricing" className="mb-10 flex items-center gap-2.5">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-slate-900 font-bold text-white">V</span>
-          <span className="text-lg font-semibold tracking-tight">Vinnora</span>
+      {/* The logo in the top-left corner; the form centred in the space below it. */}
+      <div className="flex min-h-screen flex-col bg-white px-6 py-6 sm:px-10">
+        <Link href="/pricing" className="self-start" aria-label="Vinnora: apps and pricing">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/vinnora-logo.svg" alt="Vinnora" width={124} height={32} className="h-8 w-auto" />
         </Link>
-        <div className="w-full max-w-md">{children}</div>
+        <div className="flex flex-1 items-center justify-center py-8">
+          <div className="w-full max-w-md">{children}</div>
+        </div>
       </div>
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-slate-950 p-12 text-white lg:flex">
         <div
@@ -21,12 +24,13 @@ export default function AuthLayout({ children }: LayoutProps<'/'>) {
           style={{ background: `radial-gradient(circle at 20% 20%, ${fire.primary}66, transparent 40%), radial-gradient(circle at 80% 85%, ${ELEMENTS.tide.primary}44, transparent 40%)` }}
         />
         <div className="relative">
-          <h2 className="text-3xl font-semibold leading-tight">
-            Your whole business,
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/50">Vinnora Business Suite</p>
+          <h2 className="mt-2 text-3xl font-semibold leading-tight">
+            Only the apps you need.
             <br />
-            one Vinnora workspace.
+            Shaped to fit your business.
           </h2>
-          <p className="mt-3 max-w-md text-white/70">Built for how Indian businesses sell, make, account and hire, with GST at its core.</p>
+          <p className="mt-3 max-w-md text-white/70">Pick the apps your business runs on and pay only for those. Skip the ones you won&apos;t use, add more as you grow, and make every screen work your way. Built for India, with GST at its core.</p>
         </div>
         <ul className="relative mt-10 grid gap-3">
           {APP_KEYS.map((k) => {
@@ -38,7 +42,7 @@ export default function AuthLayout({ children }: LayoutProps<'/'>) {
                 </span>
                 <span>
                   <span className="font-medium">{a.name}</span> <span className="text-sm text-white/60">· {a.subtitle}</span>
-                  <span className="block text-sm text-white/60">{a.summary}</span>
+                  <span className="block text-sm text-white/60">{a.pitch}</span>
                 </span>
               </li>
             );

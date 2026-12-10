@@ -7,6 +7,9 @@ import { whatsappFor } from '@/lib/crm/whatsapp-templates';
 import { objectAccess } from '@/lib/data/access';
 import { listRecords } from '@/lib/data/records';
 import { formatDateIN, formatINR } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Share a Quotation' };
 
 export default function ShareQuotePage(props: PageProps<'/app/[app]/share'>) {
   return (
@@ -32,7 +35,7 @@ async function Share({ params }: PageProps<'/app/[app]/share'>) {
   );
   return (
     <div className="mx-auto max-w-md space-y-3">
-      <h1 className="text-xl font-semibold">Share a Quote</h1>
+      <h1 className="text-xl font-semibold">Share a Quotation</h1>
       {rows.length === 0 && <p className="card p-4 text-sm text-muted">No quotations yet.</p>}
       <ul className="space-y-2">
         {rows.map(({ q, send, to }) => (

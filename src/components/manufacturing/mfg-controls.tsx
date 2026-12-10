@@ -7,9 +7,10 @@
  */
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { Check } from 'lucide-react';
 import type { ActionResult } from '@/lib/sales/actions';
+import { Popover } from '@/components/ui/popover';
 
 export interface FormField {
   name: string;
@@ -59,24 +60,28 @@ export function MiniForm({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.name, f.defaultValue ?? (f.type === 'select' ? (f.options?.[0]?.value ?? '') : '')])));
+  const btn = useRef<HTMLButtonElement>(null);
+  const initial = () => Object.fromEntries(fields.map((f) => [f.name, f.defaultValue ?? (f.type === 'select' ? (f.options?.[0]?.value ?? '') : '')]));
+  const [values, setValues] = useState<Record<string, string>>(initial);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   const cls = `${primary ? 'btn-primary' : 'btn-secondary'} ${big ? 'min-h-14 px-5 text-base' : ''} ${danger ? 'text-red-700' : ''}`;
   return (
     <span className="relative inline-flex flex-col">
-      <button type="button" className={cls} onClick={() => setOpen(!open)} aria-expanded={open} title={title}>
+      <button ref={btn} type="button" className={cls} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title={title}>
         {label}
       </button>
-      {open && (
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} label={label} className="w-80 max-w-[92vw]">
         <form
-          className="absolute left-0 top-full z-30 mt-1 w-80 max-w-[92vw] space-y-2 rounded-lg border border-line bg-white p-3 shadow-lg"
+          className="space-y-2 p-3"
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
               const r = await (action as (i: unknown) => Promise<ActionResult>)(shape(fields, values));
               setMsg(r.ok ? { ok: true, text: r.message ?? 'Done' } : { ok: false, text: r.error });
               if (r.ok) {
+                // Start fresh next time instead of showing the values just sent.
+                setValues(initial());
                 setOpen(false);
                 if (r.href) router.push(r.href);
                 else router.refresh();
@@ -126,7 +131,7 @@ export function MiniForm({
             </button>
           </div>
         </form>
-      )}
+      </Popover>
       {msg && (
         <span role="status" className={`mt-1 block max-w-80 text-xs ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>
           {msg.text}
@@ -170,8 +175,15 @@ export function BigButton({ action, label, busy, tone = 'secondary' }: { action:
 export function StepList({ steps, done, action, editable }: { steps: string[]; done: number; action: (n: number) => Promise<ActionResult>; editable: boolean }) {
   const router = useRouter();
   const [n, setN] = useState(done);
+  const [error, setError] = useState('');
   const [pending, start] = useTransition();
   return (
+    <>
+      {error && (
+        <p role="alert" className="mb-2 text-sm text-red-700">
+          {error}
+        </p>
+      )}
     <ol className="space-y-1.5">
       {steps.map((s, i) => {
         const on = i < n;
@@ -182,10 +194,17 @@ export function StepList({ steps, done, action, editable }: { steps: string[]; d
               disabled={!editable || pending}
               onClick={() =>
                 start(async () => {
+                  const prev = n;
                   const next = on ? i : i + 1;
+                  setError('');
                   setN(next);
                   const r = await action(next);
                   if (r.ok) router.refresh();
+                  else {
+                    // Put the ticks back as they were and say why.
+                    setN(prev);
+                    setError(r.error);
+                  }
                 })
               }
               className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left ${on ? 'border-emerald-300 bg-emerald-50' : 'border-line bg-white hover:bg-gray-50'}`}
@@ -197,6 +216,7 @@ export function StepList({ steps, done, action, editable }: { steps: string[]; d
         );
       })}
     </ol>
+    </>
   );
 }
 

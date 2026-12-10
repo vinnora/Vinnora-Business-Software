@@ -12,10 +12,14 @@ import { employeeOfUser, employees, hrToken, isHr, managesEmployee, teamBelow } 
 import { balances, canDecide } from '@/lib/hr/leave';
 import { openEntry, todayIn } from '@/lib/hr/attendance';
 import { ActionButton } from '@/components/sales/sales-buttons';
+import { ConfirmActionButton } from '@/components/marketing/confirm-action-button';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { timeOffFields } from '@/components/hr/record-extras';
 import { AppraisalAnswers, ClockButton, MyProfileForm } from '@/components/hr/hr-controls';
 import { Bar, Empty, Head, Section, TD, TDR, TH, THR } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'My Space' };
 
 export default function MySpacePage(props: PageProps<'/app/[app]/myspace'>) {
   return (
@@ -78,8 +82,8 @@ async function MySpace({ params }: PageProps<'/app/[app]/myspace'>) {
                 </td>
                 <td className={`${TD} text-right`}>
                   <span className="inline-flex flex-wrap justify-end gap-1">
-                    <ActionButton primary action={decideLeave.bind(null, appHref, r.id, 'approve', undefined)} label="Approve" busy="…" />
-                    <MiniForm danger action={decideLeave.bind(null, appHref, r.id, 'refuse')} fields={[{ name: 'comment', label: 'Why?', type: 'textarea', required: true }]} label="Refuse" submit="Refuse" busy="…" />
+                    <ActionButton primary action={decideLeave.bind(null, appHref, r.id, 'approve', undefined)} label="Approve" busy="Approving…" />
+                    <MiniForm danger action={decideLeave.bind(null, appHref, r.id, 'refuse')} fields={[{ name: 'comment', label: 'Why?', type: 'textarea', required: true }]} label="Refuse" submit="Refuse" busy="Refusing…" />
                   </span>
                 </td>
               </tr>
@@ -113,8 +117,8 @@ async function MySpace({ params }: PageProps<'/app/[app]/myspace'>) {
                 </td>
                 <td className={`${TD} text-right`}>
                   <span className="inline-flex gap-1">
-                    <ActionButton primary action={decideTimesheet.bind(null, appHref, t.id, true)} label="Approve" busy="…" />
-                    <ActionButton action={decideTimesheet.bind(null, appHref, t.id, false)} label="Refuse" busy="…" />
+                    <ActionButton primary action={decideTimesheet.bind(null, appHref, t.id, true)} label="Approve" busy="Approving…" />
+                    <ActionButton action={decideTimesheet.bind(null, appHref, t.id, false)} label="Refuse" busy="Refusing…" />
                   </span>
                 </td>
               </tr>
@@ -259,7 +263,7 @@ async function MySpace({ params }: PageProps<'/app/[app]/myspace'>) {
                       <span className={r.data.status === 'Approved' ? 'text-emerald-700' : r.data.status === 'Rejected' ? 'text-red-700' : 'text-muted'}>{str(r.data.status)}</span>
                       {r.data.status === 'Submitted' && str(r.data.approvalStage) && <span className="text-xs text-muted"> · with {str(r.data.approvalStage) === 'HR' ? 'HR' : 'manager'}</span>}
                     </td>
-                    <td className={`${TD} text-right`}>{['Submitted', 'Approved'].includes(str(r.data.status)) && str(r.data.fromDate) > today && <ActionButton action={decideLeave.bind(null, appHref, r.id, 'cancel', undefined)} label="Cancel" busy="…" />}</td>
+                    <td className={`${TD} text-right`}>{['Submitted', 'Approved'].includes(str(r.data.status)) && str(r.data.fromDate) > today && <ConfirmActionButton action={decideLeave.bind(null, appHref, r.id, 'cancel', undefined)} label="Cancel" busy="Cancelling…" confirm={r.data.status === 'Approved' ? 'Cancel this approved time off?' : 'Cancel this time off request?'} />}</td>
                   </tr>
                 ))}
             </tbody>
@@ -315,8 +319,8 @@ async function MySpace({ params }: PageProps<'/app/[app]/myspace'>) {
                     <td className={`${TD} text-right`}>
                       {s.data.status !== 'Swap Requested' && (
                         <span className="inline-flex gap-1">
-                          <ActionButton action={offerShiftSwap.bind(null, appHref, s.id)} label="Offer" busy="…" title="Offer it to a colleague; it stays yours until someone takes it" />
-                          <ActionButton action={giveUpShiftAction.bind(null, s.id, undefined)} label="Give up" busy="…" title="Makes it an open shift and tells your manager" />
+                          <ActionButton action={offerShiftSwap.bind(null, appHref, s.id)} label="Offer" busy="Offering…" title="Offer it to a colleague; it stays yours until someone takes it" />
+                          <ActionButton action={giveUpShiftAction.bind(null, s.id, undefined)} label="Give up" busy="Giving up…" title="Makes it an open shift and tells your manager" />
                         </span>
                       )}
                     </td>
@@ -328,7 +332,7 @@ async function MySpace({ params }: PageProps<'/app/[app]/myspace'>) {
                     <td className={TD}>{str(s.data.role)}</td>
                     <td className={`${TD} text-xs text-muted`}>Offered by {all.find((e) => e.id === s.data.employee)?.name ?? 'a colleague'}</td>
                     <td className={`${TD} text-right`}>
-                      <ActionButton primary action={takeShift.bind(null, appHref, s.id)} label="Take" busy="…" />
+                      <ActionButton primary action={takeShift.bind(null, appHref, s.id)} label="Take" busy="Taking…" />
                     </td>
                   </tr>
                 ))}
@@ -338,7 +342,7 @@ async function MySpace({ params }: PageProps<'/app/[app]/myspace'>) {
                     <td className={TD}>{str(s.data.role)}</td>
                     <td className={`${TD} text-xs text-muted`}>Open shift</td>
                     <td className={`${TD} text-right`}>
-                      <ActionButton primary action={takeOpenShiftAction.bind(null, s.id)} label="Take" busy="…" />
+                      <ActionButton primary action={takeOpenShiftAction.bind(null, s.id)} label="Take" busy="Taking…" />
                     </td>
                   </tr>
                 ))}

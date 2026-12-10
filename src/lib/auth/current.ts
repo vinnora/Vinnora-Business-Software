@@ -9,6 +9,7 @@ import { ensureStandardApps } from '@/lib/metadata/upgrade';
 import { billingBlocked } from '@/lib/billing';
 import { appSubscribed } from '@/lib/pricing';
 import { readSession } from './session';
+import { setRequestTimeZone } from '@/lib/time-zone';
 import { clientIp, DEFAULT_SESSION_HOURS, EMPTY_SHARING, ipAllowed, loadSharing } from './sharing';
 
 export type CurrentUser = Awaited<ReturnType<typeof loadCurrentUser>>;
@@ -48,6 +49,7 @@ export async function userContext(userId: string, orgId: string) {
   void _omit;
   // Whose records the user reaches beyond their own (role hierarchy, sharing rules, manual shares).
   const sharing = row.profile?.systemPermissions?.viewAllData && row.profile?.systemPermissions?.modifyAllData ? EMPTY_SHARING : await loadSharing(db, orgId, userId, row.user.roleId, row.org.settings?.security);
+  setRequestTimeZone(row.org.timezone);
   return { user, org: row.org, profile: row.profile, sharing };
 }
 

@@ -8,6 +8,9 @@ import { siteOrigin } from '@/lib/crm/share-link';
 import { inboundPath } from '@/lib/finance/capture/inbound';
 import { orgToken } from '@/lib/hr/common';
 import { PT_STATES } from '@/lib/hr/payroll';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'HR & Payroll' };
 
 export default function PeopleSettingsPage() {
   return (

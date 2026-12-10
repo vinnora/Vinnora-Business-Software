@@ -10,6 +10,9 @@ import { addMonthsTo, eachDay, employeeOfUser, employees, holidayDays, isCurrent
 import { balances, leaveCalendar } from '@/lib/hr/leave';
 import { todayIn } from '@/lib/hr/attendance';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Time Off' };
 
 const VIEWS = [
   ['overview', 'Overview'],
@@ -163,10 +166,10 @@ async function TimeOff({ params, searchParams }: PageProps<'/app/[app]/timeoff'>
         hint="Approved time off in colour, pending striped; public holidays and blocked days in the header"
         action={
           <span className="flex gap-2 text-sm">
-            <Link className="btn-secondary" href={nav(-1)}>
+            <Link className="btn-secondary" href={nav(-1)} aria-label="Previous month" title="Previous month">
               ‹
             </Link>
-            <Link className="btn-secondary" href={nav(1)}>
+            <Link className="btn-secondary" href={nav(1)} aria-label="Next month" title="Next month">
               ›
             </Link>
           </span>
@@ -243,7 +246,7 @@ async function TimeOff({ params, searchParams }: PageProps<'/app/[app]/timeoff'>
               </div>
             ))}
           </div>
-          <Section title={`${year}`} action={<span className="flex gap-2"><Link className="btn-secondary" href={`${base}?view=year&year=${Number(year) - 1}`}>‹</Link><Link className="btn-secondary" href={`${base}?view=year&year=${Number(year) + 1}`}>›</Link></span>}>
+          <Section title={`${year}`} action={<span className="flex gap-2"><Link className="btn-secondary" href={`${base}?view=year&year=${Number(year) - 1}`} aria-label="Previous year" title="Previous year">‹</Link><Link className="btn-secondary" href={`${base}?view=year&year=${Number(year) + 1}`} aria-label="Next year" title="Next year">›</Link></span>}>
             <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
               {Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).map((m) => {
                 const first = `${m}-01`;

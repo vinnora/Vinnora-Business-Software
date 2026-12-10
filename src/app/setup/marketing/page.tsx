@@ -6,6 +6,9 @@ import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { addSmsCredits, saveMarketingSettings } from '@/lib/marketing/actions';
 import { mkt } from '@/lib/marketing/common';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Marketing Settings' };
 
 export default function MarketingSettingsPage() {
   return (

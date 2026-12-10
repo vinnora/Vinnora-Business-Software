@@ -110,7 +110,7 @@ export const RELATED_OBJECTS: Record<StdAppName, string[]> = {
   people: ['Timesheet', 'Shift', 'ShiftTemplate', 'Project', 'ProjectTask', 'ExpenseClaim', 'Expense', 'CapturedDocument', 'SignRequest', 'Signer', 'Vendor', 'Equipment'],
 };
 
-/** Pages (non-object tabs) each app can show. Home and Reports are in every app. */
+/** Pages (non-object tabs) each app can show. Home is in every app. */
 export const APP_PAGES: Record<StdAppName, string[]> = {
   crm: ['helpdesk', 'livechat', 'booking', 'projects', 'timesheets', 'planning', 'calls', 'forecast', 'analysis'],
   finance: ['statements', 'scan', 'expenses'],
@@ -118,11 +118,11 @@ export const APP_PAGES: Record<StdAppName, string[]> = {
   marketing: ['mailings', 'audience', 'social', 'whatsapp'],
   people: ['myspace', 'hr', 'timeoff', 'payroll', 'expenses', 'timesheets', 'planning'],
 };
-export const COMMON_PAGES = ['home', 'reports'];
+export const COMMON_PAGES = ['home'];
 
 /**
  * Pages that summarise one object's records. The app shows one tab for the pair: it opens the summary,
- * and a switch above both views moves between "Overview" and the list. Reports and tools that aren't a
+ * and a switch above both views moves between "Overview" and the list. Analyses and tools that aren't a
  * summary of one list (Forecast, Sales Analysis, Call Queue, Scan Bills, Statements) keep their own tabs.
  */
 export const PAGE_RECORDS: Record<string, string> = {
@@ -148,7 +148,6 @@ export const PAGE_RECORDS: Record<string, string> = {
 /** Labels of the pages, for the navigation editor. */
 export const PAGE_LABELS: Record<string, string> = {
   home: 'Home',
-  reports: 'Reports',
   helpdesk: 'Helpdesk',
   livechat: 'Live Chat',
   booking: 'Booking',

@@ -5,6 +5,9 @@ import { FinanceSettingsForm } from '@/components/setup/finance-settings-form';
 import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { financeOf, upiLink } from '@/lib/finance/settings';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Accounting & Payments' };
 
 export default function FinanceSettingsPage() {
   return (

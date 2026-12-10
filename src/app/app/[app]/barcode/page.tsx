@@ -10,6 +10,9 @@ import { formatDateIN, formatINR } from '@/lib/india';
 import { quickMove } from '@/lib/inventory/actions';
 import { eqData, quants } from '@/lib/inventory/stock';
 import { QuickMoveForm } from '@/components/inventory/inventory-buttons';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Barcode' };
 
 export default function BarcodePage(props: PageProps<'/app/[app]/barcode'>) {
   return (

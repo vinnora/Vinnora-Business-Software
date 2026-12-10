@@ -1,12 +1,15 @@
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { UserMenu } from '@/components/user-menu';
-import { SetupNav } from '@/components/setup/setup-nav';
+import { SetupNav, SetupNavMobile } from '@/components/setup/setup-nav';
 import { SandboxBadge } from '@/components/shell/sandbox-badge';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { elementVars } from '@/lib/elements';
 import { currentSetupApp } from '@/lib/setup/current-app';
+
+export const metadata: Metadata = { title: { default: 'Settings · Vinnora', template: '%s · Vinnora' } };
 
 export default function SetupLayout({ children }: LayoutProps<'/setup'>) {
   return (
@@ -20,17 +23,24 @@ export default function SetupLayout({ children }: LayoutProps<'/setup'>) {
             <SetupMenu />
           </Suspense>
         </aside>
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-8">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-8">
+          {/* Small screens have no side menu: a folded one above the page instead. */}
+          <Suspense fallback={null}>
+            <SetupMenu mobile />
+          </Suspense>
+          {children}
+        </main>
       </div>
     </div>
   );
 }
 
 /** The Settings menu for the app the user is working in. */
-async function SetupMenu() {
+async function SetupMenu({ mobile }: { mobile?: boolean }) {
   const cu = await requireSetupAccess();
   const app = await currentSetupApp(cu);
-  return <SetupNav app={app ? { apiName: app.apiName, label: app.label } : null} />;
+  const a = app ? { apiName: app.apiName, label: app.label } : null;
+  return mobile ? <SetupNavMobile app={a} /> : <SetupNav app={a} />;
 }
 
 async function SetupHeader() {

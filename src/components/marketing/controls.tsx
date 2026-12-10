@@ -7,9 +7,10 @@
  * the auto-refresh of live pages.
  */
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { ArrowDown, ArrowUp, Copy, GripVertical, Trash2 } from 'lucide-react';
 import type { ActionResult } from '@/lib/sales/actions';
+import { Popover } from '@/components/ui/popover';
 import { BLOCK_TYPES, renderEmail, smsParts, THEMES, type Block } from '@/lib/marketing/email-design';
 
 function useAction() {
@@ -300,6 +301,15 @@ export function EmailDesigner(p: {
                 onDragStart={() => setDrag({ from: i })}
                 onDragEnd={() => setDrag(null)}
                 onClick={() => setSel(sel === i ? null : i)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+                  e.preventDefault();
+                  setSel(sel === i ? null : i);
+                }}
+                role="button"
+                tabIndex={0}
+                aria-pressed={sel === i}
+                aria-label={`${BLOCK_TYPES.find((t) => t.type === b.type)?.label ?? 'Block'} ${i + 1}: ${sel === i ? 'close settings' : 'edit'}`}
                 className={`flex cursor-pointer items-center gap-2 rounded border px-2 py-1.5 text-sm ${sel === i ? 'border-el bg-el/5' : 'border-line bg-white'}`}
               >
                 <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-muted" aria-hidden />
@@ -452,7 +462,7 @@ export function FilterEditor(p: {
           const custom = !f;
           return (
             <div key={i} className="flex flex-wrap items-center gap-2">
-              <select className="field-input w-64" value={custom ? '__path' : c.field} onChange={(e) => setCond(i, { field: e.target.value === '__path' ? '' : e.target.value, value: '' })}>
+              <select className="field-input w-64" aria-label={`Condition ${i + 1}: field`} value={custom ? '__path' : c.field} onChange={(e) => setCond(i, { field: e.target.value === '__path' ? '' : e.target.value, value: '' })}>
                 {fields.map((x) => (
                   <option key={x.path} value={x.path}>
                     {x.label}
@@ -460,8 +470,8 @@ export function FilterEditor(p: {
                 ))}
                 <option value="__path">Other path (link.link.field)…</option>
               </select>
-              {custom && <input className="field-input w-56" placeholder="customer.parentCustomer.city" value={c.field} onChange={(e) => setCond(i, { field: e.target.value.trim() })} />}
-              <select className="field-input w-44" value={c.operator} onChange={(e) => setCond(i, { operator: e.target.value })}>
+              {custom && <input className="field-input w-56" aria-label={`Condition ${i + 1}: field path`} placeholder="customer.parentCustomer.city" value={c.field} onChange={(e) => setCond(i, { field: e.target.value.trim() })} />}
+              <select className="field-input w-44" aria-label={`Condition ${i + 1}: test`} value={c.operator} onChange={(e) => setCond(i, { operator: e.target.value })}>
                 {OPS.map(([v, l]) => (
                   <option key={v} value={v}>
                     {l}
@@ -470,19 +480,19 @@ export function FilterEditor(p: {
               </select>
               {!['isBlank', 'isNotBlank'].includes(c.operator) &&
                 (f?.options?.length && c.operator !== 'in' ? (
-                  <select className="field-input w-48" value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}>
+                  <select className="field-input w-48" aria-label={`Condition ${i + 1}: value`} value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}>
                     <option value="">Choose…</option>
                     {f.options.map((o) => (
                       <option key={o}>{o}</option>
                     ))}
                   </select>
                 ) : f?.type === 'checkbox' ? (
-                  <select className="field-input w-32" value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}>
+                  <select className="field-input w-32" aria-label={`Condition ${i + 1}: value`} value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}>
                     <option value="true">ticked</option>
                     <option value="false">not ticked</option>
                   </select>
                 ) : (
-                  <input className="field-input w-48" type={f && ['date'].includes(f.type) ? 'date' : 'text'} value={c.value} onChange={(e) => setCond(i, { value: e.target.value })} />
+                  <input className="field-input w-48" aria-label={`Condition ${i + 1}: value`} type={f && ['date'].includes(f.type) ? 'date' : 'text'} value={c.value} onChange={(e) => setCond(i, { value: e.target.value })} />
                 ))}
               <button type="button" aria-label="Remove condition" onClick={() => setConds(conds.filter((_, k) => k !== i))}>
                 <Trash2 className="h-4 w-4 text-red-700" />
@@ -502,7 +512,7 @@ export function FilterEditor(p: {
       </div>
       {count?.sample?.length ? <p className="text-xs text-muted">For example: {count.sample.join(', ')}</p> : null}
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <input className="field-input w-64" placeholder="Name, e.g. Pune customers" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="field-input w-64" aria-label="Filter name" placeholder="Name, e.g. Pune customers" value={name} onChange={(e) => setName(e.target.value)} />
         <label className="flex items-center gap-1 text-sm">
           <input type="checkbox" checked={fav} onChange={(e) => setFav(e.target.checked)} /> Favourite
         </label>
@@ -533,14 +543,15 @@ export function SmsBox({ send, placeholder }: { send: (text: string) => Promise<
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const a = useAction();
+  const btn = useRef<HTMLButtonElement>(null);
   return (
     <span className="relative inline-flex flex-col">
-      <button type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button ref={btn} type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog">
         SMS
       </button>
-      {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-80 max-w-[92vw] space-y-2 rounded-lg border border-line bg-white p-3 shadow-lg">
-          <textarea className="field-input w-full" rows={4} value={text} placeholder={placeholder ?? 'Hello {{first_name}}, …'} onChange={(e) => setText(e.target.value)} />
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} label="Send an SMS" className="w-80 max-w-[92vw]">
+        <div className="space-y-2 p-3">
+          <textarea className="field-input w-full" rows={4} aria-label="SMS message" value={text} placeholder={placeholder ?? 'Hello {{first_name}}, …'} onChange={(e) => setText(e.target.value)} />
           <SmsCounter text={text} />
           <div className="flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>
@@ -551,7 +562,7 @@ export function SmsBox({ send, placeholder }: { send: (text: string) => Promise<
             </button>
           </div>
         </div>
-      )}
+      </Popover>
       <Msg msg={a.msg} />
     </span>
   );
@@ -597,7 +608,7 @@ export function WhatsappComposer(p: { convoId: string; windowOpen: boolean; temp
       </div>
       {!p.windowOpen && <p className="text-xs text-amber-700">More than 24 hours since their last message: WhatsApp only allows an approved template until they reply.</p>}
       {mode === 'template' ? (
-        <select className="field-input w-full" value={tpl} onChange={(e) => setTpl(e.target.value)}>
+        <select className="field-input w-full" aria-label="Template" value={tpl} onChange={(e) => setTpl(e.target.value)}>
           {p.templates.length ? (
             p.templates.map((t) => (
               <option key={t.id} value={t.id}>
@@ -612,23 +623,23 @@ export function WhatsappComposer(p: { convoId: string; windowOpen: boolean; temp
         <>
           {mode === 'media' && (
             <div className="flex gap-2">
-              <select className="field-input w-32" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <select className="field-input w-32" aria-label="Kind of file" value={kind} onChange={(e) => setKind(e.target.value)}>
                 <option value="image">Picture</option>
                 <option value="video">Video</option>
                 <option value="document">Document (PDF)</option>
                 <option value="audio">Audio</option>
               </select>
-              <input className="field-input flex-1" placeholder="https:// link to the file" value={media} onChange={(e) => setMedia(e.target.value)} />
+              <input className="field-input flex-1" aria-label="Link to the file" placeholder="https:// link to the file" value={media} onChange={(e) => setMedia(e.target.value)} />
             </div>
           )}
           {mode === 'location' && (
             <div className="flex gap-2">
-              <input className="field-input w-32" placeholder="Latitude" value={lat} onChange={(e) => setLat(e.target.value)} />
-              <input className="field-input w-32" placeholder="Longitude" value={lng} onChange={(e) => setLng(e.target.value)} />
+              <input className="field-input w-32" aria-label="Latitude" placeholder="Latitude" value={lat} onChange={(e) => setLat(e.target.value)} />
+              <input className="field-input w-32" aria-label="Longitude" placeholder="Longitude" value={lng} onChange={(e) => setLng(e.target.value)} />
             </div>
           )}
           <div className="relative">
-            <textarea className="field-input w-full pr-10" rows={2} placeholder={mode === 'text' ? 'Message' : 'Caption / name (optional)'} value={text} onChange={(e) => setText(e.target.value)} />
+            <textarea className="field-input w-full pr-10" rows={2} aria-label={mode === 'text' ? 'Message' : 'Caption or name'} placeholder={mode === 'text' ? 'Message' : 'Caption / name (optional)'} value={text} onChange={(e) => setText(e.target.value)} />
             <button type="button" className="absolute right-2 top-2 text-lg" aria-label="Emoji" onClick={() => setEmoji(!emoji)}>
               🙂
             </button>
@@ -687,7 +698,7 @@ export function VisitorMessenger(p: { visitors: { vid: string; label: string; de
         </tbody>
       </table>
       <div className="flex flex-wrap items-center gap-2 border-t border-line p-3">
-        <input className="field-input min-w-64 flex-1" placeholder="Hi! Can I help you find something?" value={text} onChange={(e) => setText(e.target.value)} />
+        <input className="field-input min-w-64 flex-1" aria-label="Message to the picked visitors" placeholder="Hi! Can I help you find something?" value={text} onChange={(e) => setText(e.target.value)} />
         <button type="button" className="btn-primary" disabled={a.pending || !picked.length || !text.trim()} onClick={() => a.go(() => p.send(picked, text), () => (setText(''), setPicked([])))}>
           {a.pending ? 'Sending…' : `Chat with ${picked.length || ''} ${picked.length === 1 ? 'visitor' : 'visitors'}`}
         </button>
@@ -703,7 +714,7 @@ export function ReplyBox({ send, placeholder, label = 'Reply' }: { send: (text: 
   const a = useAction();
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <input className="field-input min-w-48 flex-1" placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
+      <input className="field-input min-w-48 flex-1" aria-label={label} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
       <button type="button" className="btn-secondary" disabled={a.pending || !text.trim()} onClick={() => a.go(() => send(text), () => setText(''))}>
         {a.pending ? 'Sending…' : label}
       </button>
@@ -718,7 +729,7 @@ export function PasteBox({ send, placeholder, label }: { send: (text: string) =>
   const a = useAction();
   return (
     <div className="space-y-2 p-3">
-      <textarea className="field-input w-full font-mono text-xs" rows={6} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
+      <textarea className="field-input w-full font-mono text-xs" rows={6} aria-label={label} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
       <div className="flex items-center gap-2">
         <button type="button" className="btn-primary" disabled={a.pending || !text.trim()} onClick={() => a.go(() => send(text), () => setText(''))}>
           {a.pending ? 'Adding…' : label}
@@ -761,9 +772,9 @@ export function QuestionEditor(p: { surveyId: string; id: string | null; initial
     );
   return (
     <div className="space-y-2 rounded border border-line bg-gray-50 p-3">
-      <input className="field-input w-full" placeholder="The question" value={v.name} onChange={(e) => set({ name: e.target.value })} />
+      <input className="field-input w-full" aria-label="The question" placeholder="The question" value={v.name} onChange={(e) => set({ name: e.target.value })} />
       <div className="flex flex-wrap gap-2">
-        <select className="field-input w-44" value={v.questionType} onChange={(e) => set({ questionType: e.target.value })}>
+        <select className="field-input w-44" aria-label="Kind of question" value={v.questionType} onChange={(e) => set({ questionType: e.target.value })}>
           {p.types.map((t) => (
             <option key={t}>{t}</option>
           ))}
@@ -783,12 +794,12 @@ export function QuestionEditor(p: { surveyId: string; id: string | null; initial
           ))}
         </select>
       </div>
-      {choice && <textarea className="field-input w-full" rows={4} placeholder={'One answer per line. Add =N for a score:\nExcellent=10\nGood=7'} value={v.choices} onChange={(e) => set({ choices: e.target.value })} />}
-      <input className="field-input w-full" placeholder="Help text (optional)" value={v.description} onChange={(e) => set({ description: e.target.value })} />
-      <input className="field-input w-full" placeholder="Picture link https:// (optional)" value={v.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })} />
+      {choice && <textarea className="field-input w-full" rows={4} aria-label="Answers to choose from" placeholder={'One answer per line. Add =N for a score:\nExcellent=10\nGood=7'} value={v.choices} onChange={(e) => set({ choices: e.target.value })} />}
+      <input className="field-input w-full" aria-label="Help text" placeholder="Help text (optional)" value={v.description} onChange={(e) => set({ description: e.target.value })} />
+      <input className="field-input w-full" aria-label="Picture link" placeholder="Picture link https:// (optional)" value={v.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })} />
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="text-muted">Only show if</span>
-        <select className="field-input w-56" value={v.showIfQuestion} onChange={(e) => set({ showIfQuestion: e.target.value, showIfAnswer: '' })}>
+        <select className="field-input w-56" aria-label="Only show if this question" value={v.showIfQuestion} onChange={(e) => set({ showIfQuestion: e.target.value, showIfAnswer: '' })}>
           <option value="">Always shown</option>
           {p.others.map((o) => (
             <option key={o.id} value={o.id}>
@@ -798,7 +809,7 @@ export function QuestionEditor(p: { surveyId: string; id: string | null; initial
         </select>
         {v.showIfQuestion &&
           (parent?.choices.length ? (
-            <select className="field-input w-48" value={v.showIfAnswer} onChange={(e) => set({ showIfAnswer: e.target.value })}>
+            <select className="field-input w-48" aria-label="Has this answer" value={v.showIfAnswer} onChange={(e) => set({ showIfAnswer: e.target.value })}>
               <option value="">is answered</option>
               {parent.choices.map((c) => (
                 <option key={c} value={c}>
@@ -807,7 +818,7 @@ export function QuestionEditor(p: { surveyId: string; id: string | null; initial
               ))}
             </select>
           ) : (
-            <input className="field-input w-48" placeholder="answer (or a|b)" value={v.showIfAnswer} onChange={(e) => set({ showIfAnswer: e.target.value })} />
+            <input className="field-input w-48" aria-label="Has this answer" placeholder="answer (or a|b)" value={v.showIfAnswer} onChange={(e) => set({ showIfAnswer: e.target.value })} />
           ))}
       </div>
       <div className="flex items-center gap-2">

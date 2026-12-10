@@ -8,6 +8,9 @@ import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apiKeys, users, webhooks } from '@/lib/db/schema';
 import { listObjects } from '@/lib/metadata/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'API & Webhooks' };
 
 export default function IntegrationsPage() {
   return (

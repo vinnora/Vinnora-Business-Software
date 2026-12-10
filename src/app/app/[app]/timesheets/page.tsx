@@ -15,6 +15,9 @@ import { ActionButton } from '@/components/sales/sales-buttons';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { WeekGrid } from '@/components/service/service-ui';
 import { Bar, Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Timesheets' };
 
 const VIEWS = [
   ['week', 'My week'],
@@ -201,8 +204,8 @@ async function Team({ cu, appHref, base, monday }: { cu: CUser; appHref: string;
                 <td className={TDR}>{r1(list.filter((s) => s.data.billable !== false).reduce((a, s) => a + num(s.data.hours), 0))}</td>
                 <td className={`${TD} text-right`}>
                   <span className="inline-flex gap-2">
-                    <ActionButton action={decideWeekAction.bind(null, [e], monday, true)} label="Approve" busy="…" primary />
-                    <ActionButton action={decideWeekAction.bind(null, [e], monday, false)} label="Send back" busy="…" />
+                    <ActionButton action={decideWeekAction.bind(null, [e], monday, true)} label="Approve" busy="Approving…" primary />
+                    <ActionButton action={decideWeekAction.bind(null, [e], monday, false)} label="Send back" busy="Sending back…" />
                   </span>
                 </td>
               </tr>

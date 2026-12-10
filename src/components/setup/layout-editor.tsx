@@ -205,7 +205,7 @@ export function LayoutEditor({
           <h3 className="mb-2 text-sm font-semibold">Fields not on the layout</h3>
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <input className="field-input !py-1.5 pl-8" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a field" />
+            <input className="field-input !py-1.5 pl-8" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a field" aria-label="Find a field" />
           </div>
           <ul className="max-h-[60vh] space-y-1 overflow-y-auto" onDragOver={(e) => e.preventDefault()} onDrop={(e) => (e.preventDefault(), unplace(e.dataTransfer.getData('text/plain')))}>
             {palette.length === 0 && <li className="py-2 text-xs text-muted">Every field is on the layout.</li>}

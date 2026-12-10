@@ -1,11 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useRef } from 'react';
+import { startTransition, useActionState, useRef } from 'react';
 import { Camera, CheckCircle2 } from 'lucide-react';
 import { quickAddEnquiry, type QuickAddState } from '@/lib/crm/quick-add';
 
-/** Name + mobile in seconds; snap the visiting card to keep it with the lead. */
+/** Name + mobile in seconds; snap the visiting card to keep it with the enquiry. */
 export function QuickAddForm({ appHref, sources }: { appHref: string; sources: string[] }) {
   const [state, action, pending] = useActionState<QuickAddState, FormData>(quickAddEnquiry.bind(null, appHref), undefined);
   const formRef = useRef<HTMLFormElement>(null);
@@ -27,7 +27,18 @@ export function QuickAddForm({ appHref, sources }: { appHref: string; sources: s
           {state.error}
         </p>
       )}
-      <form ref={formRef} action={action} key={state?.id ?? 'new'} className="card space-y-3 p-4">
+      <form
+        ref={formRef}
+        // Submit through onSubmit rather than `action`, so a failed save keeps what was typed (React resets
+        // forms after an action). A successful save changes the key, which clears the form for the next one.
+        onSubmit={(e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          startTransition(() => action(fd));
+        }}
+        key={state?.id ?? 'new'}
+        className="card space-y-3 p-4"
+      >
         <label className="block">
           <span className="mb-1 block text-sm font-medium">Name</span>
           <input name="name" autoFocus autoComplete="off" className="field-input !py-2.5 text-base" placeholder="Ravi Kumar" />
@@ -40,7 +51,7 @@ export function QuickAddForm({ appHref, sources }: { appHref: string; sources: s
           <Camera className="h-6 w-6 text-el" />
           <span className="min-w-0 flex-1">
             <span className="block font-medium">Snap visiting card</span>
-            <span className="block text-xs text-muted">Saved with the lead, to fill in the details later.</span>
+            <span className="block text-xs text-muted">Saved with the enquiry, to fill in the details later.</span>
           </span>
           <input name="card" type="file" accept="image/*" capture="environment" className="w-28 text-xs" />
         </label>
@@ -60,7 +71,7 @@ export function QuickAddForm({ appHref, sources }: { appHref: string; sources: s
           </div>
         </details>
         <button className="btn-primary w-full justify-center !py-3 text-base" disabled={pending}>
-          {pending ? 'Saving…' : 'Save lead'}
+          {pending ? 'Saving…' : 'Save enquiry'}
         </button>
       </form>
     </div>

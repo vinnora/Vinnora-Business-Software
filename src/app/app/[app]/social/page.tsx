@@ -8,7 +8,7 @@ import { objectAccess } from '@/lib/data/access';
 import { getDb } from '@/lib/db';
 import { users } from '@/lib/db/schema';
 import { isId, num, rawRecords, str } from '@/lib/finance/system';
-import { formatNumberIN } from '@/lib/india';
+import { formatDateIN, formatDateTimeIN, formatNumberIN } from '@/lib/india';
 import { canMarket, mkt } from '@/lib/marketing/common';
 import { onlineVisitors, pendingOf } from '@/lib/marketing/visitors';
 import { connectSocialAccount, messageVisitorsAction, refreshSocial, replySocial, replyVisitorAction, socialToEnquiry } from '@/lib/marketing/actions';
@@ -16,6 +16,9 @@ import { AutoRefresh, ReplyBox, VisitorMessenger } from '@/components/marketing/
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Social' };
 
 const VIEWS = [
   ['feed', 'Streams'],
@@ -90,7 +93,7 @@ async function Feed({ orgId, appHref, base, streamId, canReply, canLead }: { org
           + New stream
         </Link>
       </nav>
-      <Section title={current.name} hint={str(current.data.lastFetchedAt) ? `Fetched ${new Date(str(current.data.lastFetchedAt)).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · refreshed every 15 minutes while the app is open` : 'Not fetched yet'} action={<ActionButton action={refreshSocial.bind(null, current.id)} label="Refresh now" busy="Fetching…" />}>
+      <Section title={current.name} hint={str(current.data.lastFetchedAt) ? `Fetched ${formatDateTimeIN(current.data.lastFetchedAt)} · refreshed every 15 minutes while the app is open` : 'Not fetched yet'} action={<ActionButton action={refreshSocial.bind(null, current.id)} label="Refresh now" busy="Fetching…" />}>
         {items.length ? (
           <ul className="divide-y divide-line">
             {items.map((i) => (
@@ -98,7 +101,7 @@ async function Feed({ orgId, appHref, base, streamId, canReply, canLead }: { org
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">
-                      {str(i.data.author) || 'Someone'} <span className="text-xs font-normal text-muted">{str(i.data.kind)} · {str(i.data.publishedAt).slice(0, 16).replace('T', ' ')}</span>
+                      {str(i.data.author) || 'Someone'} <span className="text-xs font-normal text-muted">{str(i.data.kind)} · {formatDateTimeIN(i.data.publishedAt)}</span>
                     </p>
                     <p className="whitespace-pre-line text-sm text-gray-800">{str(i.data.message)}</p>
                     {/^https:\/\//.test(str(i.data.imageUrl)) && (
@@ -121,7 +124,7 @@ async function Feed({ orgId, appHref, base, streamId, canReply, canLead }: { org
                         Enquiry
                       </Link>
                     ) : (
-                      canLead && <ActionButton action={socialToEnquiry.bind(null, i.id)} label="Make enquiry" busy="…" />
+                      canLead && <ActionButton action={socialToEnquiry.bind(null, i.id)} label="Make enquiry" busy="Creating…" />
                     )}
                   </div>
                 </div>
@@ -149,7 +152,7 @@ async function Insights({ orgId, appHref }: { orgId: string; appHref: string }) 
         <Tile label="Posts published" value={posts.length} />
         <Tile label="Reach" value={formatNumberIN(sum('reach'))} />
         <Tile label="Likes, comments & shares" value={formatNumberIN(sum('engagements'))} />
-        <Tile label="Leads from posts" value={sum('leads')} />
+        <Tile label="Enquiries from posts" value={sum('leads')} />
       </div>
       <Section title="Posts" hint="Numbers fetched from Facebook and Instagram every hour while the app is open.">
         {posts.length ? (
@@ -161,7 +164,7 @@ async function Insights({ orgId, appHref }: { orgId: string; appHref: string }) 
                 <th className={THR}>Reach</th>
                 <th className={THR}>Engagement</th>
                 <th className={THR}>Link clicks</th>
-                <th className={THR}>Leads</th>
+                <th className={THR}>Enquiries</th>
               </tr>
             </thead>
             <tbody>
@@ -172,7 +175,7 @@ async function Insights({ orgId, appHref }: { orgId: string; appHref: string }) 
                       {p.name}
                     </Link>
                   </td>
-                  <td className={TD}>{str(p.data.scheduledAt).slice(0, 10)}</td>
+                  <td className={TD}>{formatDateIN(p.data.scheduledAt)}</td>
                   <td className={TDR}>{num(p.data.reach)}</td>
                   <td className={TDR}>{num(p.data.engagements)}</td>
                   <td className={TDR}>{num(p.data.clicks)}</td>

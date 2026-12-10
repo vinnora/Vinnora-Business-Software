@@ -85,9 +85,14 @@ export interface CompanyInput {
   pincode: string;
   fiscalYearStartMonth: number;
   timezone: string;
+  /** The company logo as a small image data URL; empty removes it. */
+  logo: string;
   /** Bank and UPI details printed on quotations and invoices. */
   payment: { upiId: string; payeeName: string; bankName: string; accountName: string; accountNumber: string; ifsc: string; branch: string };
 }
+
+const LOGO_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
+const LOGO_MAX = 270_000;
 
 export async function updateCompany(input: CompanyInput): Promise<Result> {
   let cu;
@@ -127,6 +132,8 @@ export async function updateCompany(input: CompanyInput): Promise<Result> {
   if (payment.upiId && !/^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$/.test(payment.upiId)) return fail('Enter a valid UPI ID, e.g. business@okhdfcbank');
   if (payment.accountNumber && !/^\d{9,18}$/.test(payment.accountNumber)) return fail('A bank account number has 9 to 18 digits');
   if (payment.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(payment.ifsc)) return fail('Enter a valid IFSC, e.g. HDFC0001234');
+  const logo = typeof input.logo === 'string' ? input.logo : '';
+  if (logo && !(LOGO_DATA_URL.test(logo) && logo.length <= LOGO_MAX)) return fail('The logo must be a PNG, JPEG or WebP image under 200 KB');
   const db = await getDb();
   await db
     .update(orgs)
@@ -141,7 +148,7 @@ export async function updateCompany(input: CompanyInput): Promise<Result> {
       pincode: pincode || null,
       fiscalYearStartMonth: month,
       timezone,
-      settings: sql`coalesce(${orgs.settings}, '{}'::jsonb) || ${JSON.stringify({ payment })}::jsonb`,
+      settings: sql`coalesce(${orgs.settings}, '{}'::jsonb) || ${JSON.stringify({ payment, logo: logo || null })}::jsonb`,
     })
     .where(eq(orgs.id, cu.org.id));
   revalidatePath('/', 'layout');

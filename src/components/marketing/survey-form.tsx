@@ -27,49 +27,77 @@ function shown(q: PublicQuestion, a: Answers, byId: Map<string, PublicQuestion>,
 }
 
 /** A picture that opens full size when tapped. */
-function Picture({ src }: { src: string }) {
+function Picture({ src, title }: { src: string; title: string }) {
   const [big, setBig] = useState(false);
+  const alt = `Picture for “${title}”`;
   return (
     <>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" onClick={() => setBig(true)} className="mt-2 max-h-56 cursor-zoom-in rounded-md border border-slate-200 object-contain" />
+      <button type="button" onClick={() => setBig(true)} className="mt-2 block cursor-zoom-in rounded-md" aria-label={`${alt}: open full size`}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={alt} className="max-h-56 rounded-md border border-slate-200 object-contain" />
+      </button>
       {big && (
         <button type="button" onClick={() => setBig(false)} className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-4" aria-label="Close picture">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={src} alt="" className="max-h-full max-w-full rounded" />
+          <img src={src} alt={alt} className="max-h-full max-w-full rounded" />
         </button>
       )}
     </>
   );
 }
 
-function Field({ q, value, set }: { q: PublicQuestion; value: string | string[] | undefined; set: (v: string | string[]) => void }) {
+/** Types answered with a group of choices or buttons (labelled as a group, not a single field). */
+const GROUPED = ['Single choice', 'Multiple choice', 'Score 0–10', 'Stars 1–5'];
+
+/** The question's title: a <label> for one field, else the name of the group (by id). */
+function Title({ q, base, className }: { q: { title: string; type: string; required?: boolean }; base: string; className: string }) {
+  const body = (
+    <>
+      {q.title}
+      {q.required && <span className="text-rose-600"> *</span>}
+    </>
+  );
+  return GROUPED.includes(q.type) ? (
+    <p id={`${base}-title`} className={className}>
+      {body}
+    </p>
+  ) : (
+    <label id={`${base}-title`} htmlFor={`${base}-field`} className={`block ${className}`}>
+      {body}
+    </label>
+  );
+}
+
+function Field({ q, base, value, set }: { q: PublicQuestion; base: string; value: string | string[] | undefined; set: (v: string | string[]) => void }) {
   const input = 'mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none';
   const v = list(value);
+  const id = `${base}-field`;
+  const titled = `${base}-title`;
+  const help = q.help ? `${base}-help` : undefined;
   switch (q.type) {
     case 'Single choice':
       return (
-        <div className="mt-2 space-y-1.5">
+        <fieldset className="mt-2 space-y-1.5" aria-labelledby={titled} aria-describedby={help}>
           {q.choices.map((c) => (
             <label key={c} className="flex items-center gap-2 text-sm text-slate-800">
-              <input type="radio" name={q.id} checked={v[0] === c} onChange={() => set(c)} /> {c}
+              <input type="radio" name={base} checked={v[0] === c} onChange={() => set(c)} /> {c}
             </label>
           ))}
-        </div>
+        </fieldset>
       );
     case 'Multiple choice':
       return (
-        <div className="mt-2 space-y-1.5">
+        <fieldset className="mt-2 space-y-1.5" aria-labelledby={titled} aria-describedby={help}>
           {q.choices.map((c) => (
             <label key={c} className="flex items-center gap-2 text-sm text-slate-800">
               <input type="checkbox" checked={v.includes(c)} onChange={(e) => set(e.target.checked ? [...v, c] : v.filter((x) => x !== c))} /> {c}
             </label>
           ))}
-        </div>
+        </fieldset>
       );
     case 'Dropdown':
       return (
-        <select className={input} value={v[0] ?? ''} onChange={(e) => set(e.target.value)}>
+        <select id={id} aria-describedby={help} className={input} value={v[0] ?? ''} onChange={(e) => set(e.target.value)}>
           <option value="">Choose…</option>
           {q.choices.map((c) => (
             <option key={c}>{c}</option>
@@ -80,11 +108,13 @@ function Field({ q, value, set }: { q: PublicQuestion; value: string | string[] 
     case 'Stars 1–5': {
       const nums = q.type === 'Score 0–10' ? Array.from({ length: 11 }, (_, i) => i) : [1, 2, 3, 4, 5];
       return (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div role="group" aria-labelledby={titled} aria-describedby={help} className="mt-2 flex flex-wrap gap-1.5">
           {nums.map((n) => (
             <button
               key={n}
               type="button"
+              aria-pressed={v[0] === String(n)}
+              aria-label={q.type === 'Stars 1–5' ? `${n} ${n === 1 ? 'star' : 'stars'}` : `${n} out of 10`}
               onClick={() => set(String(n))}
               className={`h-9 min-w-9 rounded-md border px-2 text-sm font-medium ${v[0] === String(n) ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
             >
@@ -95,10 +125,12 @@ function Field({ q, value, set }: { q: PublicQuestion; value: string | string[] 
       );
     }
     case 'Long text':
-      return <textarea className={input} rows={4} maxLength={5000} value={v[0] ?? ''} onChange={(e) => set(e.target.value)} />;
+      return <textarea id={id} aria-describedby={help} className={input} rows={4} maxLength={5000} value={v[0] ?? ''} onChange={(e) => set(e.target.value)} />;
     default:
       return (
         <input
+          id={id}
+          aria-describedby={help}
           className={input}
           type={q.type === 'Number' ? 'number' : q.type === 'Date' ? 'date' : q.type === 'Email' ? 'email' : q.type === 'Mobile' ? 'tel' : 'text'}
           maxLength={500}
@@ -170,16 +202,21 @@ function Form({ token, onePerPage, endMessage, questions }: { token: string; one
       )}
       {visible.map((q) => (
         <div key={q.id}>
-          <p className="text-sm font-medium text-slate-900">
-            {q.title}
-            {q.required && <span className="text-rose-600"> *</span>}
-          </p>
-          {q.help && <p className="mt-0.5 text-xs text-slate-500">{q.help}</p>}
-          {q.imageUrl && <Picture src={q.imageUrl} />}
-          <Field q={q} value={a[q.id]} set={(v) => setA((x) => ({ ...x, [q.id]: v }))} />
+          <Title q={q} base={`q-${q.id}`} className="text-sm font-medium text-slate-900" />
+          {q.help && (
+            <p id={`q-${q.id}-help`} className="mt-0.5 text-xs text-slate-500">
+              {q.help}
+            </p>
+          )}
+          {q.imageUrl && <Picture src={q.imageUrl} title={q.title} />}
+          <Field q={q} base={`q-${q.id}`} value={a[q.id]} set={(v) => setA((x) => ({ ...x, [q.id]: v }))} />
         </div>
       ))}
-      {error && <p className="text-sm text-rose-700">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-rose-700">
+          {error}
+        </p>
+      )}
       <div className="flex gap-2">
         {page > 0 && (
           <button type="button" onClick={() => setPage((n) => Math.max(0, n - 1))} className="rounded-md border border-slate-300 px-4 py-2 text-sm">
@@ -226,6 +263,7 @@ function LiveSession({ token }: { token: string }) {
   // Answer and error belong to the question they were typed for.
   const [typed, setTyped] = useState<{ q: string; v: string | string[]; error: string }>({ q: '', v: '', error: '' });
   const [sent, setSent] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -248,9 +286,11 @@ function LiveSession({ token }: { token: string }) {
   const setError = (e: string) => setTyped({ q: qid, v: value, error: e });
 
   async function answer() {
-    if (!s?.question) return;
+    if (!s?.question || sending) return;
+    setSending(true);
     const res = await fetch(`/api/survey/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ live: { session, question: s.question.id, answer: value } }) }).catch(() => null);
     const r = res ? ((await res.json().catch(() => null)) as { ok: boolean; error?: string } | null) : null;
+    setSending(false);
     if (r?.ok) setSent(s.question.id);
     else setError(r?.error || 'Could not send. Try again.');
   }
@@ -271,9 +311,13 @@ function LiveSession({ token }: { token: string }) {
       <p className="text-xs text-slate-500">
         Question {s.index} of {s.total}
       </p>
-      <p className="text-base font-medium text-slate-900">{q.title}</p>
-      {q.help && <p className="text-xs text-slate-500">{q.help}</p>}
-      {q.imageUrl && /^https:\/\//.test(q.imageUrl) && <Picture src={q.imageUrl} />}
+      <Title q={q} base={`live-${q.id}`} className="text-base font-medium text-slate-900" />
+      {q.help && (
+        <p id={`live-${q.id}-help`} className="text-xs text-slate-500">
+          {q.help}
+        </p>
+      )}
+      {q.imageUrl && /^https:\/\//.test(q.imageUrl) && <Picture src={q.imageUrl} title={q.title} />}
       {s.status === 'Results' && s.results ? (
         <div className="space-y-2">
           {s.results.counts.map((c) => (
@@ -299,10 +343,14 @@ function LiveSession({ token }: { token: string }) {
         <p className="text-sm text-slate-600">Answer sent. Results come up when the host shows them.</p>
       ) : (
         <>
-          <Field q={{ ...q, required: false, showIf: null, showIfAnswer: [] }} value={value} set={setValue} />
-          {error && <p className="text-sm text-rose-700">{error}</p>}
-          <button type="button" onClick={answer} className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white">
-            Send
+          <Field q={{ ...q, required: false, showIf: null, showIfAnswer: [] }} base={`live-${q.id}`} value={value} set={setValue} />
+          {error && (
+            <p role="alert" className="text-sm text-rose-700">
+              {error}
+            </p>
+          )}
+          <button type="button" onClick={answer} disabled={sending} className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+            {sending ? 'Sending…' : 'Send'}
           </button>
         </>
       )}

@@ -7,7 +7,7 @@
  */
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { ArrowDown, ArrowUp, CircleAlert, Loader2, Pencil, Trash2, X } from 'lucide-react';
 import { CellEditor, INLINE_TYPES, toEditorValue, type EditableField } from '@/components/records/cell-editor';
 import { FieldValue } from '@/components/records/field-value';
@@ -282,7 +282,7 @@ export function RecordGrid({
                   key={c.apiName}
                   scope="col"
                   aria-sort={c.sorted === 'asc' ? 'ascending' : c.sorted === 'desc' ? 'descending' : undefined}
-                  className={`sticky top-0 z-10 whitespace-nowrap border-b border-line bg-gray-50 px-3 py-2.5 font-semibold ${ci === 0 ? 'left-10 z-20' : ''} ${['number', 'currency', 'percent'].includes(c.type) ? 'text-right' : ''}`}
+                  className={`sticky top-0 z-10 whitespace-nowrap border-b border-line bg-gray-50 px-3 py-2.5 font-semibold ${ci === 0 ? 'sm:left-10 sm:z-20' : ''} ${['number', 'currency', 'percent'].includes(c.type) ? 'text-right' : ''}`}
                 >
                   {c.sortHref ? (
                     <Link href={c.sortHref} className="inline-flex items-center gap-1 hover:text-ink">
@@ -307,9 +307,11 @@ export function RecordGrid({
             {rows.map((row, r) => {
               const fmt = formatFor(formatRules, row.values);
               const isSel = selected.has(row.id);
+              // Sticky cells need a solid background; mix the row's tint with white so selection and hover still show.
+              const stickyBg = isSel ? 'bg-[color:color-mix(in_srgb,var(--el-tint)_60%,white)]' : 'bg-white group-hover:bg-[color:color-mix(in_srgb,var(--el-tint)_30%,white)]';
               return (
                 <tr key={row.id} style={fmt.row} className={`group ${isSel ? 'bg-el-tint/60' : 'hover:bg-el-tint/30'}`}>
-                  <td className="sticky left-0 z-[5] w-10 border-b border-line bg-white px-3 py-2" style={fmt.row}>
+                  <td className={`sticky left-0 z-[5] w-10 border-b border-line px-3 py-2 ${stickyBg}`} style={fmt.row}>
                     <input type="checkbox" className="h-4 w-4 accent-[var(--el-primary)]" checked={isSel} onChange={() => toggle(row.id)} aria-label={`Select ${String(row.values.name || 'row')}`} />
                   </td>
                   {columns.map((col, c) => {
@@ -331,7 +333,7 @@ export function RecordGrid({
                         onClick={() => setActive({ r, c })}
                         onDoubleClick={() => editable && setEditing({ r, c })}
                         onKeyDown={(e) => onCellKey(e, r, c)}
-                        className={`relative max-w-xs border-b border-line px-3 py-2 outline-none ${c === 0 ? 'sticky left-10 z-[5] bg-white' : ''} ${numeric ? 'text-right' : ''} ${
+                        className={`relative max-w-xs border-b border-line px-3 py-2 outline-none ${c === 0 ? `sm:sticky sm:left-10 sm:z-[5] ${stickyBg}` : ''} ${numeric ? 'text-right' : ''} ${
                           isActive && !isEditing ? 'ring-2 ring-inset ring-[var(--el-primary)]' : ''
                         } ${err ? 'ring-2 ring-inset ring-red-400' : ''} ${editable ? 'cursor-cell' : ''}`}
                       >
@@ -350,7 +352,7 @@ export function RecordGrid({
                             />
                           </div>
                         ) : (
-                          <span className="flex items-center gap-1.5 truncate">
+                          <span className={`flex items-center gap-1.5 truncate ${c === 0 ? 'max-w-[12rem] sm:max-w-xs' : 'max-w-xs'}`}>
                             {saving.has(key) && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted" aria-label="Saving" />}
                             {col.apiName === 'name' ? (
                               <Link href={`${recordHref}/${row.id}`} className="truncate font-medium text-el hover:underline" style={fmt.cells.name ? { color: 'inherit' } : undefined}>
@@ -440,10 +442,17 @@ function BulkEditDialog({
   const [value, setValue] = useState<unknown>(field?.type === 'checkbox' ? false : '');
   const [pickedName, setPickedName] = useState('');
   const isLookup = field?.type === 'lookup' || field?.type === 'masterdetail';
+  const box = useRef<HTMLDivElement>(null);
+  // Move focus into the dialog so Escape and Tab work from the start; give it back on close.
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>('select, input, button')?.focus();
+    return () => back?.focus?.();
+  }, []);
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" role="dialog" aria-modal aria-labelledby="bulk-title" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-      <div className="card w-full max-w-md space-y-4 p-5 shadow-xl">
+      <div ref={box} className="card w-full max-w-md space-y-4 p-5 shadow-xl">
         <h2 id="bulk-title" className="text-lg font-semibold">
           Edit {count} selected
         </h2>
@@ -468,7 +477,9 @@ function BulkEditDialog({
         </label>
         {field && (
           <div>
-            <span className="mb-1 block text-xs font-medium">New value</span>
+            <span id="bulk-new-value" className="mb-1 block text-xs font-medium">
+              New value
+            </span>
             {isLookup && pickedName ? (
               <div className="field-input flex items-center justify-between">
                 <span className="truncate">{pickedName}</span>
@@ -477,7 +488,7 @@ function BulkEditDialog({
                 </button>
               </div>
             ) : (
-              <div className="relative">
+              <div className="relative" role="group" aria-labelledby="bulk-new-value">
                 <CellEditor
                   key={field.apiName}
                   field={field}

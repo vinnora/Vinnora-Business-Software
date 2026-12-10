@@ -109,7 +109,7 @@ export async function acceptQuotation(token: string, input: { name: string; sign
   if (name.length < 2 || name.length > 120) return { ok: false, error: 'Type your full name' };
   if (!input.agree) return { ok: false, error: 'Tick the box to accept the quotation and its terms' };
   const signature = input.signature && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(input.signature) && input.signature.length <= MAX_SIGNATURE ? input.signature : '';
-  if (!signature) return { ok: false, error: 'Sign in the box with your finger or mouse' };
+  if (!signature) return { ok: false, error: 'Sign in the box, or type your name.' };
   try {
     const q = await openQuote(token);
     if (!q) return { ok: false, error: 'This link is no longer valid' };

@@ -6,6 +6,9 @@ import { SecurityPolicyForm } from '@/components/setup/security-forms';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { clientIp } from '@/lib/auth/sharing';
 import { can, securityLists } from '@/lib/security/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Security Policy' };
 
 export default function SecurityPage() {
   return (

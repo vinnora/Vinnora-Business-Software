@@ -1,9 +1,10 @@
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import { APP_CATALOG, isAppKey } from '@/lib/app-catalog';
 import { after } from 'next/server';
 import { Suspense } from 'react';
-import { Settings } from 'lucide-react';
+import { Search, Settings } from 'lucide-react';
 import { ElementIcon } from '@/components/icons';
 import { UserMenu } from '@/components/user-menu';
 import { MobileTabs } from '@/components/mobile/mobile-tabs';
@@ -23,7 +24,16 @@ import { objectAccess } from '@/lib/data/access';
 import { elementVars } from '@/lib/elements';
 import { financeOf } from '@/lib/finance/settings';
 import { CRM_APP } from '@/lib/metadata/standard-objects';
+import { MascotCompanion } from '@/components/mascot/companion';
 import { getApp, listApps, listObjects } from '@/lib/metadata/queries';
+
+/** The app's name, for pages without a title of their own (e.g. its home). */
+export async function generateMetadata({ params }: LayoutProps<'/app/[app]'>): Promise<Metadata> {
+  const { app } = await params;
+  const cu = await requireUser();
+  const row = await getApp(cu.org.id, app);
+  return { title: { default: row ? `${row.label} · Vinnora` : 'Vinnora', template: '%s · Vinnora' } };
+}
 
 export default function AppLayout({ children, params }: LayoutProps<'/app/[app]'>) {
   return (
@@ -85,7 +95,8 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
   const tabs = app.navItems
     .map((key) => {
       if (key === 'home') return { key, label: 'Home', href: `/app/${app.apiName}`, icon: 'home' };
-      if (key === 'reports') return { key, label: 'Reports', href: `/app/${app.apiName}/reports`, icon: 'chart' };
+      // Reports were replaced by each app's home dashboard; older apps may still list the tab.
+      if (key === 'reports') return null;
       if (key === 'statements') return objectAccess(cu, 'LedgerAccount').read ? { key, label: 'Statements', href: `/app/${app.apiName}/statements`, icon: 'book-text' } : null;
       if (key === 'scan') return objectAccess(cu, 'VendorBill').create && objectAccess(cu, 'CapturedDocument').read ? { key, label: 'Scan Bills', href: `/app/${app.apiName}/scan`, icon: 'scan' } : null;
       if (key === 'expenses') return objectAccess(cu, 'Expense').read ? { key, label: 'Expense Review', href: `/app/${app.apiName}/expenses`, icon: 'list-checks' } : null;
@@ -153,6 +164,10 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
               <GlobalSearch app={app.apiName} />
             </div>
             <div className="ml-auto flex items-center gap-1.5 md:ml-0">
+              {/* Phones have no room for the search box: an icon to the search page instead. */}
+              <Link href={`/app/${app.apiName}/search`} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/15 md:hidden" title="Search" aria-label="Search">
+                <Search className="h-5 w-5" />
+              </Link>
               {cu.org.parentOrgId && <SandboxBadge name={cu.org.sandboxName ?? ''} canDeploy={hasSystemPermission(cu, 'customizeApplication')} />}
               {objectAccess(cu, 'Timesheet').create && <HeaderTimer running={timer ? { since: String(timer.data.timerStartedAt ?? ''), label: String(timer.data.description || timer.name) } : null} />}
               {reminders && <ReminderBell items={reminders.items} total={reminders.total} appHref={`/app/${app.apiName}`} />}
@@ -176,6 +191,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
       </main>
       {/* The phone tab bar is for field sales: today's follow-ups, quick add, share a quote. */}
       {app.apiName === CRM_APP && <MobileTabs base={`/app/${app.apiName}`} />}
+      <MascotCompanion raised={app.apiName === CRM_APP} />
     </div>
   );
 }

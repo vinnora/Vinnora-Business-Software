@@ -6,6 +6,7 @@ import { UserMenu } from '@/components/user-menu';
 import { APP_CATALOG, isAppKey } from '@/lib/app-catalog';
 import { billingLocked, canOpenApp, requireUser } from '@/lib/auth/current';
 import { elementOf } from '@/lib/elements';
+import { CompanyBrand } from '@/components/shell/company-brand';
 import { listApps } from '@/lib/metadata/queries';
 
 /** App Launcher: the apps this user can open. With only one, the home address opens it straight away. */
@@ -29,13 +30,7 @@ async function Launcher() {
     <>
       <header className="bg-slate-950 text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
-          <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/10 font-bold">V</span>
-            <div>
-              <div className="text-[11px] uppercase tracking-[0.25em] text-white/50">Vinnora</div>
-              <div className="-mt-0.5 text-sm font-semibold">{cu.org.name}</div>
-            </div>
-          </div>
+          <CompanyBrand name={cu.org.name} logo={cu.org.settings?.logo} />
           <UserMenu name={cu.user.name} email={cu.user.email} />
         </div>
       </header>

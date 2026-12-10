@@ -5,13 +5,13 @@ export default function OnboardingLayout({ children }: LayoutProps<'/'>) {
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="border-b border-line bg-white">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
-          <Link href="/pricing" className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-slate-900 font-bold text-white">V</span>
-            <span className="text-lg font-semibold tracking-tight">Vinnora</span>
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+          <Link href="/pricing" className="flex shrink-0 items-center" aria-label="Vinnora: apps and pricing">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/vinnora-logo.svg" alt="Vinnora" width={124} height={32} className="h-7 w-auto sm:h-8" />
           </Link>
-          <nav className="flex items-center gap-5 text-sm">
-            <Link href="/pricing" className="text-gray-700 hover:text-gray-900">
+          <nav className="flex items-center gap-3 whitespace-nowrap text-sm sm:gap-5">
+            <Link href="/pricing" className="hidden text-gray-700 hover:text-gray-900 sm:inline">
               Pricing
             </Link>
             <Link href="/login" className="text-gray-700 hover:text-gray-900">
@@ -23,7 +23,7 @@ export default function OnboardingLayout({ children }: LayoutProps<'/'>) {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-6 py-10">{children}</main>
+      <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6">{children}</main>
     </div>
   );
 }

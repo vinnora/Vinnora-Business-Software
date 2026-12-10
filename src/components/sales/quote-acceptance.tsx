@@ -13,11 +13,18 @@ export interface ExtraLine {
   added: boolean;
 }
 
-/** Signature pad: draw with a finger, pen or mouse. Gives a PNG data URL, or '' when blank. */
+/** Handwriting-like fonts for a typed signature, with fallbacks. */
+const SIGN_FONT = "italic 34px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', 'Apple Chancery', cursive, Georgia, serif";
+
+/**
+ * Signature pad: draw with a finger, pen or mouse, or type your name instead (written onto the same
+ * canvas in a handwriting font). Gives a PNG data URL, or '' when blank.
+ */
 export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const drawn = useRef(false);
+  const [typed, setTyped] = useState('');
 
   useEffect(() => {
     const c = ref.current;
@@ -39,13 +46,47 @@ export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
 
+  const wipe = () => {
+    const c = ref.current;
+    c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+    drawn.current = false;
+  };
+
+  // Write the typed name across the box, shrinking the font so it fits.
+  const typeName = (text: string) => {
+    setTyped(text);
+    wipe();
+    const c = ref.current;
+    const ctx = c?.getContext('2d');
+    const name = text.trim();
+    if (!c || !ctx || !name) return onChange('');
+    const w = c.offsetWidth;
+    ctx.save();
+    ctx.fillStyle = '#111827';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = SIGN_FONT;
+    const width = ctx.measureText(name).width;
+    if (width > w - 24) ctx.font = SIGN_FONT.replace('34px', `${Math.max(12, Math.floor((34 * (w - 24)) / width))}px`);
+    ctx.fillText(name, w / 2, c.offsetHeight / 2);
+    ctx.restore();
+    drawn.current = true;
+    onChange(c.toDataURL('image/png'));
+  };
+
   return (
     <div>
       <canvas
         ref={ref}
+        role="img"
         className="h-36 w-full touch-none rounded-lg border border-dashed border-gray-400 bg-white"
-        aria-label="Signature pad: draw your signature"
+        aria-label={typed.trim() ? `Signature box showing your typed name: ${typed.trim()}` : 'Signature box: draw your signature here, or type your name below'}
         onPointerDown={(e) => {
+          // Drawing replaces a typed name.
+          if (typed) {
+            setTyped('');
+            wipe();
+          }
           drawing.current = true;
           e.currentTarget.setPointerCapture(e.pointerId);
           const ctx = e.currentTarget.getContext('2d');
@@ -66,18 +107,23 @@ export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void
           if (drawn.current) onChange(e.currentTarget.toDataURL('image/png'));
         }}
       />
-      <button
-        type="button"
-        className="mt-1 text-xs text-gray-600 underline"
-        onClick={() => {
-          const c = ref.current;
-          c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
-          drawn.current = false;
-          onChange('');
-        }}
-      >
-        Clear signature
-      </button>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-1 text-xs text-gray-600">
+          Or type your name instead
+          <input className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900" value={typed} onChange={(e) => typeName(e.target.value)} autoComplete="name" placeholder="Your full name" />
+        </label>
+        <button
+          type="button"
+          className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          onClick={() => {
+            wipe();
+            setTyped('');
+            onChange('');
+          }}
+        >
+          Clear signature
+        </button>
+      </div>
     </div>
   );
 }

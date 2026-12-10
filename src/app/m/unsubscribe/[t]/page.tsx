@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { saveSubscriptions } from '@/lib/marketing/public-actions';
 import { unsubscribeInfo } from '@/lib/marketing/tracking';
 import { adminContext } from '@/lib/finance/system';
+import { SubmitButton } from '@/components/marketing/submit-button';
 
 export const metadata: Metadata = { title: 'Email preferences', robots: { index: false, follow: false } };
 
@@ -52,6 +53,7 @@ async function Body({ params, searchParams }: PageProps<'/m/unsubscribe/[t]'>) {
       </div>
       {info.lists.length > 0 && (
         <fieldset className="space-y-2">
+          <legend className="sr-only">Lists to stay on</legend>
           {info.lists.map((l) => (
             <label key={l.id} className="flex items-start gap-2 text-sm">
               <input type="checkbox" name="keep" value={l.id} defaultChecked={l.subscribed} className="mt-0.5" />
@@ -70,7 +72,7 @@ async function Body({ params, searchParams }: PageProps<'/m/unsubscribe/[t]'>) {
         <span className="text-slate-600">Why are you leaving? (optional)</span>
         <input name="reason" maxLength={250} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
       </label>
-      <button className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Save</button>
+      <SubmitButton className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60">Save</SubmitButton>
     </form>
   );
 }

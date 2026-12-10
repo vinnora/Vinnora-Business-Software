@@ -6,6 +6,9 @@ import { requireUser } from '@/lib/auth/current';
 import { buildForecast, FORECAST_SERIES } from '@/lib/crm/forecast';
 import { objectAccess } from '@/lib/data/access';
 import { formatINR } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Forecast' };
 
 export default function ForecastPage(props: PageProps<'/app/[app]/forecast'>) {
   return (

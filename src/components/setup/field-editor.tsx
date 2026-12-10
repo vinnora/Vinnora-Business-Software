@@ -389,8 +389,8 @@ function PicklistSettings({ s, set, p, type }: { s: FieldSettings; set: (x: Part
       <ul className="space-y-1.5">
         {values.map((v, i) => (
           <li key={i} className="flex flex-wrap items-center gap-2">
-            <input className="field-input max-w-xs" value={v.value} placeholder="Value" onChange={(e) => update(i, { value: e.target.value })} />
-            <input type="color" className="h-9 w-9 cursor-pointer rounded border border-line" value={v.color || '#94a3b8'} onChange={(e) => update(i, { color: e.target.value })} title="Colour" />
+            <input className="field-input max-w-xs" value={v.value} placeholder="Value" aria-label={`Value ${i + 1}`} onChange={(e) => update(i, { value: e.target.value })} />
+            <input type="color" className="h-9 w-9 cursor-pointer rounded border border-line" value={v.color || '#94a3b8'} onChange={(e) => update(i, { color: e.target.value })} title="Colour" aria-label={`Colour of ${v.value || `value ${i + 1}`}`} />
             {type === 'picklist' && (
               <label className="inline-flex items-center gap-1 text-xs">
                 <input type="radio" name="default" checked={Boolean(v.isDefault)} onChange={() => update(i, { isDefault: true })} /> Default
@@ -415,7 +415,7 @@ function PicklistSettings({ s, set, p, type }: { s: FieldSettings; set: (x: Part
         <button type="button" className="btn-secondary" onClick={() => set({ values: [...values, { value: '' }] })}>
           + Add value
         </button>
-        <textarea className="field-input max-w-sm" rows={1} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder="Or paste many, one per line" />
+        <textarea className="field-input max-w-sm" rows={1} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder="Or paste many, one per line" aria-label="Paste many values, one per line" />
         {bulk.trim() && (
           <button
             type="button"
@@ -439,7 +439,7 @@ function PicklistSettings({ s, set, p, type }: { s: FieldSettings; set: (x: Part
         <div className="border-t border-line pt-4">
           <h3 className="font-semibold">Dependent dropdown</h3>
           <p className="mb-2 text-xs text-muted">Limit this dropdown&apos;s values by the value of another field, e.g. City by State.</p>
-          <select className="field-input max-w-xs" value={s.controllingField || ''} onChange={(e) => set({ controllingField: e.target.value || undefined, dependencies: {} })}>
+          <select className="field-input max-w-xs" value={s.controllingField || ''} onChange={(e) => set({ controllingField: e.target.value || undefined, dependencies: {} })} aria-label="Controlling field">
             <option value="">Not dependent</option>
             {controllers.map((f) => (
               <option key={f.apiName} value={f.apiName}>
@@ -634,14 +634,14 @@ function RollupSettings({ s, set, p, editing }: { s: FieldSettings; set: (x: Par
           <h3 className="mb-2 text-sm font-semibold">Only include child records where</h3>
           {filters.map((f, i) => (
             <div key={i} className="mb-2 flex flex-wrap gap-2">
-              <select className="field-input max-w-[12rem]" value={f.field} onChange={(e) => upd({ filters: filters.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)) })}>
+              <select className="field-input max-w-[12rem]" value={f.field} onChange={(e) => upd({ filters: filters.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)) })} aria-label={`Condition ${i + 1}: field`}>
                 {child.fields.map((cf) => (
                   <option key={cf.apiName} value={cf.apiName}>
                     {cf.label}
                   </option>
                 ))}
               </select>
-              <select className="field-input max-w-[10rem]" value={f.operator} onChange={(e) => upd({ filters: filters.map((x, j) => (j === i ? { ...x, operator: e.target.value as FilterCondition['operator'] } : x)) })}>
+              <select className="field-input max-w-[10rem]" value={f.operator} onChange={(e) => upd({ filters: filters.map((x, j) => (j === i ? { ...x, operator: e.target.value as FilterCondition['operator'] } : x)) })} aria-label={`Condition ${i + 1}: operator`}>
                 {OPS.map((o) => (
                   <option key={o.v} value={o.v}>
                     {o.l}
@@ -649,7 +649,7 @@ function RollupSettings({ s, set, p, editing }: { s: FieldSettings; set: (x: Par
                 ))}
               </select>
               {!['isBlank', 'isNotBlank'].includes(f.operator) && (
-                <input className="field-input max-w-[12rem]" value={f.value || ''} onChange={(e) => upd({ filters: filters.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })} />
+                <input className="field-input max-w-[12rem]" value={f.value || ''} onChange={(e) => upd({ filters: filters.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })} aria-label={`Condition ${i + 1}: value`} />
               )}
               <button type="button" className="btn-ghost !text-red-600" onClick={() => upd({ filters: filters.filter((_, j) => j !== i) })}>
                 Remove

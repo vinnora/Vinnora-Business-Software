@@ -8,6 +8,9 @@ import { activeDuplicateRules, scanDuplicates } from '@/lib/data/duplicates';
 import { MAX_MERGE } from '@/lib/data/merge';
 import { formatDateTimeIN } from '@/lib/india';
 import { describeObject } from '@/lib/metadata/describe';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/app/[app]/[object]/duplicates'>) => objectTitle(params, (o) => `Duplicate ${o.pluralLabel}`);
 
 export default function DuplicatesPage(props: PageProps<'/app/[app]/[object]/duplicates'>) {
   return (

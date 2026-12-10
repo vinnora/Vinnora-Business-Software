@@ -178,7 +178,7 @@ export function ObjectForm({ initial, apps, preselectApp }: { initial?: ObjectFo
             Deletes the object, its fields, layouts, rules and <strong>all of its records</strong>. This cannot be undone. Type <span className="font-mono">{v.apiName}</span> to confirm.
           </p>
           <div className="mt-3 flex gap-2">
-            <input className="field-input max-w-xs font-mono" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={v.apiName} />
+            <input className="field-input max-w-xs font-mono" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={v.apiName} aria-label={`Type ${v.apiName} to confirm`} />
             <button className="btn-danger" disabled={confirm !== v.apiName || pending} onClick={remove}>
               Delete Object
             </button>

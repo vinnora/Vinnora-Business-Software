@@ -18,6 +18,9 @@ import { claimTotals, managesExpenses, receiptFiles, type ReceiptFile } from '@/
 import { employeeOf } from '@/lib/finance/rules';
 import { isId, rawRecords, str, type RawRecord } from '@/lib/finance/system';
 import { formatDateIN, formatINR } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Expense Review' };
 
 export default function ExpensesPage(props: PageProps<'/app/[app]/expenses'>) {
   return (

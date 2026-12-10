@@ -8,6 +8,9 @@ import { canMarket, mkt } from '@/lib/marketing/common';
 import { parseBlocks } from '@/lib/marketing/email-design';
 import { saveEmailDesign, testCampaign } from '@/lib/marketing/actions';
 import { EmailDesigner } from '@/components/marketing/controls';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Email Designer' };
 
 /** The drag-and-drop email designer of an email campaign. */
 export default function DesignerPage(props: PageProps<'/app/[app]/designer/[id]'>) {
@@ -35,7 +38,7 @@ async function Designer({ params }: PageProps<'/app/[app]/designer/[id]'>) {
             </Link>{' '}
             · {str(c.data.status)}
           </p>
-          <h1 className="text-2xl font-semibold">Email designer</h1>
+          <h1 className="text-2xl font-semibold">Email Designer</h1>
         </div>
         {!editable && <p className="text-sm text-amber-700">Sent emails can’t be changed: copy the campaign to reuse the design.</p>}
       </div>

@@ -18,13 +18,13 @@ const NOTICES: Record<string, { tone: 'ok' | 'error'; text: string }> = {
 
 export default function LoginPage(props: PageProps<'/login'>) {
   return (
-    <>
+    <div className="sm:pt-16">
       <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
       <p className="mt-1 text-sm text-muted">Sign in to your Vinnora workspace.</p>
       <Suspense>
         <LoginFormWithNext searchParams={props.searchParams} />
       </Suspense>
-    </>
+    </div>
   );
 }
 

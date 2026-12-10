@@ -71,9 +71,9 @@ export function FieldValue({
     }
     case 'url':
       return (
-        <a href={String(value)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-el hover:underline">
-          {String(value).replace(/^https?:\/\//, '')}
-          <ExternalLink className="h-3 w-3" />
+        <a href={String(value)} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 max-w-full items-center gap-1 text-el hover:underline">
+          <span className="min-w-0 break-all">{String(value).replace(/^https?:\/\//, '')}</span>
+          <ExternalLink className="h-3 w-3 shrink-0" />
         </a>
       );
     case 'picklist': {

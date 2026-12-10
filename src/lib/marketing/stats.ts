@@ -243,7 +243,7 @@ export async function campaignsCsv(orgId: string, object: CampaignObject) {
   const camps = await rawRecords(orgId, object, undefined, 20000);
   const d = await deliveryBy(orgId, object);
   const res = await campaignOutcomes(orgId);
-  const head = ['Campaign', 'Status', 'Sent At', 'Sent', 'Delivered', 'Opened', 'Clicked', 'Replied', 'Bounced', 'Failed', 'Delivery %', 'Open %', 'Click %', 'Bounce %', 'Leads', 'Deals', 'Orders', 'Order Value', 'Invoiced'];
+  const head = ['Campaign', 'Status', 'Sent At', 'Sent', 'Delivered', 'Opened', 'Clicked', 'Replied', 'Bounced', 'Failed', 'Delivery %', 'Open %', 'Click %', 'Bounce %', 'Enquiries', 'Deals', 'Orders', 'Order Value', 'Invoiced'];
   const rows = camps.map((c) => {
     const x = d.get(c.id) ?? sumDelivery([]);
     const r = rates(x);

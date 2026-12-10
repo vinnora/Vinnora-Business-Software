@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { INLINE_EDIT_TYPES } from '@/lib/metadata/field-types';
+import { Popover } from '@/components/ui/popover';
 
 export interface EditableField {
   apiName: string;
@@ -234,6 +235,7 @@ export function LookupPicker({
   const [loading, setLoading] = useState(true);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     input.current?.focus();
@@ -260,7 +262,7 @@ export function LookupPicker({
   }, [q, f.settings.referenceTo]);
 
   return (
-    <div className="relative">
+    <div className="relative" ref={box}>
       <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
       <input
         ref={input}
@@ -288,7 +290,9 @@ export function LookupPicker({
           }
         }}
       />
-      <ul id={`lk-cell-${f.apiName}`} className="absolute z-30 mt-1 max-h-64 w-72 overflow-auto rounded-md border border-line bg-white py-1 shadow-lg" role="listbox">
+      {/* Drawn on top of the page so the grid's scroll box doesn't clip it. */}
+      <Popover open onClose={onCancel} anchor={box} role="none" manageFocus={false} dismiss={false} className="max-h-64 w-72 max-w-[92vw] py-1">
+      <ul id={`lk-cell-${f.apiName}`} role="listbox" aria-label={f.label}>
         {allowClear && initialName && (
           <li>
             <button type="button" className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-sm text-red-600 hover:bg-red-50" onMouseDown={(e) => e.preventDefault()} onClick={() => onPick('', '')}>
@@ -312,6 +316,7 @@ export function LookupPicker({
           </li>
         ))}
       </ul>
+      </Popover>
     </div>
   );
 }

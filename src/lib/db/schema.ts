@@ -796,6 +796,8 @@ export interface SecurityPolicy {
 }
 
 export interface OrgSettings {
+  /** The company's logo (Company Details): a small PNG, JPEG or WebP data URL, shown in the app launcher. */
+  logo?: string | null;
   /** Version of the standard metadata the workspace has (src/lib/metadata/upgrade.ts). */
   metadataVersion?: number;
   /** Passwords, sessions and sign-in IPs (Settings → Security). */

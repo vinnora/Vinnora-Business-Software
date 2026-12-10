@@ -7,11 +7,11 @@
  */
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { SignaturePad } from '@/components/sales/quote-acceptance';
-import { STATES } from '@/lib/india';
+import { STATES, formatINR } from '@/lib/india';
 import { applyForJob, bookMyInterview, declineOffer, giveFeedback, kioskCheck, previewOffer, signDocument, signOffer, submitWelcome } from '@/lib/hr/public-actions';
 
 type Msg = { ok: boolean; text: string } | null;
-const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const inr = (n: number) => formatINR(n);
 
 function Done({ text }: { text: string }) {
   return (
@@ -269,7 +269,8 @@ export function OfferConfigurator({ token, cars, initial, ctc }: { token: string
             className="btn-secondary"
             disabled={pending}
             onClick={() => {
-              const why = window.prompt('Sorry to hear that. Would you tell us why? (optional)') ?? '';
+              const why = window.prompt('Sorry to hear that. Would you tell us why? (optional)');
+              if (why === null) return;
               start(async () => {
                 const r = await declineOffer(token, why);
                 setMsg(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error });
@@ -329,7 +330,7 @@ export function KioskPad({ token, orgName }: { token: string; orgName: string })
             </button>
           ))}
           <button className="btn-primary min-h-14 text-lg" disabled={pending}>
-            {pending ? '…' : 'OK'}
+            {pending ? 'Checking…' : 'OK'}
           </button>
         </div>
       </form>
@@ -384,12 +385,13 @@ export function FeedbackForm({ token, questions }: { token: string; questions: s
           type="button"
           className="btn-secondary"
           disabled={pending}
-          onClick={() =>
+          onClick={() => {
+            if (!window.confirm(Object.values(answers).some((a) => a.trim()) ? 'Skip this feedback? What you have typed will not be sent.' : 'Skip this feedback?')) return;
             start(async () => {
               const r = await giveFeedback(token, { answers: {}, decline: true });
               setMsg(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error });
-            })
-          }
+            });
+          }}
         >
           I’d rather not
         </button>

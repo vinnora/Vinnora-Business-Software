@@ -6,6 +6,9 @@ import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { inboundPath } from '@/lib/finance/capture/inbound';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Sales Settings' };
 
 export default function SalesSettingsPage() {
   return (

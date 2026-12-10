@@ -10,6 +10,9 @@ import { appSubscribed } from '@/lib/pricing';
 import { DOC_PLURAL, DOC_TEMPLATE_APP, draftFromSample, type DocDraft } from '@/lib/templates/documents';
 import { currentSetupApp } from '@/lib/setup/current-app';
 import { companyDetails } from '@/lib/templates/page-data';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/templates/document'>) => objectTitle(params, (o) => `${o.label} Template`, 'Template');
 
 export default function DocumentTemplatePage(props: PageProps<'/setup/objects/[object]/templates/document'>) {
   return (

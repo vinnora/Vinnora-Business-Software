@@ -5,6 +5,9 @@ import { ChevronLeft } from 'lucide-react';
 import { ResetPasswordForm, UserForm } from '@/components/setup/security-forms';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'User' };
 
 export default function UserPage(props: PageProps<'/setup/users/[id]'>) {
   return (

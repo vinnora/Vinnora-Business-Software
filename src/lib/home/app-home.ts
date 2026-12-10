@@ -90,7 +90,47 @@ const vs = (now: number, before: number, what = 'last month') => {
 
 function ctx(cu: CU) {
   const today = dateFromToday(cu.org.timezone, 0);
-  return { today, month: monthOf(today), in7: dateFromToday(cu.org.timezone, 7), in30: dateFromToday(cu.org.timezone, 30), ago30: dateFromToday(cu.org.timezone, -30), ago90: dateFromToday(cu.org.timezone, -90) };
+  return {
+    today,
+    month: monthOf(today),
+    in7: dateFromToday(cu.org.timezone, 7),
+    in30: dateFromToday(cu.org.timezone, 30),
+    ago30: dateFromToday(cu.org.timezone, -30),
+    ago60: dateFromToday(cu.org.timezone, -60),
+    ago90: dateFromToday(cu.org.timezone, -90),
+    ago365: dateFromToday(cu.org.timezone, -365),
+  };
+}
+
+/** Records grouped by a label, with their count and a summed amount, largest first. */
+function breakdown<T>(list: T[], label: (x: T) => string, amount: (x: T) => number = () => 0) {
+  const g = new Map<string, { n: number; sum: number }>();
+  for (const x of list) {
+    const k = label(x) || 'Not set';
+    const cur = g.get(k) ?? { n: 0, sum: 0 };
+    cur.n += 1;
+    cur.sum += amount(x);
+    g.set(k, cur);
+  }
+  return [...g].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.sum - a.sum || b.n - a.n);
+}
+const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
+/** First day of the Indian financial year (1 April) that a date falls in. */
+const fyStart = (d: string) => (Number(d.slice(5, 7)) >= 4 ? `${d.slice(0, 4)}-04-01` : `${Number(d.slice(0, 4)) - 1}-04-01`);
+
+/** Where this month's enquiries came from. */
+function sourceList(enquiries: RecordView[], month: string, base: string): HomeList {
+  const now = enquiries.filter((e) => monthOf(day(e.values.createdAt)) === month);
+  return {
+    key: 'sources',
+    title: 'Where enquiries come from this month',
+    icon: 'trend',
+    href: `${base}/Enquiry`,
+    empty: 'No enquiries yet this month.',
+    rows: breakdown(now, (e) => str(e.values.source))
+      .slice(0, 6)
+      .map((s) => ({ id: s.name, href: `${base}/Enquiry`, name: s.name, right: `${s.n} · ${pct(s.n, now.length)}` })),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -124,6 +164,79 @@ export async function salesTrend(cu: CU): Promise<HomeTrend | null> {
   return { title: 'Won revenue and forecast', note: 'Forecast: open deals by close date, weighted by their probability.', kind: 'currency', points };
 }
 
+/**
+ * The sales and service numbers a team would otherwise build reports for: win rate, deal size,
+ * pipeline by stage, top sellers, service levels and customer ratings. `inApp` keeps each to the
+ * apps that show its records.
+ */
+export async function crmExtras(cu: CU, base: string, inApp: (k: string) => boolean): Promise<{ metrics: HomeMetric[]; lists: HomeList[] }> {
+  const t = ctx(cu);
+  const [deals, tickets, enquiries] = await Promise.all([inApp('Deal') ? all(cu, 'Deal') : null, inApp('Ticket') ? all(cu, 'Ticket') : null, inApp('Enquiry') ? all(cu, 'Enquiry') : null]);
+  const metrics: HomeMetric[] = [];
+  const lists: HomeList[] = [];
+
+  if (deals) {
+    const closed90 = deals.filter((d) => isClosedStage(d.values.stage) && day(d.values.closeDate) >= t.ago90 && day(d.values.closeDate) <= t.today);
+    const won90 = closed90.filter((d) => isWonStage(d.values.stage));
+    metrics.push({ key: 'winrate', label: 'Win rate, 90 days', value: pct(won90.length, closed90.length), sub: `${won90.length} won of ${closed90.length} closed`, href: `${base}/Deal` });
+    const wonValue = won90.reduce((a, d) => a + num(d.values.amount), 0);
+    metrics.push({ key: 'size', label: 'Average deal won, 90 days', value: won90.length ? formatINRShort(wonValue / won90.length) : '—', sub: `${formatINRShort(wonValue)} won in all`, href: `${base}/Deal` });
+
+    const open = deals.filter((d) => !isClosedStage(d.values.stage));
+    const stages = breakdown(open, (d) => str(d.values.stage), (d) => num(d.values.amount)).sort((a, b) => (STAGE_PROBABILITY[a.name] ?? 50) - (STAGE_PROBABILITY[b.name] ?? 50));
+    lists.push({
+      key: 'stages',
+      title: 'Pipeline by stage',
+      icon: 'trend',
+      href: `${base}/Deal`,
+      empty: 'No open deals.',
+      rows: stages.map((s) => ({ id: s.name, href: `${base}/Deal`, name: s.name, detail: plural(s.n, 'deal'), right: formatINRShort(s.sum) })),
+    });
+    const wonMonth = deals.filter((d) => isWonStage(d.values.stage) && monthOf(day(d.values.closeDate)) === t.month);
+    lists.push({
+      key: 'sellers',
+      title: 'Top sellers this month',
+      icon: 'users',
+      href: `${base}/Deal`,
+      empty: 'No deals won yet this month.',
+      rows: breakdown(wonMonth, (d) => d.refNames.ownerId ?? 'Unassigned', (d) => num(d.values.amount))
+        .slice(0, 6)
+        .map((s) => ({ id: s.name, href: `${base}/Deal`, name: s.name, detail: plural(s.n, 'deal'), right: formatINRShort(s.sum) })),
+    });
+  }
+  if (tickets) {
+    const resolved = tickets.filter((x) => day(x.values.resolvedAt) >= t.ago30 && day(x.values.createdAt));
+    const hours = resolved.map((x) => (new Date(str(x.values.resolvedAt)).getTime() - new Date(str(x.values.createdAt)).getTime()) / 3_600_000).filter((h) => h >= 0);
+    const avg = hours.length ? hours.reduce((a, h) => a + h, 0) / hours.length : 0;
+    const inSla = resolved.filter((x) => x.values.slaBreached !== true).length;
+    metrics.push({
+      key: 'resolved',
+      label: 'Tickets resolved, 30 days',
+      value: String(resolved.length),
+      sub: resolved.length ? `${avg >= 48 ? `${Math.round(avg / 24)} days` : `${Math.round(avg)} h`} average · ${pct(inSla, resolved.length)} within SLA` : 'None resolved',
+      alert: resolved.length > 0 && inSla / resolved.length < 0.8,
+      href: `${base}/Ticket`,
+    });
+    const rated = tickets.filter((x) => x.values.satisfaction && day(x.values.resolvedAt || x.values.updatedAt) >= t.ago90).map((x) => num(str(x.values.satisfaction).slice(0, 1)));
+    if (rated.length) {
+      const score = rated.reduce((a, r) => a + r, 0) / rated.length;
+      metrics.push({ key: 'csat', label: 'Customer rating, 90 days', value: `${score.toFixed(1)} / 5`, sub: `${plural(rated.length, 'rating')} · ${pct(rated.filter((r) => r >= 4).length, rated.length)} happy`, alert: score < 3.5, href: `${base}/Ticket` });
+    }
+    const open = tickets.filter((x) => !['Resolved', 'Closed'].includes(str(x.values.status)));
+    lists.push({
+      key: 'reasons',
+      title: 'Open tickets by reason',
+      icon: 'alert',
+      href: `${base}/Ticket`,
+      empty: 'No open tickets.',
+      total: open.length,
+      rows: breakdown(open, (x) => str(x.values.reason) || str(x.values.ticketType)).slice(0, 6).map((s) => ({ id: s.name, href: `${base}/Ticket`, name: s.name, right: `${s.n} · ${pct(s.n, open.length)}` })),
+    });
+  }
+  if (enquiries) lists.push(sourceList(enquiries, t.month, base));
+  return { metrics, lists };
+}
+
 /* ------------------------------------------------------------------ */
 /* Finance                                                             */
 /* ------------------------------------------------------------------ */
@@ -136,7 +249,7 @@ const MONTHS_PER: Record<string, number> = { Monthly: 1, Quarterly: 3, 'Half-Yea
 
 export async function financeHome(cu: CU, base: string): Promise<AppHomeData> {
   const t = ctx(cu);
-  const [invoices, bills, payments, subs, claims] = await Promise.all([all(cu, 'Invoice'), all(cu, 'VendorBill'), all(cu, 'Payment'), all(cu, 'Subscription'), all(cu, 'ExpenseClaim')]);
+  const [invoices, bills, payments, subs, claims, expenses] = await Promise.all([all(cu, 'Invoice'), all(cu, 'VendorBill'), all(cu, 'Payment'), all(cu, 'Subscription'), all(cu, 'ExpenseClaim'), all(cu, 'Expense')]);
   const metrics: HomeMetric[] = [];
   const lists: HomeList[] = [];
   let cashIn = 0;
@@ -217,6 +330,78 @@ export async function financeHome(cu: CU, base: string): Promise<AppHomeData> {
       });
   }
 
+  // This month's books: GST to pay and what the business earned before tax.
+  const BOOKED_BILL = (b: RecordView) => !['Draft', 'Cancelled', 'Rejected'].includes(str(b.values.status));
+  const billsMonth = (bills ?? []).filter((b) => BOOKED_BILL(b) && monthOf(day(b.values.billDate)) === t.month);
+  const invMonth = (invoices ?? []).filter((i) => ISSUED_INVOICE(i) && monthOf(day(i.values.invoiceDate)) === t.month);
+  const expMonth = (expenses ?? []).filter((e) => monthOf(day(e.values.expenseDate)) === t.month);
+  if (invoices) {
+    const gstOut = invMonth.reduce((a, i) => a + num(i.values.totalTax), 0);
+    const gstIn = billsMonth.filter((b) => b.values.itcEligible !== false && b.values.reverseCharge !== true).reduce((a, b) => a + num(b.values.gstAmount), 0) + expMonth.reduce((a, e) => a + (e.values.vendorGstin ? num(e.values.gstAmount) : 0), 0);
+    const net = gstOut - gstIn;
+    metrics.push({ key: 'gst', label: 'GST payable this month', value: net < 0 ? `${formatINRShort(-net)} credit` : formatINRShort(net), sub: `${formatINRShort(gstOut)} collected · ${formatINRShort(gstIn)} input credit`, href: `${base}/Invoice` });
+    const sales = invMonth.reduce((a, i) => a + num(i.values.subtotal), 0);
+    const costs = billsMonth.reduce((a, b) => a + num(b.values.taxableAmount), 0) + expMonth.reduce((a, e) => a + num(e.values.amount) - num(e.values.gstAmount), 0);
+    metrics.push({ key: 'earned', label: 'Earned this month', value: `${sales - costs < 0 ? '−' : ''}${formatINRShort(Math.abs(sales - costs))}`, sub: `${formatINRShort(sales)} sales − ${formatINRShort(costs)} bills & expenses, before tax`, alert: sales - costs < 0, href: `${base}/statements` });
+
+    // Unpaid invoices by how late they are.
+    const open = invoices.filter(OPEN_INVOICE);
+    const late = (i: RecordView) => {
+      const d = day(i.values.dueDate);
+      return d && d < t.today ? Math.floor((Date.parse(t.today) - Date.parse(d)) / 86_400_000) : 0;
+    };
+    const buckets: [string, (n: number) => boolean][] = [
+      ['Not yet due', (n) => n === 0],
+      ['1–30 days late', (n) => n >= 1 && n <= 30],
+      ['31–60 days late', (n) => n > 30 && n <= 60],
+      ['61–90 days late', (n) => n > 60 && n <= 90],
+      ['Over 90 days late', (n) => n > 90],
+    ];
+    lists.push({
+      key: 'ageing',
+      title: 'Receivables ageing',
+      icon: 'clock',
+      href: `${base}/Invoice`,
+      empty: 'Nothing to collect.',
+      rows: open.length
+        ? buckets.map(([name, test], ix) => {
+            const inB = open.filter((i) => test(late(i)));
+            return { id: name, href: `${base}/Invoice`, name, detail: plural(inB.length, 'invoice'), right: formatINRShort(inB.reduce((a, i) => a + num(i.values.balanceDue), 0)), late: ix >= 2 && inB.length > 0 };
+          })
+        : [],
+    });
+    const fy = fyStart(t.today);
+    const fyInv = invoices.filter((i) => ISSUED_INVOICE(i) && day(i.values.invoiceDate) >= fy);
+    const fyTotal = fyInv.reduce((a, i) => a + num(i.values.grandTotal), 0);
+    lists.push({
+      key: 'customers',
+      title: `Top customers, FY ${fy.slice(0, 4)}–${String(Number(fy.slice(0, 4)) + 1).slice(2)}`,
+      icon: 'users',
+      href: `${base}/Invoice`,
+      empty: 'No invoices this financial year.',
+      rows: breakdown(fyInv, (i) => i.refNames.customer ?? '', (i) => num(i.values.grandTotal))
+        .slice(0, 6)
+        .map((c) => ({ id: c.name, href: `${base}/Invoice`, name: c.name, detail: `${plural(c.n, 'invoice')} · ${pct(c.sum, fyTotal)} of sales`, right: formatINRShort(c.sum) })),
+    });
+  }
+  if (bills || expenses) {
+    const spend = [
+      ...(bills ?? []).filter((b) => BOOKED_BILL(b) && day(b.values.billDate) >= t.ago90).map((b) => ({ head: b.refNames.expenseHead ?? str(b.values.expenseHead), amount: num(b.values.taxableAmount) })),
+      ...(expenses ?? []).filter((e) => day(e.values.expenseDate) >= t.ago90).map((e) => ({ head: e.refNames.category ?? str(e.values.category), amount: num(e.values.amount) - num(e.values.gstAmount) })),
+    ];
+    const total = spend.reduce((a, s) => a + s.amount, 0);
+    lists.push({
+      key: 'spend',
+      title: 'Spending by category, 90 days',
+      icon: 'trend',
+      href: bills ? `${base}/VendorBill` : `${base}/Expense`,
+      empty: 'No bills or expenses in the last 90 days.',
+      rows: breakdown(spend, (s) => s.head, (s) => s.amount)
+        .slice(0, 6)
+        .map((s) => ({ id: s.name, href: bills ? `${base}/VendorBill` : `${base}/Expense`, name: s.name, detail: pct(s.sum, total), right: formatINRShort(s.sum) })),
+    });
+  }
+
   // Money in: received per month, then open invoices by due month (overdue ones count this month).
   let trend: HomeTrend | null = null;
   if (payments && invoices) {
@@ -252,7 +437,7 @@ const MR_OPEN = ['New', 'In Progress', 'Waiting for Parts'];
 
 export async function operationsHome(cu: CU, base: string): Promise<AppHomeData> {
   const t = ctx(cu);
-  const [products, sos, pos, wos, alerts, maint] = await Promise.all([all(cu, 'Product'), all(cu, 'SalesOrder'), all(cu, 'PurchaseOrder'), all(cu, 'WorkOrder'), all(cu, 'QualityAlert'), all(cu, 'MaintenanceRequest')]);
+  const [products, sos, pos, wos, alerts, maint, moves] = await Promise.all([all(cu, 'Product'), all(cu, 'SalesOrder'), all(cu, 'PurchaseOrder'), all(cu, 'WorkOrder'), all(cu, 'QualityAlert'), all(cu, 'MaintenanceRequest'), all(cu, 'StockMove')]);
   const metrics: HomeMetric[] = [];
   const lists: HomeList[] = [];
 
@@ -296,6 +481,18 @@ export async function operationsHome(cu: CU, base: string): Promise<AppHomeData>
   if (pos) {
     const open = pos.filter((p) => PO_OPEN.includes(str(p.values.status)));
     const late = open.filter((p) => day(p.values.expectedDate) && day(p.values.expectedDate) < t.today);
+    lists.push({
+      key: 'latepo',
+      title: 'Late purchase orders',
+      icon: 'alert',
+      href: `${base}/PurchaseOrder`,
+      empty: 'No purchases past their expected date.',
+      total: late.length,
+      rows: [...late]
+        .sort((a, b) => day(a.values.expectedDate).localeCompare(day(b.values.expectedDate)))
+        .slice(0, 6)
+        .map((p) => ({ id: p.id, href: `${base}/PurchaseOrder/${p.id}`, name: `${str(p.values.name)} · ${p.refNames.vendor ?? ''}`, detail: str(p.values.status), right: `Due ${formatDateIN(day(p.values.expectedDate))}`, late: true })),
+    });
     metrics.push({ key: 'po', label: 'Purchases on the way', value: formatINRShort(open.reduce((a, p) => a + num(p.values.grandTotal), 0)), sub: `${plural(open.length, 'order')}${late.length ? ` · ${late.length} late` : ''}`, alert: late.length > 0, href: `${base}/PurchaseOrder` });
   }
   if (wos) {
@@ -331,6 +528,27 @@ export async function operationsHome(cu: CU, base: string): Promise<AppHomeData>
       sub: stopped ? `${stopped} machine${stopped > 1 ? 's' : ''} stopped` : `${plural(openAlerts.length, 'quality alert')} · ${openMaint.length} repairs`,
       alert: stopped > 0 || openAlerts.some((a) => a.values.severity === 'Critical'),
       href: alerts ? `${base}/QualityAlert` : `${base}/MaintenanceRequest`,
+    });
+  }
+
+  if (moves) {
+    const done = moves.filter((m) => !['Cancelled', 'Draft'].includes(str(m.values.status)));
+    const shipped = (from: string, to: string) => done.filter((m) => m.values.moveType === 'Delivery' && day(m.values.moveDate) >= from && day(m.values.moveDate) < to);
+    const value = (list: RecordView[]) => list.reduce((a, m) => a + Math.abs(num(m.values.value) || num(m.values.quantity) * num(m.values.unitCost)), 0);
+    const now = shipped(t.ago30, t.in7);
+    metrics.push({ key: 'shipped', label: 'Shipped, 30 days', value: formatINRShort(value(now)), sub: vs(value(now), value(shipped(t.ago60, t.ago30)), 'the 30 days before') ?? plural(now.length, 'delivery', 'deliveries'), href: `${base}/inventory?view=moves` });
+    const scrap = done.filter((m) => m.values.moveType === 'Scrap' && day(m.values.moveDate) >= t.ago30);
+    if (scrap.length) metrics.push({ key: 'scrap', label: 'Scrapped, 30 days', value: formatINRShort(value(scrap)), sub: plural(scrap.length, 'scrap entry', 'scrap entries'), alert: value(scrap) > value(now) * 0.02, href: `${base}/inventory?view=scrap` });
+    const out90 = shipped(t.ago90, t.in7);
+    lists.push({
+      key: 'movers',
+      title: 'Top products shipped, 90 days',
+      icon: 'box',
+      href: `${base}/inventory?view=moves`,
+      empty: 'Nothing shipped in the last 90 days.',
+      rows: breakdown(out90, (m) => m.refNames.product ?? '', (m) => Math.abs(num(m.values.quantity)))
+        .slice(0, 6)
+        .map((x) => ({ id: x.name, href: `${base}/inventory?view=moves`, name: x.name, detail: plural(x.n, 'delivery', 'deliveries'), right: `${Math.round(x.sum * 100) / 100} units` })),
     });
   }
 
@@ -390,18 +608,20 @@ export async function marketingHome(cu: CU, base: string): Promise<AppHomeData> 
     }
     trend = { title: 'New enquiries and forecast', note: 'This month at the current pace; next month at the average of the last three.', kind: 'count', points };
 
-    const bySource = new Map<string, number>();
-    for (const e of enquiries.filter((x) => monthOf(created(x)) === t.month)) bySource.set(str(e.values.source) || 'Not set', (bySource.get(str(e.values.source) || 'Not set') ?? 0) + 1);
+    lists.push(sourceList(enquiries, t.month, base));
+    const funnel = ['New', 'Contacted', 'Qualified', 'Converted', 'Not Interested'];
     lists.push({
-      key: 'sources',
-      title: 'Where enquiries come from this month',
+      key: 'funnel',
+      title: 'Enquiry funnel, 90 days',
       icon: 'trend',
       href: `${base}/Enquiry`,
-      empty: 'No enquiries yet this month.',
-      rows: [...bySource]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
-        .map(([source, n]) => ({ id: source, href: `${base}/Enquiry`, name: source, right: `${n} · ${Math.round((n / Math.max(1, now)) * 100)}%` })),
+      empty: 'No enquiries in the last 90 days.',
+      rows: recent.length
+        ? funnel.map((s) => {
+            const n = recent.filter((e) => (s === 'Converted' ? e.values.isConverted === true || e.values.status === 'Converted' : e.values.status === s && e.values.isConverted !== true)).length;
+            return { id: s, href: `${base}/Enquiry`, name: s, right: `${n} · ${pct(n, recent.length)}` };
+          })
+        : [],
     });
   }
   if (emails) {
@@ -484,6 +704,31 @@ export async function peopleHome(cu: CU, base: string): Promise<AppHomeData> {
     const joined = emps.filter((e) => monthOf(day(e.values.dateOfJoining)) === t.month).length;
     const left = emps.filter((e) => monthOf(day(e.values.lastWorkingDay)) === t.month && !ON_ROLL.includes(str(e.values.status))).length;
     metrics.push({ key: 'head', label: 'Headcount', value: String(onRoll.length), sub: `+${joined} joined · −${left} left this month`, href: `${base}/hr` });
+    const leftYear = emps.filter((e) => !ON_ROLL.includes(str(e.values.status)) && day(e.values.lastWorkingDay) >= t.ago365 && day(e.values.lastWorkingDay) <= t.today).length;
+    const startYear = emps.filter((e) => day(e.values.dateOfJoining) && day(e.values.dateOfJoining) <= t.ago365 && (!day(e.values.lastWorkingDay) || day(e.values.lastWorkingDay) > t.ago365)).length;
+    const avgHead = (startYear + onRoll.length) / 2;
+    const tenure = onRoll.filter((e) => day(e.values.dateOfJoining)).map((e) => (Date.parse(t.today) - Date.parse(day(e.values.dateOfJoining))) / (365.25 * 86_400_000));
+    metrics.push({
+      key: 'attrition',
+      label: 'Attrition, 12 months',
+      value: avgHead ? `${Math.round((leftYear / avgHead) * 100)}%` : '—',
+      sub: `${plural(leftYear, 'person', 'people')} left${tenure.length ? ` · average tenure ${(tenure.reduce((a, x) => a + x, 0) / tenure.length).toFixed(1)} yrs` : ''}`,
+      alert: avgHead > 0 && leftYear / avgHead > 0.2,
+      href: `${base}/Employee`,
+    });
+    const cost = onRoll.reduce((a, e) => a + num(e.values.monthlyCtc), 0);
+    if (cost) metrics.push({ key: 'ctc', label: 'Monthly salary cost (CTC)', value: formatINRShort(cost), sub: `${formatINRShort(cost / Math.max(1, onRoll.length))} per person`, href: `${base}/payroll` });
+    lists.push({
+      key: 'depts',
+      title: 'Headcount by department',
+      icon: 'users',
+      href: `${base}/hr`,
+      empty: 'Nobody on the rolls yet.',
+      rows: breakdown(onRoll, (e) => e.refNames.department ?? '', (e) => num(e.values.monthlyCtc))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 8)
+        .map((d) => ({ id: d.name, href: `${base}/hr`, name: d.name, detail: cost ? `${formatINRShort(d.sum)} a month` : undefined, right: `${d.n} · ${pct(d.n, onRoll.length)}` })),
+    });
 
     // On the rolls at each month end: joined by then and not gone by then. Ahead: notice periods ending and accepted offers joining.
     const onRollAt = (d: string) => emps.filter((e) => day(e.values.dateOfJoining) && day(e.values.dateOfJoining) <= d && (!day(e.values.lastWorkingDay) || day(e.values.lastWorkingDay) > d) && (ON_ROLL.includes(str(e.values.status)) || day(e.values.lastWorkingDay))).length;

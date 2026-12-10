@@ -11,6 +11,7 @@ import { siteOrigin } from '@/lib/crm/share-link';
 import { objectAccess } from '@/lib/data/access';
 import type { RecordView } from '@/lib/data/records';
 import { isId, num, rawRecords, str } from '@/lib/finance/system';
+import { formatDateTimeIN } from '@/lib/india';
 import { eqData } from '@/lib/inventory/stock';
 import { employeeOfUser } from '@/lib/hr/common';
 import {
@@ -166,7 +167,7 @@ async function ShiftButtons({ cu, id, values: v, edit }: { cu: CU; id: string; v
     <>
       {!isId(v.employee) && me && <ActionButton action={takeOpenShiftAction.bind(null, id)} label="Take this shift" busy="Taking…" primary />}
       {mine && !['Done', 'Cancelled'].includes(str(v.status)) && (
-        <MiniForm action={giveUpShiftAction.bind(null, id)} label="Give up shift" submit="Give it up" busy="…" fields={[{ name: 'reason', label: 'Why (your manager sees this)', type: 'textarea' }]} />
+        <MiniForm action={giveUpShiftAction.bind(null, id)} label="Give up shift" submit="Give it up" busy="Giving up…" fields={[{ name: 'reason', label: 'Why (your manager sees this)', type: 'textarea' }]} />
       )}
       {edit && objectAccess(cu, 'Shift').create && (
         <MiniForm
@@ -184,7 +185,7 @@ async function ShiftButtons({ cu, id, values: v, edit }: { cu: CU; id: string; v
   );
 }
 
-const fmt = (iso: string) => (iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+const fmt = (iso: string) => formatDateTimeIN(iso) || '—';
 
 export async function ServicePanels({ object, record }: { cu: CU; object: string; record: RecordView; appHref: string }) {
   if (object !== 'Ticket') return null;

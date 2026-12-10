@@ -63,3 +63,83 @@ body {
 @utility card {
   @apply rounded-xl border border-line bg-card;
 }
+
+/* Vinnora's pangolin on the sign-in page (src/components/auth/mascot.tsx). */
+@keyframes mascot-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes mascot-wave {
+  0%, 60%, 100% { transform: rotate(0deg); }
+  10%, 30% { transform: rotate(-6deg); }
+  20%, 40% { transform: rotate(5deg); }
+}
+@keyframes mascot-hop {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  15% { transform: translateY(2px) scale(1.04, 0.96); }
+  45% { transform: translateY(-16px) scale(0.98, 1.03); }
+  70% { transform: translateY(0) scale(1.02, 0.98); }
+}
+@keyframes mascot-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-5px) rotate(-2deg); }
+  40%, 80% { transform: translateX(5px) rotate(2deg); }
+}
+@keyframes mascot-pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+.mascot-float { animation: mascot-float 3.2s ease-in-out infinite; }
+.mascot-wave { animation: mascot-wave 2.6s ease-in-out 0.3s infinite; transform-origin: 50% 90%; }
+.mascot-hop { animation: mascot-hop 0.9s ease-out infinite; transform-origin: 50% 100%; }
+.mascot-shake { animation: mascot-shake 0.5s ease-in-out 1; }
+.mascot-pop { animation: mascot-pop 0.25s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .mascot-float, .mascot-wave, .mascot-hop, .mascot-shake, .mascot-pop { animation: none; }
+}
+
+/* The pangolin's moods (src/components/mascot/pangolin-mood.tsx). */
+.pg-sway { animation: pg-sway 1.4s ease-in-out infinite; transform-origin: 50% 95%; }
+.pg-droop { animation: pg-droop 2.4s ease-in-out infinite; transform-origin: 50% 95%; }
+.pg-hop { animation: pg-hop 0.95s ease-out infinite; transform-origin: 50% 100%; }
+.pg-walk { animation: pg-walk 0.7s ease-in-out infinite; transform-origin: 50% 90%; }
+.pg-breathe { animation: pg-breathe 2.8s ease-in-out infinite; transform-origin: 50% 100%; }
+.pg-munch { animation: pg-munch 0.55s ease-in-out infinite; transform-origin: 55% 85%; }
+.pg-rise { animation: pg-rise 1.8s ease-out infinite; opacity: 0; }
+.pg-fall { animation: pg-fall 1s linear infinite; opacity: 0; }
+.pg-drift { animation: pg-drift 3s ease-in-out infinite; }
+.pg-twinkle { animation: pg-twinkle 1.1s ease-in-out infinite; opacity: 0; }
+.pg-bob { animation: pg-bob 1.6s ease-in-out infinite; }
+.pg-puff { animation: pg-puff 0.7s ease-out infinite; opacity: 0; }
+.pg-z { animation: pg-z 2.4s ease-out infinite; opacity: 0; }
+.pg-look { animation: pg-look 2.8s ease-in-out infinite; transform-origin: 50% 90%; }
+.pg-sigh { animation: pg-sigh 3.6s ease-in-out infinite; transform-origin: 50% 100%; }
+.pg-startle { animation: pg-startle 0.6s ease-out 1; transform-origin: 50% 100%; }
+.pg-delay-1 { animation-delay: 0.3s; }
+.pg-delay-2 { animation-delay: 0.6s; }
+.pg-delay-3 { animation-delay: 0.9s; }
+@keyframes pg-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg) translateY(-3px); } }
+@keyframes pg-droop { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(3px) rotate(-1.5deg); } }
+@keyframes pg-hop {
+  0%, 100% { transform: translateY(0) scale(1.06, 0.93); }
+  15% { transform: translateY(0) scale(1, 1); }
+  50% { transform: translateY(-12%) scale(0.98, 1.03); }
+  85% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes pg-walk { 0%, 100% { transform: translate(0, 0) rotate(-1.5deg); } 25% { transform: translate(1%, -2%) rotate(0); } 50% { transform: translate(2%, 0) rotate(1.5deg); } 75% { transform: translate(1%, -2%) rotate(0); } }
+@keyframes pg-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(0.99, 1.04); } }
+@keyframes pg-munch { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-2.5deg) scale(1, 1.015); } }
+@keyframes pg-look { 0%, 100% { transform: rotate(0) translateY(0); } 20% { transform: rotate(-5deg) translateY(-2%); } 45% { transform: rotate(-5deg) translateY(-2%); } 60% { transform: rotate(4deg); } 80% { transform: rotate(4deg); } }
+@keyframes pg-sigh { 0%, 100% { transform: scale(1, 1) translateY(0); } 40% { transform: scale(1.03, 0.95) translateY(2%); } 55% { transform: scale(1.03, 0.95) translateY(2%); } }
+@keyframes pg-startle { 0% { transform: translateY(0) scale(1); } 30% { transform: translateY(-22%) scale(1.06, 0.94); } 60% { transform: translateY(0) scale(0.96, 1.05); } 100% { transform: translateY(0) scale(1); } }
+@keyframes pg-rise { 0% { opacity: 0; transform: translateY(0) scale(0.7); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-120%) scale(1.1); } }
+@keyframes pg-fall { 0% { opacity: 0; transform: translateY(0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(260%); } }
+@keyframes pg-drift { 0%, 100% { transform: translateX(-3%); } 50% { transform: translateX(3%); } }
+@keyframes pg-twinkle { 0%, 100% { opacity: 0; transform: scale(0.4) rotate(0); } 50% { opacity: 1; transform: scale(1) rotate(45deg); } }
+@keyframes pg-bob { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-15%) scale(1.1); } }
+@keyframes pg-puff { 0% { opacity: 0.7; transform: translateX(0) scale(0.6); } 100% { opacity: 0; transform: translateX(-120%) scale(1.6); } }
+@keyframes pg-z { 0% { opacity: 0; transform: translate(0, 0) scale(0.6); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(110%, -150%) scale(1.4); } }
+@media (prefers-reduced-motion: reduce) {
+  [class*='pg-'] { animation: none !important; }
+  .pg-rise, .pg-fall, .pg-twinkle, .pg-puff, .pg-z { opacity: 0.9; }
+}

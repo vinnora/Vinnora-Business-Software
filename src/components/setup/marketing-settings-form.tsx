@@ -58,11 +58,20 @@ export function MarketingSettingsForm({ initial, save, addCredits }: Props) {
         <h2 className="font-semibold">Sending addresses (Send From / Reply To)</h2>
         <p className="text-xs text-muted">Campaigns can be sent from these addresses. Each must be on a domain verified with the email service; replies go to the reply-to address.</p>
         {aliases.map((a, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2">
-            <input className="field-input w-56" placeholder="offers@yourcompany.in" value={a.email} onChange={(e) => setAliases(aliases.map((x, k) => (k === i ? { ...x, email: e.target.value } : x)))} />
-            <input className="field-input w-44" placeholder="Name shown" value={a.name} onChange={(e) => setAliases(aliases.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
-            <input className="field-input w-56" placeholder="Reply to (optional)" value={a.replyTo ?? ''} onChange={(e) => setAliases(aliases.map((x, k) => (k === i ? { ...x, replyTo: e.target.value } : x)))} />
-            <button type="button" aria-label="Remove" onClick={() => setAliases(aliases.filter((_, k) => k !== i))}>
+          <div key={i} className="flex flex-wrap items-end gap-2">
+            <label className="block">
+              <span className={sub}>Send from (email)</span>
+              <input className="field-input w-56" placeholder="offers@yourcompany.in" value={a.email} onChange={(e) => setAliases(aliases.map((x, k) => (k === i ? { ...x, email: e.target.value } : x)))} />
+            </label>
+            <label className="block">
+              <span className={sub}>Name shown</span>
+              <input className="field-input w-44" value={a.name} onChange={(e) => setAliases(aliases.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
+            </label>
+            <label className="block">
+              <span className={sub}>Reply to (optional)</span>
+              <input className="field-input w-56" placeholder="support@yourcompany.in" value={a.replyTo ?? ''} onChange={(e) => setAliases(aliases.map((x, k) => (k === i ? { ...x, replyTo: e.target.value } : x)))} />
+            </label>
+            <button type="button" className="mb-2" aria-label={`Remove address ${i + 1}`} onClick={() => setAliases(aliases.filter((_, k) => k !== i))}>
               <Trash2 className="h-4 w-4 text-red-700" />
             </button>
           </div>
@@ -79,11 +88,17 @@ export function MarketingSettingsForm({ initial, save, addCredits }: Props) {
       <section className="card space-y-3 p-5">
         <h2 className="font-semibold">Mail server for mass mailings</h2>
         <p className="text-xs text-muted">Optional: your own Resend account for campaigns, so bulk email doesn’t share the reputation of everyday emails. {initial.hasMailServer ? 'A key is saved.' : 'Without it, the server’s email settings are used.'}</p>
-        <div className="flex flex-wrap gap-2">
-          <input className="field-input w-72" type="password" placeholder={initial.hasMailServer ? '•••••• (saved: paste to replace)' : 'Resend API key (re_…)'} value={mailKey} onChange={(e) => setMailKey(e.target.value)} />
-          <input className="field-input w-64" placeholder="Default From address" value={mailFrom} onChange={(e) => setMailFrom(e.target.value)} />
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block">
+            <span className={sub}>Resend API key</span>
+            <input className="field-input w-72" type="password" placeholder={initial.hasMailServer ? '•••••• (saved: paste to replace)' : 'Resend API key (re_…)'} value={mailKey} onChange={(e) => setMailKey(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className={sub}>Default From address</span>
+            <input className="field-input w-64" placeholder="offers@yourcompany.in" value={mailFrom} onChange={(e) => setMailFrom(e.target.value)} />
+          </label>
           {initial.hasMailServer && (
-            <label className="flex items-center gap-1 text-sm">
+            <label className="mb-2 flex items-center gap-1 text-sm">
               <input type="checkbox" checked={clearMail} onChange={(e) => setClearMail(e.target.checked)} /> Stop using it
             </label>
           )}
@@ -92,23 +107,41 @@ export function MarketingSettingsForm({ initial, save, addCredits }: Props) {
 
       <section className="card space-y-3 p-5">
         <h2 className="font-semibold">SMS gateway</h2>
-        <select className="field-input w-64" value={sms} onChange={(e) => setSms(e.target.value as Props['initial']['smsProvider'])}>
-          <option value="">Not set up</option>
-          <option value="twilio">Twilio</option>
-          <option value="webhook">Another gateway (webhook)</option>
-        </select>
+        <label className="block">
+          <span className={sub}>SMS provider</span>
+          <select className="field-input w-64" value={sms} onChange={(e) => setSms(e.target.value as Props['initial']['smsProvider'])}>
+            <option value="">Not set up</option>
+            <option value="twilio">Twilio</option>
+            <option value="webhook">Another gateway (webhook)</option>
+          </select>
+        </label>
         {sms === 'twilio' && (
           <div className="flex flex-wrap gap-2">
-            <input className="field-input w-72" placeholder="Account SID (AC…)" value={sid} onChange={(e) => setSid(e.target.value)} />
-            <input className="field-input w-56" type="password" placeholder={initial.hasTwilioToken ? '•••••• (saved)' : 'Auth token'} value={token} onChange={(e) => setToken(e.target.value)} />
-            <input className="field-input w-44" placeholder="From number / sender" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <label className="block">
+              <span className={sub}>Account SID</span>
+              <input className="field-input w-72" placeholder="Account SID (AC…)" value={sid} onChange={(e) => setSid(e.target.value)} />
+            </label>
+            <label className="block">
+              <span className={sub}>Auth token</span>
+              <input className="field-input w-56" type="password" placeholder={initial.hasTwilioToken ? '•••••• (saved)' : 'Auth token'} value={token} onChange={(e) => setToken(e.target.value)} />
+            </label>
+            <label className="block">
+              <span className={sub}>From number / sender</span>
+              <input className="field-input w-44" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </label>
           </div>
         )}
         {sms === 'webhook' && (
           <>
             <div className="flex flex-wrap gap-2">
-              <input className="field-input w-96" placeholder="https://your-gateway.example/send" value={hook} onChange={(e) => setHook(e.target.value)} />
-              <input className="field-input w-56" type="password" placeholder={initial.hasWebhookToken ? '•••••• (saved)' : 'Bearer token (optional)'} value={hookToken} onChange={(e) => setHookToken(e.target.value)} />
+              <label className="block">
+                <span className={sub}>Gateway URL</span>
+                <input className="field-input w-96" placeholder="https://your-gateway.example/send" value={hook} onChange={(e) => setHook(e.target.value)} />
+              </label>
+              <label className="block">
+                <span className={sub}>Bearer token (optional)</span>
+                <input className="field-input w-56" type="password" placeholder={initial.hasWebhookToken ? '•••••• (saved)' : 'Bearer token (optional)'} value={hookToken} onChange={(e) => setHookToken(e.target.value)} />
+              </label>
             </div>
             <p className="text-xs text-muted">Vinnora POSTs JSON {'{ to, text, senderId, dltTemplateId, category, statusUrl }'} and expects {'{ id }'} back. Indian gateways (MSG91, Gupshup, Kaleyra…) need the DLT template ID set on each SMS campaign. POST delivery reports to statusUrl as {'{ status: "delivered" | "failed", error }'}.</p>
           </>
@@ -119,8 +152,14 @@ export function MarketingSettingsForm({ initial, save, addCredits }: Props) {
         <h2 className="font-semibold">Your Meta developer app (Facebook &amp; Instagram)</h2>
         <p className="text-xs text-muted">With your own app, page tokens are exchanged for long-lived ones and API limits are yours. Create it at developers.facebook.com (type Business).</p>
         <div className="flex flex-wrap gap-2">
-          <input className="field-input w-56" placeholder="App ID" value={appId} onChange={(e) => setAppId(e.target.value)} />
-          <input className="field-input w-64" type="password" placeholder={initial.hasMetaSecret ? '•••••• (saved)' : 'App secret'} value={appSecret} onChange={(e) => setAppSecret(e.target.value)} />
+          <label className="block">
+            <span className={sub}>App ID</span>
+            <input className="field-input w-56" value={appId} onChange={(e) => setAppId(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className={sub}>App secret</span>
+            <input className="field-input w-64" type="password" placeholder={initial.hasMetaSecret ? '•••••• (saved)' : 'App secret'} value={appSecret} onChange={(e) => setAppSecret(e.target.value)} />
+          </label>
         </div>
       </section>
 
@@ -151,15 +190,21 @@ export function MarketingSettingsForm({ initial, save, addCredits }: Props) {
         >
           {pending ? 'Saving…' : 'Save'}
         </button>
-        {msg && <span className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>{msg.text}</span>}
+        {msg && <span role="status" className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>{msg.text}</span>}
       </div>
 
       <section className="card space-y-3 p-5">
         <h2 className="font-semibold">Add SMS credits</h2>
         <p className="text-xs text-muted">One credit per SMS part. After buying credits from your SMS provider, add them here; campaigns stop when credits run out.</p>
-        <div className="flex flex-wrap gap-2">
-          <input className="field-input w-32" type="number" placeholder="1000" value={credits} onChange={(e) => setCredits(e.target.value)} />
-          <input className="field-input w-72" placeholder="Note, e.g. Invoice 123 from the provider" value={note} onChange={(e) => setNote(e.target.value)} />
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block">
+            <span className={sub}>Credits</span>
+            <input className="field-input w-32" type="number" placeholder="1000" value={credits} onChange={(e) => setCredits(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className={sub}>Note (optional)</span>
+            <input className="field-input w-72" placeholder="Note, e.g. Invoice 123 from the provider" value={note} onChange={(e) => setNote(e.target.value)} />
+          </label>
           <button type="button" className="btn-secondary" disabled={pending || !Number(credits)} onClick={() => run(() => addCredits(Number(credits), note))}>
             Add credits
           </button>

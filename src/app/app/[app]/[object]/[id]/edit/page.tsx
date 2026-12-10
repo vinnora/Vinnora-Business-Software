@@ -6,6 +6,9 @@ import { requireUser } from '@/lib/auth/current';
 import { fallbackLayout, formSections } from '@/lib/data/layout-view';
 import { getRecord, RecordError } from '@/lib/data/records';
 import { describeObject, getRecordTypes, objectLayout } from '@/lib/metadata/describe';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/app/[app]/[object]/[id]/edit'>) => objectTitle(params, (o) => `Edit ${o.label}`);
 
 export default function EditRecordPage(props: PageProps<'/app/[app]/[object]/[id]/edit'>) {
   return (

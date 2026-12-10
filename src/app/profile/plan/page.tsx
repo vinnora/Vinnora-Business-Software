@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { Pangolin } from '@/components/mascot/pangolin-mood';
 import { ArrowUpRight, Check, Sparkles } from 'lucide-react';
 import { IndustryForm } from '@/components/profile/plan-settings';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
@@ -10,6 +11,9 @@ import { APP_CATALOG, APP_KEYS, isAppKey } from '@/lib/app-catalog';
 import Link from 'next/link';
 import { billingState, checkoutHref, formatDay } from '@/lib/billing';
 import { appRate, appsLabel, isPlanKey, nextPlan, PLANS, priceLabel, quote, rupees, subscribedApps, UPGRADE_URL, yearlySaving } from '@/lib/pricing';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Your Plan' };
 
 export default function PlanPage(props: PageProps<'/profile/plan'>) {
   return (
@@ -89,8 +93,9 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
   return (
     <div className="space-y-8">
       {sp.paid && (
-        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900" role="status">
-          Thank you. Your payment went through and your plan is updated{renews ? ` until ${renews}` : ''}.
+        <p className="flex items-center gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900" role="status">
+          <Pangolin mood="excited" size={72} />
+          <span>Thank you. Your payment went through and your plan is updated{renews ? ` until ${renews}` : ''}.</span>
         </p>
       )}
       {add && (

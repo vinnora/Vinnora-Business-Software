@@ -447,6 +447,12 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
   const [results, setResults] = useState<{ id: string; name: string; sub?: string }[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [active, setActive] = useState(0);
+  const pick = (r: { id: string; name: string }) => {
+    setSelected(r);
+    setOpen(false);
+    setQ('');
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -455,6 +461,7 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
       try {
         const r = await fetch(`/api/lookup?object=${encodeURIComponent(f.settings.referenceTo || '')}&q=${encodeURIComponent(q)}`);
         setResults(r.ok ? await r.json() : []);
+        setActive(0);
       } finally {
         setLoading(false);
       }
@@ -484,6 +491,23 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
             onChange={(e) => setQ(e.target.value)}
             onFocus={() => setOpen(true)}
             onBlur={() => setTimeout(() => setOpen(false), 150)}
+            onKeyDown={(e) => {
+              // Enter picks the highlighted match instead of submitting the whole form.
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                if (open && results[active]) pick(results[active]);
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setOpen(true);
+                setActive((a) => Math.min(a + 1, results.length - 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((a) => Math.max(a - 1, 0));
+              } else if (e.key === 'Escape' && open) {
+                e.preventDefault();
+                setOpen(false);
+              }
+            }}
             placeholder={`Search ${f.label.toLowerCase()}…`}
             autoComplete="off"
             role="combobox"
@@ -497,18 +521,9 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
         <ul id={`lk-${f.apiName}`} className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-line bg-white py-1 shadow-lg" role="listbox">
           {loading && !results.length && <li className="px-3 py-2 text-sm text-muted">Searching…</li>}
           {!loading && !results.length && <li className="px-3 py-2 text-sm text-muted">No matches</li>}
-          {results.map((r) => (
-            <li key={r.id}>
-              <button
-                type="button"
-                className="w-full px-3 py-2 text-left text-sm hover:bg-el-tint"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setSelected(r);
-                  setOpen(false);
-                  setQ('');
-                }}
-              >
+          {results.map((r, i) => (
+            <li key={r.id} role="option" aria-selected={i === active}>
+              <button type="button" className={`w-full px-3 py-2 text-left text-sm ${i === active ? 'bg-el-tint' : 'hover:bg-el-tint'}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(r)}>
                 <div>{r.name || '(no name)'}</div>
                 {r.sub && <div className="text-xs text-muted">{r.sub}</div>}
               </button>

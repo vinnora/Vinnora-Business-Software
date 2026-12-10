@@ -38,6 +38,20 @@ import { objectInApp } from '@/lib/app-scope';
 import { layoutFields, linkOptions, relatedOptions } from '@/lib/setup/layout-data';
 import { widgetsOf } from '@/lib/layout-widgets';
 import type { LayoutWidget } from '@/lib/db/schema';
+import type { Metadata } from 'next';
+
+export async function generateMetadata({ params }: PageProps<'/app/[app]/[object]/[id]'>): Promise<Metadata> {
+  const { object, id } = await params;
+  const cu = await requireUser();
+  const obj = await describeObject(cu.org.id, object);
+  if (!obj) return { title: 'Record' };
+  try {
+    const { record } = await getRecord(cu, obj.apiName, id);
+    return { title: `${String(record.values.name || '(no name)')} · ${obj.label}` };
+  } catch {
+    return { title: obj.label };
+  }
+}
 
 export default function RecordPage(props: PageProps<'/app/[app]/[object]/[id]'>) {
   return (
@@ -49,6 +63,7 @@ export default function RecordPage(props: PageProps<'/app/[app]/[object]/[id]'>)
 
 /** Dropdown that drives the stage tracker, if the object has one. */
 const STAGE_FIELDS = ['stage', 'status'];
+const RELATED_LIMIT = 6;
 const CLOSED_LOST = ['Lost', 'Cancelled', 'Rejected', 'Expired', 'Terminated', 'Not Interested', 'Aborted', 'Failed', 'Bounced', 'Scrapped'];
 
 async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[object]/[id]'>) {
@@ -69,6 +84,9 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   const sections = detailSections(cu, obj, layout);
   // Related lists this user chose to hide on records of this object.
   const hiddenLists = cu.user.preferences?.hiddenRelatedLists?.[obj.apiName] ?? [];
+  const shownLists = layout.relatedLists.filter((rl) => !hiddenLists.includes(`${rl.object}.${rl.field}`));
+  // Each related list is its own set of queries; a record with dozens of them loads the first few and links the rest.
+  const listLimit = sp.related === 'all' ? Infinity : RELATED_LIMIT;
   const highlights = columnFields(cu, obj, layout.highlights || []);
   const appHref = `/app/${app}`;
   const self = `${appHref}/${obj.apiName}/${record.id}`;
@@ -142,7 +160,8 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="card overflow-hidden">
+      {/* No overflow-hidden here: the action buttons open pop-ups; the band below rounds its own corners. */}
+      <div className="card">
         <div className="flex flex-wrap items-start gap-3 p-5">
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-el text-white">
             <ObjectIcon name={obj.icon} className="h-5 w-5" />
@@ -225,7 +244,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
           </div>
         </div>
         {highlights.length > 0 && (
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-line bg-el-tint/40 px-5 py-3 sm:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-b-[inherit] border-t border-line bg-el-tint/40 px-5 py-3 sm:grid-cols-4">
             {highlights.map((f) => (
               <div key={f.apiName} className="min-w-0">
                 <dt className="text-xs text-muted">{f.label}</dt>
@@ -282,13 +301,16 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
             {/* Side widgets and related lists: stay in view on the right; each user hides the lists they don't need. */}
             <div className="space-y-4 lg:sticky lg:top-[calc(var(--shell-h,0px)+1.25rem)] lg:max-h-[calc(100vh-var(--shell-h,0px)-2.5rem)] lg:overflow-y-auto lg:pb-2 [scrollbar-width:thin]">
               {widgets.filter((w) => w.column === 'side').map(renderWidget)}
-              {layout.relatedLists
-                .filter((rl) => !hiddenLists.includes(`${rl.object}.${rl.field}`))
-                .map((rl) => (
-                  <Suspense key={`${rl.object}.${rl.field}`} fallback={<div className="card h-32 animate-pulse" />}>
-                    <RelatedList appHref={appHref} parentId={record.id} parentApi={obj.apiName} childApi={rl.object} field={rl.field} columns={rl.columns} returnTo={self} />
-                  </Suspense>
-                ))}
+              {shownLists.slice(0, listLimit).map((rl) => (
+                <Suspense key={`${rl.object}.${rl.field}`} fallback={<div className="card h-32 animate-pulse" />}>
+                  <RelatedList appHref={appHref} parentId={record.id} parentApi={obj.apiName} childApi={rl.object} field={rl.field} columns={rl.columns} returnTo={self} />
+                </Suspense>
+              ))}
+              {shownLists.length > listLimit && (
+                <Suspense fallback={<div className="card h-24 animate-pulse" />}>
+                  <MoreRelated appHref={appHref} parentId={record.id} lists={shownLists.slice(listLimit)} expandHref={`${self}?related=all`} />
+                </Suspense>
+              )}
               <HiddenLists parentApi={obj.apiName} lists={layout.relatedLists.filter((rl) => hiddenLists.includes(`${rl.object}.${rl.field}`))} returnTo={self} />
             </div>
           </div>
@@ -443,6 +465,43 @@ async function RelatedList({ appHref, parentId, parentApi, childApi, field, colu
           View all
         </Link>
       )}
+    </section>
+  );
+}
+
+/** Related lists past the first few: one link each to the filtered list, without loading their records. */
+async function MoreRelated({ appHref, parentId, lists, expandHref }: { appHref: string; parentId: string; lists: { object: string; field: string }[]; expandHref: string }) {
+  const cu = await requireUser();
+  const app = await getApp(cu.org.id, appHref.split('/')[2] ?? '');
+  const links = (
+    await Promise.all(
+      lists.map(async (rl) => {
+        const child = await describeObject(cu.org.id, rl.object);
+        if (!child || !child.byApi[rl.field] || !objectAccess(cu, rl.object).read) return null;
+        if (app && !objectInApp(app, child)) return null;
+        return { key: `${rl.object}.${rl.field}`, icon: child.icon, label: child.byApi[rl.field].settings.relationshipLabel || child.pluralLabel, href: `${appHref}/${child.apiName}?pf=${rl.field}&pid=${parentId}` };
+      }),
+    )
+  ).filter((l) => l !== null);
+  if (!links.length) return null;
+  return (
+    <section className="card">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <h2 className="text-sm font-semibold">More related ({links.length})</h2>
+        <Link href={expandHref} className="ml-auto text-xs text-el hover:underline" scroll={false}>
+          Show all here
+        </Link>
+      </div>
+      <ul className="grid gap-0.5 px-2 py-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        {links.map((l) => (
+          <li key={l.key}>
+            <Link href={l.href} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-50 hover:text-el">
+              <ObjectIcon name={l.icon} className="h-4 w-4 shrink-0 text-el" />
+              <span className="truncate">{l.label}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

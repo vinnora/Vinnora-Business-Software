@@ -16,6 +16,9 @@ import { OUTWARD_MOVES, INWARD_MOVES } from '@/lib/metadata/inventory-objects';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { PickBatchForm } from '@/components/inventory/inventory-buttons';
 import { LotTrace } from '@/components/inventory/record-extras';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Inventory' };
 
 const VIEWS = [
   ['overview', 'To do'],

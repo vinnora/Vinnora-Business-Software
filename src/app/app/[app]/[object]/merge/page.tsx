@@ -8,6 +8,9 @@ import { displayField } from '@/lib/data/layout-view';
 import { MAX_MERGE, mergeableFields } from '@/lib/data/merge';
 import { getRecord, RecordError } from '@/lib/data/records';
 import { describeObject } from '@/lib/metadata/describe';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/app/[app]/[object]/merge'>) => objectTitle(params, (o) => `Merge ${o.pluralLabel}`);
 
 export default function MergePage(props: PageProps<'/app/[app]/[object]/merge'>) {
   return (

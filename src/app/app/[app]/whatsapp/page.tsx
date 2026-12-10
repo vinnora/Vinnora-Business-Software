@@ -8,6 +8,7 @@ import { objectAccess } from '@/lib/data/access';
 import { getDb } from '@/lib/db';
 import { users } from '@/lib/db/schema';
 import { isId, rawRecords, str } from '@/lib/finance/system';
+import { formatDateTimeIN } from '@/lib/india';
 import { canMarket, recordSecret } from '@/lib/marketing/common';
 import { accounts, mayUse, messagesOf, windowOpen } from '@/lib/marketing/whatsapp';
 import { chatToEnquiry, connectWhatsapp, submitWhatsappTemplate, syncWhatsappTemplates, whatsappReply } from '@/lib/marketing/actions';
@@ -15,6 +16,9 @@ import { AutoRefresh, WhatsappComposer } from '@/components/marketing/controls';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'WhatsApp' };
 
 const VIEWS = [
   ['inbox', 'Inbox'],
@@ -112,7 +116,7 @@ async function Inbox({ cu, appHref, base, convoId }: { cu: CU; appHref: string; 
               </p>
             </div>
             <div className="flex gap-2">
-              {!isId(current.data.enquiry) && !isId(current.data.contact) && objectAccess(cu, 'Enquiry').create && <ActionButton action={chatToEnquiry.bind(null, current.id)} label="Make enquiry" busy="…" />}
+              {!isId(current.data.enquiry) && !isId(current.data.contact) && objectAccess(cu, 'Enquiry').create && <ActionButton action={chatToEnquiry.bind(null, current.id)} label="Make enquiry" busy="Creating…" />}
               <Link href={`${appHref}/ChatConversation/${current.id}`} className="btn-secondary">
                 Open record
               </Link>
@@ -129,7 +133,7 @@ async function Inbox({ cu, appHref, base, convoId }: { cu: CU; appHref: string; 
                 <span className="whitespace-pre-line">{m.text}</span>
                 <span className="mt-0.5 block text-right text-[10px] text-muted">
                   {m.dir === 'out' && m.by ? `${m.by} · ` : ''}
-                  {new Date(m.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}
+                  {formatDateTimeIN(m.at)}
                   {m.dir === 'out' && <span className={m.status === 'read' ? 'ml-1 text-blue-500' : m.status === 'failed' ? 'ml-1 text-red-700' : 'ml-1'}>{TICK[str(m.status)] ?? ''}</span>}
                 </span>
               </li>

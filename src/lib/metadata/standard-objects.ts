@@ -792,7 +792,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'CRM',
     element: 'fire',
     description: 'Sales & Service. Enquiry to cash and every service after it: deals, GST quotations, orders, invoices, payments, helpdesk with SLAs, live chat, appointments, AMCs, field service and projects.',
-    navItems: ['home', 'Enquiry', 'Customer', 'Contact', 'Deal', 'Quotation', 'SalesOrder', 'Invoice', 'Payment', 'helpdesk', 'Ticket', 'livechat', 'ChatConversation', 'booking', 'Appointment', 'ServiceContract', 'JobCard', 'Visit', 'projects', 'Project', 'timesheets', 'planning', 'Timesheet', 'Product', 'FollowUp', 'calls', 'forecast', 'analysis', 'reports'],
+    navItems: ['home', 'Enquiry', 'Customer', 'Contact', 'Deal', 'Quotation', 'SalesOrder', 'Invoice', 'Payment', 'helpdesk', 'Ticket', 'livechat', 'ChatConversation', 'booking', 'Appointment', 'ServiceContract', 'JobCard', 'Visit', 'projects', 'Project', 'timesheets', 'planning', 'Timesheet', 'Product', 'FollowUp', 'calls', 'forecast', 'analysis'],
     quickCreate: ['Enquiry', 'Deal', 'Quotation', 'Ticket'],
   },
   {
@@ -825,7 +825,6 @@ export const STANDARD_APPS: StdApp[] = [
       'SignRequest',
       'EsgRecord',
       'Company',
-      'reports',
     ],
     quickCreate: ['Invoice', 'CreditNote', 'VendorBill', 'VendorPayment', 'JournalEntry'],
   },
@@ -834,7 +833,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'Operations',
     element: 'stone',
     description: 'Manufacturing & Inventory. Supply chain from purchase to dispatch: vendors, purchase orders, stock across warehouses, bills of materials, work orders, maintenance, engineering changes and quality.',
-    navItems: ['home', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'Product', 'StockMove', 'Warehouse', 'StorageLocation', 'StockLot', 'PurchaseOrder', 'PurchaseTender', 'Vendor', 'ReorderRule', 'ReturnOrder', 'PickBatch', 'StockCount', 'RentalOrder', 'BillOfMaterials', 'WorkOrder', 'WorkCenter', 'Routing', 'RepairOrder', 'UnbuildOrder', 'Equipment', 'MaintenanceRequest', 'EngineeringChange', 'QualityCheck', 'QualityAlert', 'SalesOrder', 'reports'],
+    navItems: ['home', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'Product', 'StockMove', 'Warehouse', 'StorageLocation', 'StockLot', 'PurchaseOrder', 'PurchaseTender', 'Vendor', 'ReorderRule', 'ReturnOrder', 'PickBatch', 'StockCount', 'RentalOrder', 'BillOfMaterials', 'WorkOrder', 'WorkCenter', 'Routing', 'RepairOrder', 'UnbuildOrder', 'Equipment', 'MaintenanceRequest', 'EngineeringChange', 'QualityCheck', 'QualityAlert', 'SalesOrder'],
     quickCreate: ['PurchaseOrder', 'WorkOrder', 'StockMove', 'RepairOrder'],
   },
   {
@@ -842,7 +841,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'Marketing',
     element: 'breeze',
     description: 'Campaigns & Journeys. Campaigns that bring in enquiries: social posts, email, SMS and WhatsApp broadcasts, marketing journeys and customer surveys.',
-    navItems: ['home', 'mailings', 'audience', 'social', 'whatsapp', 'Campaign', 'SocialPost', 'EmailCampaign', 'SmsCampaign', 'WhatsappCampaign', 'MarketingJourney', 'Survey', 'SurveyResponse', 'MailingList', 'MarketingLink', 'Enquiry', 'Contact', 'reports'],
+    navItems: ['home', 'mailings', 'audience', 'social', 'whatsapp', 'Campaign', 'SocialPost', 'EmailCampaign', 'SmsCampaign', 'WhatsappCampaign', 'MarketingJourney', 'Survey', 'SurveyResponse', 'MailingList', 'MarketingLink', 'Enquiry', 'Contact'],
     quickCreate: ['Campaign', 'SocialPost', 'EmailCampaign', 'WhatsappCampaign'],
   },
   {
@@ -850,7 +849,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'People',
     element: 'horizon',
     description: 'HR & Payroll. Human resources: employees with skills, resumes and org chart, onboarding plans, contracts, time off with allocations and accruals, attendance kiosk, payroll with PF, ESI, PT and TDS, recruitment with a careers page and online offers, appraisals with 360° feedback and goals, timesheets, shift planning and the company fleet.',
-    navItems: ['home', 'myspace', 'hr', 'timeoff', 'payroll', 'Employee', 'Department', 'EmployeeContract', 'LeaveRequest', 'LeaveAllocation', 'Attendance', 'PayrollRun', 'Payslip', 'PayslipInput', 'SalaryStructure', 'JobOpening', 'Applicant', 'Appraisal', 'AppraisalGoal', 'ActivityPlan', 'Course', 'Timesheet', 'Shift', 'Vehicle', 'FleetContract', 'ExpenseClaim', 'Expense', 'expenses', 'reports'],
+    navItems: ['home', 'myspace', 'hr', 'timeoff', 'payroll', 'Employee', 'Department', 'EmployeeContract', 'LeaveRequest', 'LeaveAllocation', 'Attendance', 'PayrollRun', 'Payslip', 'PayslipInput', 'SalaryStructure', 'JobOpening', 'Applicant', 'Appraisal', 'AppraisalGoal', 'ActivityPlan', 'Course', 'Timesheet', 'Shift', 'Vehicle', 'FleetContract', 'ExpenseClaim', 'Expense', 'expenses'],
     quickCreate: ['LeaveRequest', 'Employee', 'Applicant', 'Timesheet'],
   },
 ];

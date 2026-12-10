@@ -1,5 +1,7 @@
 /** Indian standards: states with GST codes, number formatting, GSTIN / PAN / PIN checks, GST split. */
 
+import { requestTimeZone } from './time-zone';
+
 export const STATES: { code: string; name: string }[] = [
   { code: '01', name: 'Jammu and Kashmir' },
   { code: '02', name: 'Himachal Pradesh' },
@@ -75,19 +77,25 @@ export function formatNumberIN(value: unknown, decimals = 0): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }
 
-/** DD/MM/YYYY, the Indian date order. */
-export function formatDateIN(value: unknown): string {
+/**
+ * DD/MM/YYYY, the Indian date order. A moment in time shows in the company's time zone
+ * (Company Details), or in timeZone when given; a plain date (YYYY-MM-DD) shows as it is.
+ */
+export function formatDateIN(value: unknown, timeZone?: string): string {
   if (!value) return '';
+  const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  if (plain) return `${plain[3]}/${plain[2]}/${plain[1]}`;
   const d = new Date(String(value));
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: timeZone || requestTimeZone() });
 }
 
-export function formatDateTimeIN(value: unknown): string {
+/** DD/MM/YYYY, h:mm am/pm in the company's time zone, or in timeZone when given. */
+export function formatDateTimeIN(value: unknown, timeZone?: string): string {
   if (!value) return '';
   const d = new Date(String(value));
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+  return d.toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: timeZone || requestTimeZone() });
 }
 
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;

@@ -10,6 +10,9 @@ import { isId, rawRecords, str } from '@/lib/finance/system';
 import { dateFromToday } from '@/lib/india';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { calendarPath } from '@/lib/sales/calendar';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Call Queue' };
 
 export default function CallsPage(props: PageProps<'/app/[app]/calls'>) {
   return (

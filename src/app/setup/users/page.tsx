@@ -3,6 +3,10 @@ import { Suspense } from 'react';
 import { Plus } from 'lucide-react';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
+import { formatDateTimeIN } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Users' };
 
 export default function UsersPage(props: PageProps<'/setup/users'>) {
   return (
@@ -12,7 +16,7 @@ export default function UsersPage(props: PageProps<'/setup/users'>) {
   );
 }
 
-const when = (d: Date | null) => (d ? d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : 'Never');
+const when = (d: Date | null) => (d ? formatDateTimeIN(d) : 'Never');
 
 async function UsersList({ searchParams }: PageProps<'/setup/users'>) {
   const cu = await requireSetupAccess();

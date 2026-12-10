@@ -11,6 +11,9 @@ import { listRecords } from '@/lib/data/records';
 import { importableFields, toImportField } from '@/lib/import/run';
 import { describeObject, getRecordTypes } from '@/lib/metadata/describe';
 import { listApps, listObjects } from '@/lib/metadata/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Import / Export' };
 
 export default function ImportExportPage(props: PageProps<'/setup/import-export'>) {
   return (

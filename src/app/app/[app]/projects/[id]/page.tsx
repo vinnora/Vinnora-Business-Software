@@ -15,6 +15,9 @@ import { ActionButton } from '@/components/sales/sales-buttons';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { DayChart, MonthCalendar, TaskBoard, TaskTable, type ChartRow } from '@/components/service/service-ui';
 import { Bar, Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Project' };
 
 const VIEWS = [
   ['board', 'Board'],

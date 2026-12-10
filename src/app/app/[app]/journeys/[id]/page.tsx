@@ -10,7 +10,11 @@ import { journeyStats, journeySteps, type Step, type StepStats } from '@/lib/mar
 import { addJourneyStep, journeyStatus, journeyTest, journeyTestNext } from '@/lib/marketing/actions';
 import { MiniForm, type FormField } from '@/components/manufacturing/mfg-controls';
 import { ActionButton } from '@/components/sales/sales-buttons';
+import { ConfirmActionButton } from '@/components/marketing/confirm-action-button';
 import { Empty, one, Section, TD, TH, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Journey' };
 
 const ACTIONS = ['Send Email', 'Send SMS', 'Send WhatsApp', 'Wait', 'Update Record', 'Add to Mailing List', 'Create Enquiry', 'Create Follow-up for Sales', 'End Journey'];
 
@@ -133,8 +137,8 @@ async function Journey({ params, searchParams }: PageProps<'/app/[app]/journeys/
         {edit && (
           <div className="flex flex-wrap gap-2">
             {status !== 'Active' && status !== 'Ended' && <ActionButton primary action={journeyStatus.bind(null, j.id, 'Active')} label={status === 'Paused' ? 'Resume' : 'Start'} busy="Starting…" />}
-            {status === 'Active' && <ActionButton action={journeyStatus.bind(null, j.id, 'Paused')} label="Pause" busy="…" />}
-            {status !== 'Ended' && status !== 'Draft' && <ActionButton action={journeyStatus.bind(null, j.id, 'Ended')} label="End" busy="…" />}
+            {status === 'Active' && <ActionButton action={journeyStatus.bind(null, j.id, 'Paused')} label="Pause" busy="Pausing…" />}
+            {status !== 'Ended' && status !== 'Draft' && <ConfirmActionButton action={journeyStatus.bind(null, j.id, 'Ended')} label="End" busy="Ending…" confirm="End this journey? People in it stop getting its steps, and it can't be restarted." />}
           </div>
         )}
       </div>

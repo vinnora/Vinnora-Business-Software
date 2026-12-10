@@ -9,6 +9,9 @@ import { fallbackLayout, formSections } from '@/lib/data/layout-view';
 import { recordName } from '@/lib/data/records';
 import { describeObject, getRecordTypes, objectLayout } from '@/lib/metadata/describe';
 import { isRelationship } from '@/lib/metadata/field-types';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/app/[app]/[object]/new'>) => objectTitle(params, (o) => `New ${o.label}`);
 
 export default function NewRecordPage(props: PageProps<'/app/[app]/[object]/new'>) {
   return (

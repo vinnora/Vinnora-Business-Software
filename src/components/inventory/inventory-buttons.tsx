@@ -1,9 +1,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import { PackageOpen, Printer, Scissors } from 'lucide-react';
 import type { ActionResult } from '@/lib/sales/actions';
+import { Popover } from '@/components/ui/popover';
 
 function Result({ msg }: { msg: { ok: boolean; text: string } | null }) {
   if (!msg) return null;
@@ -58,14 +59,15 @@ export function QuantityDialog({
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   const Icon = icon === 'split' ? Scissors : PackageOpen;
+  const btn = useRef<HTMLButtonElement>(null);
   return (
     <span className="relative inline-flex flex-col">
-      <button type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open} title={title}>
+      <button ref={btn} type="button" className="btn-secondary" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title={title}>
         <Icon className="h-4 w-4" /> {label}
       </button>
-      {open && (
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} align="right" label={label} className="w-[30rem] max-w-[92vw]">
         <form
-          className="absolute right-0 top-full z-20 mt-1 w-[30rem] max-w-[92vw] space-y-3 rounded-lg border border-line bg-white p-3 shadow-lg"
+          className="space-y-3 p-3"
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
@@ -134,7 +136,7 @@ export function QuantityDialog({
           </button>
           <Result msg={msg} />
         </form>
-      )}
+      </Popover>
       {!open && <Result msg={msg} />}
     </span>
   );

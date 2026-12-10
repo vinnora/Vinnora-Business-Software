@@ -132,6 +132,86 @@ export function PasswordForm() {
 /* Company                                                             */
 /* ------------------------------------------------------------------ */
 
+/** Longest side of the stored logo, in pixels: sharp in the header, small in the database. */
+const LOGO_PX = 256;
+
+/** Reads an image file and shrinks it to a small PNG (or WebP when that is lighter) data URL. */
+async function shrinkLogo(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, LOGO_PX / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
+    canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const png = canvas.toDataURL('image/png');
+    const webp = canvas.toDataURL('image/webp', 0.9);
+    return webp.startsWith('data:image/webp') && webp.length < png.length ? webp : png;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function LogoPicker({ value, onChange, disabled }: { value: string; onChange: (logo: string) => void; disabled: boolean }) {
+  const [error, setError] = useState('');
+  return (
+    <div className="sm:col-span-2">
+      <span className="mb-1 block text-xs font-medium">Company logo</span>
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="grid h-16 w-40 place-items-center rounded-lg border border-line bg-slate-950 p-2">
+          {value ? (
+            <span className="flex h-10 max-w-full items-center rounded-md bg-white px-2 py-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={value} alt="Company logo" className="max-h-full max-w-full object-contain" />
+            </span>
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src="/brand/vinnora-logo-white.svg" alt="No logo yet: Vinnora is shown" className="max-h-full max-w-full object-contain" />
+          )}
+        </span>
+        {!disabled && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="btn-secondary cursor-pointer">
+              {value ? 'Change logo' : 'Upload logo'}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                className="sr-only"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setError('');
+                  if (!file.type.startsWith('image/')) return setError('Choose an image file.');
+                  try {
+                    onChange(await shrinkLogo(file));
+                  } catch {
+                    setError('That image could not be read. Try a PNG or JPEG.');
+                  }
+                }}
+              />
+            </label>
+            {value && (
+              <button type="button" className="btn-ghost" onClick={() => onChange('')}>
+                Remove
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <span className="mt-1 block text-xs text-muted">Shown with the company name at the top of the apps page. A wide logo on a transparent background looks best. Until you add one, the Vinnora logo is shown. Save to apply.</span>
+      {error && (
+        <span role="alert" className="mt-1 block text-xs text-red-600">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function CompanyForm({ initial, readOnly }: { initial: CompanyInput; readOnly: boolean }) {
   const [v, setV] = useState(initial);
   const { pending, run, status } = useSave();
@@ -143,6 +223,7 @@ export function CompanyForm({ initial, readOnly }: { initial: CompanyInput; read
       <section className="card p-5">
         <h2 className="font-semibold">Business</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <LogoPicker value={v.logo} onChange={(logo) => set({ logo })} disabled={readOnly} />
           <Field label="Company name *" hint="Shown across the app.">
             <input className="field-input" value={v.name} onChange={(e) => set({ name: e.target.value })} {...common} />
           </Field>
