@@ -9,6 +9,9 @@ import { SURVEY_TEMPLATES } from '@/lib/marketing/surveys';
 import { surveyFromTemplateAction } from '@/lib/marketing/actions';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { Head, Section } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Surveys' };
 
 const COLUMNS = ['Draft', 'Open', 'Closed'];
 

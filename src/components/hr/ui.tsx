@@ -1,5 +1,6 @@
 /** Layout pieces shared by the People pages (My Space, People, Time Off, Payroll). Server components. */
 import Link from 'next/link';
+import { ViewSwitch } from '@/components/shell/view-switch';
 
 export const TH = 'px-4 py-2 text-left text-xs font-medium text-muted';
 export const THR = 'px-4 py-2 text-right text-xs font-medium text-muted';
@@ -56,9 +57,12 @@ export function Tabs({ base, views, current, label }: { base: string; views: rea
 export function Head({ title, text, action }: { title: string; text: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-semibold">{title}</h1>
-        <p className="text-sm text-muted">{text}</p>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+        <div>
+          <h1 className="text-2xl font-semibold">{title}</h1>
+          <p className="text-sm text-muted">{text}</p>
+        </div>
+        <ViewSwitch />
       </div>
       {action}
     </div>

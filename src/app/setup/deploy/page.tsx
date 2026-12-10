@@ -5,6 +5,9 @@ import { Rocket } from 'lucide-react';
 import { DeployForm } from '@/components/setup/deploy-form';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { compareWithLive, KIND_LABELS } from '@/lib/sandbox/deploy';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Deploy to Live' };
 
 export default function DeployPage() {
   return (

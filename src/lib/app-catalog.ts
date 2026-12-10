@@ -16,6 +16,8 @@ export interface AppInfo {
   subtitle: string;
   element: ElementKey;
   summary: string;
+  /** The promotional line: the sign-in panel and pricing page. */
+  pitch: string;
   highlights: string[];
 }
 
@@ -26,6 +28,7 @@ export const APP_CATALOG: Record<AppKey, AppInfo> = {
     subtitle: 'Sales & Service',
     element: 'fire',
     summary: 'Enquiry to order and every service after it.',
+    pitch: 'Stop losing deals in WhatsApp chats and Excel sheets. Send GST-ready quotes in 30 seconds and never miss a follow-up.',
     highlights: ['Enquiries, deals and follow-ups', 'GST quotations and sales orders', 'Helpdesk with SLAs, AMCs and field visits', 'Live chat, appointments and projects'],
   },
   finance: {
@@ -34,6 +37,7 @@ export const APP_CATALOG: Record<AppKey, AppInfo> = {
     subtitle: 'Accounting & Invoicing',
     element: 'tide',
     summary: 'GST invoices, payments and the books behind them.',
+    pitch: 'Sleek proposals, retainer and advance tracking, TDS-aware payment logs and automated client follow-ups.',
     highlights: ['GST invoices, credit notes and e-invoicing', 'UPI and online payments with reminders', 'Vendor bills, bank reconciliation and journals', 'Financial statements, budgets and assets'],
   },
   operations: {
@@ -42,6 +46,7 @@ export const APP_CATALOG: Record<AppKey, AppInfo> = {
     subtitle: 'Manufacturing & Inventory',
     element: 'stone',
     summary: 'Purchase, stock, production and dispatch.',
+    pitch: 'Instant HSN/GST calculations, zero-mistake CGST/IGST quotes, and every pending PO and dispatch tracked.',
     highlights: ['Purchase orders and vendors', 'Stock across warehouses, lots and barcodes', 'Bills of materials and work orders', 'Maintenance and quality checks'],
   },
   marketing: {
@@ -50,6 +55,7 @@ export const APP_CATALOG: Record<AppKey, AppInfo> = {
     subtitle: 'Campaigns & Journeys',
     element: 'breeze',
     summary: 'Campaigns that bring in enquiries.',
+    pitch: 'Turn every WhatsApp broadcast, email and post into tracked enquiries. See which campaign pays and stop spending on the ones that don\'t.',
     highlights: ['Email, SMS and WhatsApp broadcasts', 'Social posts and tracked links', 'Marketing journeys', 'Customer surveys'],
   },
   people: {
@@ -58,6 +64,7 @@ export const APP_CATALOG: Record<AppKey, AppInfo> = {
     subtitle: 'HR & Payroll',
     element: 'horizon',
     summary: 'Hire, pay and look after your team.',
+    pitch: 'Payroll with PF, ESI, PT and TDS worked out for you, payslips in one click, and leave, attendance and hiring off the spreadsheets for good.',
     highlights: ['Employees, contracts and org chart', 'Time off and attendance', 'Payroll with PF, ESI, PT and TDS', 'Recruitment and appraisals'],
   },
 };

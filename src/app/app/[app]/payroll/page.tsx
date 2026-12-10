@@ -13,6 +13,9 @@ import { payrollBudget, salaryReport } from '@/lib/hr/reports';
 import { todayIn } from '@/lib/hr/attendance';
 import { NewPayRun } from '@/components/hr/hr-controls';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Payroll' };
 
 const VIEWS = [
   ['todo', 'To do'],

@@ -228,7 +228,7 @@ export async function acceptOffer(cu: CU, applicantId: string, input: { name: st
   const name = str(input.name).replace(/\s+/g, ' ');
   if (name.length < 2) return { ok: false, error: 'Type your full name' };
   if (!input.agree) return { ok: false, error: 'Tick the box to accept the offer' };
-  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(str(input.signature)) || str(input.signature).length > 400000) return { ok: false, error: 'Sign in the box with your finger or mouse' };
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(str(input.signature)) || str(input.signature).length > 400000) return { ok: false, error: 'Sign in the box, or type your name.' };
   const { structure, cars } = await offerParts(cu, app);
   const pkg = configure(num(app.data.offeredCtc), structure, input.choice ?? {}, cars, str(cu.org.settings?.hr?.ptState));
   const car = cars.find((c) => c.id === input.choice?.car);

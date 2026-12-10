@@ -236,8 +236,9 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
           </p>
         )}
 
-        {/* Lines */}
-        <table className="mt-3 w-full border-collapse">
+        {/* Lines; scrolls sideways on a phone, full width on paper. */}
+        <div className="mt-3 overflow-x-auto print:overflow-visible">
+        <table className="w-full min-w-[34rem] border-collapse sm:min-w-0 print:min-w-0">
           <thead>
             <tr className="border-y border-gray-900 text-left text-[10px] uppercase tracking-wider">
               <th className="py-1.5 pr-2">#</th>
@@ -284,6 +285,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
             })}
           </tbody>
         </table>
+        </div>
 
         {optional.length > 0 && (
           <section className="mt-3 break-inside-avoid">
@@ -308,12 +310,13 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
         )}
 
         {/* Totals */}
-        <section className="mt-3 flex items-start gap-6 break-inside-avoid">
+        {/* Stacked on a phone; side by side from sm up and always on paper. */}
+        <section className="mt-3 flex flex-col gap-3 break-inside-avoid sm:flex-row sm:items-start sm:gap-6 print:flex-row print:items-start print:gap-6">
           <div className="min-w-0 flex-1">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">Amount in words</p>
             <p className="font-medium">{amountInWords(grand)}</p>
           </div>
-          <table className="w-72 shrink-0">
+          <table className="w-full sm:w-72 sm:shrink-0 print:w-72 print:shrink-0">
             <tbody className="tabular-nums">
               <TotalRow label="Taxable value" value={v.subtotal} />
               {intra ? (

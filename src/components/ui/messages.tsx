@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { CircleAlert, CircleCheck, X } from 'lucide-react';
+import { mascotReact } from '@/lib/mascot-events';
 
 export type Tone = 'error' | 'success';
 
@@ -18,6 +19,17 @@ const TONES: Record<Tone, { box: string; icon: typeof CircleAlert; iconCls: stri
   success: { box: 'border-emerald-200 bg-emerald-50 text-emerald-800', icon: CircleCheck, iconCls: 'text-emerald-600' },
 };
 
+/** Messages the pangolin companion already reacted to, so a re-render doesn't repeat it. */
+const reacted = new Set<string>();
+function useMascotReaction(tone: Tone, ids: string[]) {
+  const key = ids.join('|');
+  useEffect(() => {
+    if (!key || reacted.has(key)) return;
+    reacted.add(key);
+    mascotReact(tone === 'error' ? { mood: 'sad', say: 'Oops, something needs a look.' } : { mood: 'happy', say: 'Saved!' });
+  }, [tone, key]);
+}
+
 export function focusField(field: string) {
   const el = document.getElementById(`fld-${field}`);
   if (!el) return;
@@ -27,6 +39,7 @@ export function focusField(field: string) {
 
 /** Message bar pinned to the top of the page while scrolling. */
 export function MessageBar({ tone, title, items, onClose }: { tone: Tone; title?: string; items: MessageItem[]; onClose?: () => void }) {
+  useMascotReaction(tone, items.map((i) => i.id + i.text));
   if (!items.length && !title) return null;
   const t = TONES[tone];
   return (
@@ -79,6 +92,8 @@ export interface ToastItem extends MessageItem {
 
 /** Pop-up messages in the top-right corner. Success fades after 5 s; errors stay until closed. */
 export function Toasts({ items, onClose }: { items: ToastItem[]; onClose: (id: string) => void }) {
+  const newest = items[items.length - 1];
+  useMascotReaction(newest?.tone ?? 'success', newest ? [newest.id] : []);
   useEffect(() => {
     const timers = items.filter((i) => i.tone === 'success').map((i) => setTimeout(() => onClose(i.id), 5000));
     return () => timers.forEach(clearTimeout);

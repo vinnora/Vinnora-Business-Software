@@ -11,7 +11,7 @@ import { objectAccess } from '@/lib/data/access';
 import type { RecordView } from '@/lib/data/records';
 import { isId, isoDay, num, rawRecord, rawRecords, str } from '@/lib/finance/system';
 import { addDays } from '@/lib/inventory/stock';
-import { formatDateIN, formatINR } from '@/lib/india';
+import { dateFromToday, formatDateIN, formatINR } from '@/lib/india';
 import { billPurchaseOrder, chooseTenderBid, inviteTenderVendors, rescoreVendors } from '@/lib/purchase/actions';
 import { billable, compareBids, scoreVendor, suggestedVendors, tenderBids, tenderLines } from '@/lib/purchase/purchase';
 import { ActionButton } from '@/components/sales/sales-buttons';
@@ -64,7 +64,7 @@ export async function PurchaseButtons({ cu, object, record, appHref }: { cu: CU;
         action={billPurchaseOrder.bind(null, appHref, id)}
         fields={[
           { name: 'vendorInvoiceNo', label: 'Vendor’s invoice no.', required: true },
-          { name: 'billDate', label: 'Bill date', type: 'date', defaultValue: new Date().toISOString().slice(0, 10) },
+          { name: 'billDate', label: 'Bill date', type: 'date', defaultValue: dateFromToday(cu.org.timezone) },
         ]}
         label="Create bill"
         submit={`Draft bill for ${formatINR(b.taxable + b.gst)}`}

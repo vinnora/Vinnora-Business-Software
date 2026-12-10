@@ -3,7 +3,7 @@
 import { ActiveSwitch } from '@/components/ui/status-toggle';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useRef, useState, useTransition } from 'react';
+import { useId, useRef, useState, useTransition } from 'react';
 import { ChevronDown, ListTodo, Mail, MessageCircle, PencilLine, Plus, ReceiptText, Trash2, UserRoundCheck, X } from 'lucide-react';
 import type { AutomationAction, FilterCondition } from '@/lib/db/schema';
 import { deleteAutomation, saveAutomation, type AutomationInput } from '@/lib/automation/actions';
@@ -377,7 +377,7 @@ function EmailEditor({ a, data, onChange }: { a: Extract<AutomationAction, { typ
   const toggle = (path: string) => onChange({ to: a.to.includes(path) ? a.to.filter((p) => p !== path) : [...a.to, path] });
   return (
     <div className="space-y-3">
-      <Labeled label="Send to">
+      <Labeled label="Send to" group>
         <div className="flex flex-wrap gap-2">
           {data.emailOptions.map((o) => {
             const on = a.to.includes(o.path);
@@ -396,7 +396,7 @@ function EmailEditor({ a, data, onChange }: { a: Extract<AutomationAction, { typ
         </div>
         <input className="field-input mt-2" value={a.otherTo || ''} onChange={(e) => onChange({ otherTo: e.target.value })} placeholder="Other addresses (optional), e.g. sales@yourcompany.in" />
       </Labeled>
-      <Labeled label="From">
+      <Labeled label="From" group>
         <div className="inline-flex overflow-hidden rounded-md border border-line">
           {(
             [
@@ -512,18 +512,30 @@ function UserSelect({ value, onChange, users, relative }: { value: string; onCha
   );
 }
 
-function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
+/** A caption for one control (a real <label>), or for a set of buttons (group named by the caption). */
+function Labeled({ label, group, children }: { label: string; group?: boolean; children: React.ReactNode }) {
+  const id = useId();
+  if (group)
+    return (
+      <div role="group" aria-labelledby={id}>
+        <span id={id} className="mb-1 block text-xs font-medium">
+          {label}
+        </span>
+        {children}
+      </div>
+    );
   return (
-    <div>
+    <label className="block">
       <span className="mb-1 block text-xs font-medium">{label}</span>
       {children}
-    </div>
+    </label>
   );
 }
 
 /** Text box with an "Insert field" picker that drops {{field}} at the cursor. */
 function MergeText({ label, value, onChange, fields, multiline, placeholder }: { label: string; value: string; onChange: (v: string) => void; fields: Option[]; multiline?: boolean; placeholder?: string }) {
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const id = useId();
   const insert = (path: string) => {
     const el = ref.current;
     const token = `{{${path}}}`;
@@ -538,7 +550,9 @@ function MergeText({ label, value, onChange, fields, multiline, placeholder }: {
   return (
     <div>
       <div className="mb-1 flex items-center">
-        <span className="text-xs font-medium">{label}</span>
+        <label htmlFor={id} className="text-xs font-medium">
+          {label}
+        </label>
         <select className="ml-auto rounded border border-line bg-white px-2 py-0.5 text-xs text-el" value="" onChange={(e) => e.target.value && insert(e.target.value)} aria-label={`Insert field into ${label}`}>
           <option value="">+ Insert field</option>
           {fields.map((f) => (
@@ -549,9 +563,9 @@ function MergeText({ label, value, onChange, fields, multiline, placeholder }: {
         </select>
       </div>
       {multiline ? (
-        <textarea ref={ref} rows={6} className="field-input font-[inherit]" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+        <textarea id={id} ref={ref} rows={6} className="field-input font-[inherit]" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
       ) : (
-        <input ref={ref} className="field-input" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+        <input id={id} ref={ref} className="field-input" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
       )}
     </div>
   );

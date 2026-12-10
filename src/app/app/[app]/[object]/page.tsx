@@ -1,3 +1,5 @@
+import { ViewSwitch } from '@/components/shell/view-switch';
+import { Pangolin } from '@/components/mascot/pangolin-mood';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
@@ -13,6 +15,14 @@ import { listAllRecords, listRecords } from '@/lib/data/records';
 import { isNumeric } from '@/lib/metadata/field-types';
 import { describeObject, getListViews, type ObjectDef } from '@/lib/metadata/describe';
 import { sequenceGaps } from '@/lib/finance/sequence';
+import type { Metadata } from 'next';
+
+export async function generateMetadata({ params }: PageProps<'/app/[app]/[object]'>): Promise<Metadata> {
+  const { object } = await params;
+  const cu = await requireUser();
+  const obj = await describeObject(cu.org.id, object);
+  return { title: obj?.pluralLabel ?? 'Records' };
+}
 
 export default function ObjectListPage(props: PageProps<'/app/[app]/[object]'>) {
   return (
@@ -100,6 +110,10 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
   const cols = columnFields(cu, obj, view?.columns?.length ? view.columns : ['name', 'ownerId', 'updatedAt']);
   const formatRules = view?.formatRules || [];
   const gaps = await sequenceGaps(cu.org.id, obj);
+  // Anything narrowing the list besides the search box: a status chip, the list view's own filters, or a parent record.
+  const filtered = Boolean(status || one('pid') || view?.filters?.length || (view?.scope && view.scope !== 'all'));
+  const plainView = views.find((v) => (!v.scope || v.scope === 'all') && !v.filters?.length);
+  const clearHref = `${base}?${new URLSearchParams({ ...(plainView ? { view: plainView.id } : {}), ...(mode === 'board' ? { mode: 'board' } : {}) })}`.replace(/\?$/, '');
 
   return (
     <div className="space-y-4">
@@ -111,12 +125,13 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
           <p className="text-xs uppercase tracking-wide text-muted">{obj.pluralLabel}</p>
           <ViewPicker views={views.map((v) => ({ id: v.id, name: v.name }))} current={view?.id} baseHref={base} />
         </div>
+        <ViewSwitch />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <form method="get" action={base} className="relative" role="search">
             {view && <input type="hidden" name="view" value={view.id} />}
             {mode === 'board' && <input type="hidden" name="mode" value="board" />}
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <input name="q" defaultValue={q} placeholder={`Search ${obj.pluralLabel.toLowerCase()}…`} className="field-input w-56 pl-9" type="search" />
+            <input name="q" defaultValue={q} aria-label={`Search ${obj.pluralLabel.toLowerCase()}`} placeholder={`Search ${obj.pluralLabel.toLowerCase()}…`} className="field-input w-56 pl-9" type="search" />
           </form>
           {pickable.length > 0 && (
             <div className="inline-flex rounded-md border border-line bg-white p-0.5" role="group" aria-label="Display as">
@@ -186,6 +201,8 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
           base={base}
           appHref={appHref}
           q={q}
+          filtered={filtered}
+          clearHref={clearHref}
           canCreate={access.create}
         />
       )}
@@ -213,6 +230,8 @@ async function Table({
   base,
   appHref,
   q,
+  filtered,
+  clearHref,
   canCreate,
 }: {
   cu: CU;
@@ -228,6 +247,8 @@ async function Table({
   base: string;
   appHref: string;
   q: string;
+  filtered: boolean;
+  clearHref: string;
   canCreate: boolean;
 }) {
   const result = await listRecords(cu, obj.apiName, { ...listOpts, page, pageSize: size });
@@ -257,8 +278,24 @@ async function Table({
         formatRules={formatRules}
         emptyText={
           <>
-            {q ? `No ${obj.pluralLabel.toLowerCase()} match “${q}”.` : `No ${obj.pluralLabel.toLowerCase()} yet.`}
-            {canCreate && !q && (
+            <Pangolin mood={q || filtered ? 'curious' : 'sleeping'} size={110} className="mb-2" />
+            <br />
+            {q && filtered
+              ? `No ${obj.pluralLabel.toLowerCase()} match “${q}” with these filters.`
+              : q
+                ? `No ${obj.pluralLabel.toLowerCase()} match “${q}”.`
+                : filtered
+                  ? `No ${obj.pluralLabel.toLowerCase()} match these filters.`
+                  : `No ${obj.pluralLabel.toLowerCase()} yet.`}
+            {(q || filtered) && (
+              <>
+                {' '}
+                <Link href={clearHref} className="font-medium text-el hover:underline">
+                  Clear filters
+                </Link>
+              </>
+            )}
+            {canCreate && !q && !filtered && (
               <>
                 {' '}
                 <Link href={`${base}/new`} className="font-medium text-el hover:underline">

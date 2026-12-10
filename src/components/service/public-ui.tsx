@@ -88,7 +88,7 @@ export function SlotPicker({
       </div>
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
         {current?.[1].map((s) => (
-          <button key={s.start} type="button" onClick={() => setChosen(s.start)} className={`rounded-md border px-2 py-2 text-sm tabular-nums ${chosen === s.start ? 'border-el bg-el text-white' : 'border-line bg-white hover:border-el'}`} style={chosen === s.start ? accent : undefined}>
+          <button key={s.start} type="button" aria-pressed={chosen === s.start} onClick={() => setChosen(s.start)} className={`rounded-md border px-2 py-2 text-sm tabular-nums ${chosen === s.start ? 'border-el bg-el text-white' : 'border-line bg-white hover:border-el'}`} style={chosen === s.start ? accent : undefined}>
             {time(s.start)}
           </button>
         ))}

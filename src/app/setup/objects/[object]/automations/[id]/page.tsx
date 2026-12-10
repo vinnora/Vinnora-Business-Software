@@ -10,6 +10,9 @@ import { automationRuns, automations } from '@/lib/db/schema';
 import { formatDateTimeIN } from '@/lib/india';
 import { describeObject } from '@/lib/metadata/describe';
 import { RunStatus } from '../run-status';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/automations/[id]'>) => objectTitle(params, (o) => `Automation · ${o.label}`, 'Automation');
 
 export default function AutomationPage(props: PageProps<'/setup/objects/[object]/automations/[id]'>) {
   return (

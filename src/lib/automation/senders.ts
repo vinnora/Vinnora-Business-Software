@@ -58,3 +58,6 @@ export async function sendWhatsApp(to: string, text: string): Promise<Outcome> {
   if (!res.ok) return { status: 'failed', message: `WhatsApp error ${res.status}: ${(await res.text()).slice(0, 200)}` };
   return { status: 'done', message: `WhatsApp sent to +${to}` };
 }
+
+/** Whether outgoing email is set up on this server. */
+export const emailConfigured = () => Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);

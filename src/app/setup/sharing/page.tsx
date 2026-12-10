@@ -2,6 +2,9 @@ import { Suspense } from 'react';
 import { SharingDefaultsForm, SharingRulesManager } from '@/components/setup/security-forms';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { can, objectsWithApps, securityLists } from '@/lib/security/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Sharing' };
 
 export default function SharingPage() {
   return (

@@ -5,6 +5,9 @@ import { requireSetupAccess } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import type { FieldType } from '@/lib/metadata/field-types';
 import { fieldEditorData } from '@/lib/setup/editor-data';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/fields/[field]'>) => objectTitle(params, (o) => `Field · ${o.label}`, 'Field');
 
 export default function EditFieldPage(props: PageProps<'/setup/objects/[object]/fields/[field]'>) {
   return (

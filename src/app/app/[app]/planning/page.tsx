@@ -15,6 +15,9 @@ import { ActionButton } from '@/components/sales/sales-buttons';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { DayChart, type ChartBar, type ChartRow } from '@/components/service/service-ui';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Planning' };
 
 const VIEWS = [
   ['employee', 'By employee'],
@@ -89,6 +92,7 @@ async function Planning({ params, searchParams }: PageProps<'/app/[app]/planning
 
 function Nav({ base, from, span }: { base: string; from: string; span: number }) {
   const s = span === 1 ? 'day' : span === 28 ? 'month' : 'week';
+  const unit = s === 'month' ? '4 weeks' : s;
   return (
     <div className="flex flex-wrap gap-1 text-sm">
       {(['day', 'week', 'month'] as const).map((k) => (
@@ -96,13 +100,13 @@ function Nav({ base, from, span }: { base: string; from: string; span: number })
           {k === 'day' ? 'Day' : k === 'week' ? 'Week' : '4 weeks'}
         </Link>
       ))}
-      <Link href={`${base}&span=${s}&from=${addDays(from, -span)}`} className="btn-secondary !py-0.5">
+      <Link href={`${base}&span=${s}&from=${addDays(from, -span)}`} className="btn-secondary !py-0.5" aria-label={`Previous ${unit}`} title={`Previous ${unit}`}>
         ‹
       </Link>
       <Link href={`${base}&span=${s}`} className="btn-secondary !py-0.5">
         Today
       </Link>
-      <Link href={`${base}&span=${s}&from=${addDays(from, span)}`} className="btn-secondary !py-0.5">
+      <Link href={`${base}&span=${s}&from=${addDays(from, span)}`} className="btn-secondary !py-0.5" aria-label={`Next ${unit}`} title={`Next ${unit}`}>
         ›
       </Link>
     </div>
@@ -162,7 +166,7 @@ async function Chart({ cu, appHref, base, group, from, span, canEdit }: { cu: CU
                   <td className={TD}>{s.role}</td>
                   <td className={TD}>{s.project}</td>
                   <td className={`${TD} text-right`}>
-                    <ActionButton action={takeOpenShiftAction.bind(null, s.id)} label="Take it myself" busy="…" />
+                    <ActionButton action={takeOpenShiftAction.bind(null, s.id)} label="Take it myself" busy="Taking…" />
                   </td>
                 </tr>
               ))}

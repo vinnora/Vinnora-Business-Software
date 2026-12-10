@@ -1,14 +1,16 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import { Mail } from 'lucide-react';
 import { documentRecipient, emailDocument } from '@/lib/finance/email-document';
+import { Popover } from '@/components/ui/popover';
 
 /** Email a quotation, order or invoice to the customer, with links to view it and to pay. */
 export function EmailDocumentButton({ object, id, appHref, label }: { object: string; id: string; appHref: string; label: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   const [to, setTo] = useState('');
   const [note, setNote] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -23,12 +25,12 @@ export function EmailDocumentButton({ object, id, appHref, label }: { object: st
 
   return (
     <span className="relative inline-flex">
-      <button type="button" className="btn-secondary" onClick={toggle} aria-expanded={open} title={`Email this ${label.toLowerCase()} with links to view and pay`}>
+      <button ref={btn} type="button" className="btn-secondary" onClick={toggle} aria-expanded={open} aria-haspopup="dialog" title={`Email this ${label.toLowerCase()} with links to view and pay`}>
         <Mail className="h-4 w-4" /> Email
       </button>
-      {open && (
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} align="right" label={`Email this ${label.toLowerCase()}`} className="w-80 max-w-[92vw]">
         <form
-          className="absolute right-0 top-full z-20 mt-1 w-80 space-y-2 rounded-lg border border-line bg-white p-3 shadow-lg"
+          className="space-y-2 p-3"
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
@@ -61,7 +63,7 @@ export function EmailDocumentButton({ object, id, appHref, label }: { object: st
             </p>
           )}
         </form>
-      )}
+      </Popover>
     </span>
   );
 }

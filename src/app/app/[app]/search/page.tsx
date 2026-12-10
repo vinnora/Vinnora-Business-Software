@@ -1,5 +1,7 @@
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
+import { Search } from 'lucide-react';
 import { and, desc, eq, ilike, inArray } from 'drizzle-orm';
 import { ObjectIcon } from '@/components/icons';
 import { requireUser } from '@/lib/auth/current';
@@ -8,6 +10,8 @@ import { objectAccess, shareLevel } from '@/lib/data/access';
 import { getDb } from '@/lib/db';
 import { records } from '@/lib/db/schema';
 import { getApp, listObjects } from '@/lib/metadata/queries';
+
+export const metadata: Metadata = { title: 'Search' };
 
 export default function SearchPage(props: PageProps<'/app/[app]/search'>) {
   return (
@@ -46,7 +50,12 @@ async function Results({ params, searchParams }: PageProps<'/app/[app]/search'>)
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <h1 className="text-xl font-semibold">{q ? <>Results for “{q}”</> : 'Search'}</h1>
-      {!q && <p className="text-muted">Type in the search box above.</p>}
+      {/* Its own search box, so the page works on phones where the header has none. */}
+      <form method="get" action={`/app/${app}/search`} role="search" className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+        <input name="q" type="search" defaultValue={q} aria-label="Search all records" placeholder="Search customers, deals, tickets…" className="field-input w-full pl-9" autoFocus={!q} />
+      </form>
+      {!q && <p className="text-muted">Type a name and press Enter to search across this app.</p>}
       {q && visible.length === 0 && <p className="card p-8 text-center text-muted">No records match “{q}”.</p>}
       {[...groups].map(([objectId, list]) => {
         const o = byId.get(objectId)!;

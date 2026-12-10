@@ -16,6 +16,9 @@ import { fleetCosts } from '@/lib/hr/fleet';
 import { peopleTrends } from '@/lib/hr/reports';
 import { todayIn } from '@/lib/hr/attendance';
 import { Bar, Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'People' };
 
 const VIEWS = [
   ['overview', 'Overview'],
@@ -60,6 +63,7 @@ async function People({ params, searchParams }: PageProps<'/app/[app]/hr'>) {
   if (!objectAccess(cu, 'Employee').read) notFound();
   const orgId = cu.org.id;
   const appHref = `/app/${app}`;
+  const tz = cu.org.timezone || 'Asia/Kolkata';
   const base = `${appHref}/hr`;
   const hr = isHr(cu);
   const views = VIEWS.filter(([k]) => (k === 'trends' || k === 'appraisals' ? hr : k === 'recruitment' ? objectAccess(cu, 'Applicant').read : k === 'fleet' ? objectAccess(cu, 'Vehicle').read : true));
@@ -269,7 +273,7 @@ async function People({ params, searchParams }: PageProps<'/app/[app]/hr'>) {
                           <div className="text-muted">{s.jobs.find((x) => x.j.id === a.data.jobOpening)?.j.name}</div>
                           <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
                             {num(a.data.screeningScore) > 0 && <span className="rounded bg-el-tint px-1">{num(a.data.screeningScore)}%</span>}
-                            {str(a.data.interviewAt) && <span className="rounded bg-cyan-50 px-1">{new Date(str(a.data.interviewAt)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>}
+                            {str(a.data.interviewAt) && <span className="rounded bg-cyan-50 px-1" title={`Interview ${new Date(str(a.data.interviewAt)).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz })}`}>{new Date(str(a.data.interviewAt)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: tz })}</span>}
                             {days !== null && <span className={`rounded px-1 ${days > 7 ? 'bg-red-50 text-red-700' : 'bg-gray-100'}`}>{days} d</span>}
                           </div>
                         </Link>

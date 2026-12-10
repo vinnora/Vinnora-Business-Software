@@ -10,6 +10,9 @@ import { getDb } from '@/lib/db';
 import { validationRules } from '@/lib/db/schema';
 import { industryOf } from '@/lib/industries';
 import { describeObject } from '@/lib/metadata/describe';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/alert-rules'>) => objectTitle(params, (o) => `Alert Rules · ${o.label}`, 'Alert Rules');
 
 export default function AlertRulesPage(props: PageProps<'/setup/objects/[object]/alert-rules'>) {
   return (

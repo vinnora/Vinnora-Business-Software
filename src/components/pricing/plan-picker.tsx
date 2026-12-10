@@ -74,7 +74,7 @@ export function AppPicker({ value, onChange, suggested = [], addOns = [] }: { va
                 <Check className="h-3.5 w-3.5" />
               </span>
             </span>
-            <span className="mt-3 text-sm text-gray-700">{a.summary}</span>
+            <span className="mt-3 text-sm text-gray-700">{a.pitch}</span>
             <span className="mt-3 text-sm">
               {value.plan === 'starter' ? (
                 <span className="font-semibold">Free on Starter</span>

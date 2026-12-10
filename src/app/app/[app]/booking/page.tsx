@@ -13,6 +13,9 @@ import { istAt, istDay, istTime } from '@/lib/service/planning';
 import { nowMs, today } from '@/lib/service/views';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Booking' };
 
 const VIEWS = [
   ['upcoming', 'Upcoming'],
@@ -121,9 +124,9 @@ async function Upcoming({ cu, appHref, days, base }: { cu: CUser; appHref: strin
                                 Join
                               </a>
                             )}
-                            {can && ['Booked', 'Waiting for Payment'].includes(s) && <ActionButton action={setAppointmentStatus.bind(null, a.id, 'Confirmed')} label="Confirm" busy="…" primary />}
-                            {can && Date.parse(str(a.data.startAt)) < nowMs() && <ActionButton action={setAppointmentStatus.bind(null, a.id, 'Completed')} label="Done" busy="…" />}
-                            {can && Date.parse(str(a.data.startAt)) < nowMs() && <ActionButton action={setAppointmentStatus.bind(null, a.id, 'No-show')} label="No-show" busy="…" />}
+                            {can && ['Booked', 'Waiting for Payment'].includes(s) && <ActionButton action={setAppointmentStatus.bind(null, a.id, 'Confirmed')} label="Confirm" busy="Confirming…" primary />}
+                            {can && Date.parse(str(a.data.startAt)) < nowMs() && <ActionButton action={setAppointmentStatus.bind(null, a.id, 'Completed')} label="Done" busy="Saving…" />}
+                            {can && Date.parse(str(a.data.startAt)) < nowMs() && <ActionButton action={setAppointmentStatus.bind(null, a.id, 'No-show')} label="No-show" busy="Saving…" />}
                           </span>
                         )}
                       </td>
@@ -247,26 +250,30 @@ async function Analysis({ cu }: { cu: CUser }) {
           </table>
         </Section>
         <Section title="By host">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className={TH}>With</th>
-                <th className={THR}>Bookings</th>
-                <th className={THR}>Completed</th>
-                <th className={THR}>No-show</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...byHost.entries()].map(([k, l]) => (
-                <tr key={k || 'none'} className="border-t border-line">
-                  <td className={TD}>{hosts.get(k)?.name ?? 'A resource / nobody'}</td>
-                  <td className={TDR}>{l.length}</td>
-                  <td className={TDR}>{count(l, 'Completed')}</td>
-                  <td className={TDR}>{count(l, 'No-show')}</td>
+          {byHost.size ? (
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className={TH}>With</th>
+                  <th className={THR}>Bookings</th>
+                  <th className={THR}>Completed</th>
+                  <th className={THR}>No-show</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {[...byHost.entries()].map(([k, l]) => (
+                  <tr key={k || 'none'} className="border-t border-line">
+                    <td className={TD}>{hosts.get(k)?.name ?? 'A resource / nobody'}</td>
+                    <td className={TDR}>{l.length}</td>
+                    <td className={TDR}>{count(l, 'Completed')}</td>
+                    <td className={TDR}>{count(l, 'No-show')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <Empty text="No bookings in the last 90 days." />
+          )}
         </Section>
       </div>
       <Section title="Busiest start times">

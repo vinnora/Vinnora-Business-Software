@@ -6,6 +6,9 @@ import { requireSetupAccess } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { validationRules } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/alert-rules/[id]'>) => objectTitle(params, (o) => `Alert Rule · ${o.label}`, 'Alert Rule');
 
 export default function AlertRulePage(props: PageProps<'/setup/objects/[object]/alert-rules/[id]'>) {
   return (

@@ -1,3 +1,4 @@
+import { ViewSwitch } from '@/components/shell/view-switch';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { Suspense } from 'react';
@@ -17,6 +18,9 @@ import type { FormField } from '@/components/manufacturing/mfg-controls';
 import { components } from '@/lib/manufacturing/engine';
 import { localOf } from '@/lib/manufacturing/schedule';
 import { BigButton, MiniForm, StepList, Timer } from '@/components/manufacturing/mfg-controls';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Shop Floor' };
 
 export default function ShopFloorPage(props: PageProps<'/app/[app]/shopfloor'>) {
   return (
@@ -95,9 +99,12 @@ async function ShopFloor({ params, searchParams }: PageProps<'/app/[app]/shopflo
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold">Shop floor</h1>
-            <p className="text-sm text-muted">Choose the work center this tablet is at</p>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+            <div>
+              <h1 className="text-2xl font-semibold">Shop Floor</h1>
+              <p className="text-sm text-muted">Choose the work center this tablet is at</p>
+            </div>
+            <ViewSwitch />
           </div>
           {scanForm}
         </div>
@@ -396,7 +403,7 @@ async function ShopFloor({ params, searchParams }: PageProps<'/app/[app]/shopflo
         <div>
           <div className="text-xs text-muted">
             <Link className="text-el hover:underline" href={self}>
-              Shop floor
+              Shop Floor
             </Link>{' '}
             ›
           </div>

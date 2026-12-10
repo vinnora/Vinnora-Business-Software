@@ -289,7 +289,7 @@ export async function signAsSigner(token: string, input: { name: string; signatu
   const name = str(input.name).replace(/\s+/g, ' ');
   if (name.length < 2) return { ok: false, error: 'Type your full name' };
   if (!input.agree) return { ok: false, error: 'Tick the box to sign' };
-  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(str(input.signature)) || str(input.signature).length > 400000) return { ok: false, error: 'Sign in the box with your finger or mouse' };
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(str(input.signature)) || str(input.signature).length > 400000) return { ok: false, error: 'Sign in the box, or type your name.' };
   await hrSave(cu, 'Signer', s.id, { status: 'Signed', signedAt: new Date().toISOString() });
   await patchData(cu.org.id, s.id, { signature: input.signature, signedName: name });
   const all = await rawRecords(cu.org.id, 'Signer', eqData('signRequest', req.id), 50);

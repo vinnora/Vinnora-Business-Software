@@ -157,21 +157,18 @@ export function RecordForm({
       {sections.map((s) => (
         <section key={s.id} className="card overflow-hidden">
           <h2 className="border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark">{s.label}</h2>
-          <div className={`grid gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
-            {s.fields.map((col, ci) => (
-              <div key={ci} className="space-y-4">
-                {col.map((f) => (
-                  <FieldInput
-                    key={f.apiName}
-                    field={f}
-                    value={current[f.apiName]}
-                    refName={refNames[f.apiName]}
-                    error={errors[f.apiName]}
-                    controllingValue={f.settings.controllingField ? (live[f.settings.controllingField] ?? String(current[f.settings.controllingField] ?? '')) : undefined}
-                    onChangeValue={(v) => setLive((l) => ({ ...l, [f.apiName]: v }))}
-                  />
-                ))}
-              </div>
+          {/* Row by row across the columns, so fields side by side line up and no column leaves a gap. */}
+          <div className={`grid items-start gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+            {rowMajor(s.fields).map((f) => (
+              <FieldInput
+                key={f.apiName}
+                field={f}
+                value={current[f.apiName]}
+                refName={refNames[f.apiName]}
+                error={errors[f.apiName]}
+                controllingValue={f.settings.controllingField ? (live[f.settings.controllingField] ?? String(current[f.settings.controllingField] ?? '')) : undefined}
+                onChangeValue={(v) => setLive((l) => ({ ...l, [f.apiName]: v }))}
+              />
             ))}
           </div>
         </section>
@@ -192,6 +189,14 @@ export function RecordForm({
       </div>
     </form>
   );
+}
+
+/** A section's fields row by row across its columns (same as rowMajor in lib/data/layout-view). */
+function rowMajor<T>(cols: T[][]): T[] {
+  const out: T[] = [];
+  const rows = Math.max(0, ...cols.map((c) => c.length));
+  for (let r = 0; r < rows; r++) for (const c of cols) if (c[r] !== undefined) out.push(c[r]);
+  return out;
 }
 
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '';
@@ -442,6 +447,12 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
   const [results, setResults] = useState<{ id: string; name: string; sub?: string }[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [active, setActive] = useState(0);
+  const pick = (r: { id: string; name: string }) => {
+    setSelected(r);
+    setOpen(false);
+    setQ('');
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -450,6 +461,7 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
       try {
         const r = await fetch(`/api/lookup?object=${encodeURIComponent(f.settings.referenceTo || '')}&q=${encodeURIComponent(q)}`);
         setResults(r.ok ? await r.json() : []);
+        setActive(0);
       } finally {
         setLoading(false);
       }
@@ -479,6 +491,23 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
             onChange={(e) => setQ(e.target.value)}
             onFocus={() => setOpen(true)}
             onBlur={() => setTimeout(() => setOpen(false), 150)}
+            onKeyDown={(e) => {
+              // Enter picks the highlighted match instead of submitting the whole form.
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                if (open && results[active]) pick(results[active]);
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setOpen(true);
+                setActive((a) => Math.min(a + 1, results.length - 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((a) => Math.max(a - 1, 0));
+              } else if (e.key === 'Escape' && open) {
+                e.preventDefault();
+                setOpen(false);
+              }
+            }}
             placeholder={`Search ${f.label.toLowerCase()}…`}
             autoComplete="off"
             role="combobox"
@@ -492,18 +521,9 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
         <ul id={`lk-${f.apiName}`} className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-line bg-white py-1 shadow-lg" role="listbox">
           {loading && !results.length && <li className="px-3 py-2 text-sm text-muted">Searching…</li>}
           {!loading && !results.length && <li className="px-3 py-2 text-sm text-muted">No matches</li>}
-          {results.map((r) => (
-            <li key={r.id}>
-              <button
-                type="button"
-                className="w-full px-3 py-2 text-left text-sm hover:bg-el-tint"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setSelected(r);
-                  setOpen(false);
-                  setQ('');
-                }}
-              >
+          {results.map((r, i) => (
+            <li key={r.id} role="option" aria-selected={i === active}>
+              <button type="button" className={`w-full px-3 py-2 text-left text-sm ${i === active ? 'bg-el-tint' : 'hover:bg-el-tint'}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(r)}>
                 <div>{r.name || '(no name)'}</div>
                 {r.sub && <div className="text-xs text-muted">{r.sub}</div>}
               </button>

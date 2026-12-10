@@ -4,13 +4,13 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { CalendarCheck, Send, UserPlus } from 'lucide-react';
 
-/** Phone-only tab bar for field sales: today's follow-ups, quick add lead, share a quote. */
+/** Phone-only tab bar for field sales: today's follow-ups, quick add enquiry, share a quotation. */
 export function MobileTabs({ base }: { base: string }) {
   const pathname = usePathname();
   const tabs = [
     { href: `${base}/today`, label: 'Today', icon: CalendarCheck },
     { href: `${base}/quick`, label: 'Quick Add', icon: UserPlus },
-    { href: `${base}/share`, label: 'Share Quote', icon: Send },
+    { href: `${base}/share`, label: 'Share Quotation', icon: Send },
   ];
   return (
     <nav aria-label="Quick actions" className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">

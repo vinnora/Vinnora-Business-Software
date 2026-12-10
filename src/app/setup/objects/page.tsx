@@ -11,6 +11,9 @@ import { elementOf } from '@/lib/elements';
 import { isStdApp, objectSettingsInApp } from '@/lib/app-scope';
 import { listApps, listObjects } from '@/lib/metadata/queries';
 import { eq, sql } from 'drizzle-orm';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Object Manager' };
 
 export default function ObjectManagerPage(props: PageProps<'/setup/objects'>) {
   return (

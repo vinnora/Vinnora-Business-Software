@@ -20,6 +20,7 @@ export function GlobalSearch({ app }: { app: string }) {
       <input
         name="q"
         type="search"
+        aria-label="Search all records"
         placeholder="Search customers, deals, tickets…"
         className="w-full rounded-lg border border-white/20 bg-white/10 py-1.5 pl-9 pr-3 text-sm text-white placeholder:text-white/60 outline-none focus:border-white/50 focus:bg-white/20"
       />

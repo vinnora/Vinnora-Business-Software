@@ -7,6 +7,10 @@ import { listObjects } from '@/lib/metadata/queries';
 import { currentSetupApp } from '@/lib/setup/current-app';
 import { APP_SETTINGS, COMMON_SETTINGS } from '@/lib/settings-catalog';
 import { recentSettings, type SettingKind } from '@/lib/setup/recent';
+import { formatDateTimeIN } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Settings' };
 
 const KINDS: Record<SettingKind, { label: string; icon: LucideIcon }> = {
   object: { label: 'Object', icon: Box },
@@ -32,7 +36,7 @@ function timeAgo(d: Date, now = Date.now()) {
   if (h < 24) return `${h} hour${h > 1 ? 's' : ''} ago`;
   const days = Math.round(h / 24);
   if (days < 30) return `${days} day${days > 1 ? 's' : ''} ago`;
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  return formatDateTimeIN(d);
 }
 
 async function Home() {

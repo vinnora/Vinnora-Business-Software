@@ -6,7 +6,7 @@
  */
 import { useState } from 'react';
 import type { ForecastSeries, MonthRow } from '@/lib/crm/forecast';
-import { formatINR } from '@/lib/india';
+import { formatINR, formatINRShort } from '@/lib/india';
 
 const SERIES: { key: ForecastSeries; color: string }[] = [
   { key: 'Won', color: '#257de0' },
@@ -15,14 +15,6 @@ const SERIES: { key: ForecastSeries; color: string }[] = [
   { key: 'Pipeline', color: '#f2a600' },
 ];
 const HEIGHT = 200;
-
-/** Short rupee label for the axis: ₹4.5L, ₹1.2Cr. */
-function short(n: number) {
-  if (n >= 1e7) return `₹${(n / 1e7).toFixed(n >= 1e8 ? 0 : 1)}Cr`;
-  if (n >= 1e5) return `₹${(n / 1e5).toFixed(n >= 1e6 ? 0 : 1)}L`;
-  if (n >= 1e3) return `₹${Math.round(n / 1e3)}K`;
-  return `₹${Math.round(n)}`;
-}
 
 function niceMax(v: number) {
   if (v <= 0) return 1;
@@ -48,10 +40,10 @@ export function ForecastChart({ months }: { months: MonthRow[] }) {
       </ul>
       <div className="relative flex gap-2" style={{ height: HEIGHT + 24 }}>
         {/* Y axis */}
-        <div className="relative w-12 shrink-0 text-right text-[11px] text-muted" style={{ height: HEIGHT }}>
+        <div className="relative w-14 shrink-0 text-right text-[11px] text-muted" style={{ height: HEIGHT }}>
           {ticks.map((t) => (
             <span key={t} className="absolute right-0 -translate-y-1/2 tabular-nums" style={{ top: HEIGHT - (t / max) * HEIGHT }}>
-              {short(t)}
+              {formatINRShort(t)}
             </span>
           ))}
         </div>

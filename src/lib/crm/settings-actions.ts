@@ -72,7 +72,7 @@ export async function saveLeadSettings(input: LeadSettingsInput): Promise<Settin
       leadRouting: { enabled: Boolean(input.routing), userIds, scope: input.scope === 'external' ? 'external' : 'all', next: s.leadRouting?.next ?? 0 },
     }));
     revalidatePath('/setup/leads');
-    return { ok: true, message: 'Lead settings saved.' };
+    return { ok: true, message: 'Enquiry settings saved.' };
   });
 }
 

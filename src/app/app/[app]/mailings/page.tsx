@@ -5,14 +5,17 @@ import { FileDown } from 'lucide-react';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { isId, num, rawRecords, str } from '@/lib/finance/system';
-import { formatINR } from '@/lib/india';
+import { formatDateTimeIN, formatINR } from '@/lib/india';
 import { eqData } from '@/lib/inventory/stock';
 import { mkt, percent } from '@/lib/marketing/common';
 import { versionStats, type CampaignObject } from '@/lib/marketing/mailing';
 import { campaignOutcomes, deliveryBy, rates, sumDelivery, undelivered, utmFunnel, type Delivery } from '@/lib/marketing/stats';
 import { pickWinner } from '@/lib/marketing/actions';
-import { ActionButton } from '@/components/sales/sales-buttons';
+import { ConfirmActionButton } from '@/components/marketing/confirm-action-button';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Mailings' };
 
 const VIEWS = [
   ['overview', 'Overview'],
@@ -52,7 +55,7 @@ async function Mailings({ params, searchParams }: PageProps<'/app/[app]/mailings
     <div className="space-y-5">
       <Head
         title="Mailings"
-        text="Email, SMS and WhatsApp campaigns: delivery, opens, clicks, the leads, orders and revenue they brought, and what failed."
+        text="Email, SMS and WhatsApp campaigns: delivery, opens, clicks, the enquiries, orders and revenue they brought, and what failed."
         action={
           <div className="flex flex-wrap gap-2">
             <Link href={`${appHref}/EmailCampaign/new`} className="btn-primary">
@@ -68,7 +71,7 @@ async function Mailings({ params, searchParams }: PageProps<'/app/[app]/mailings
         }
       />
       <Tabs base={base} views={VIEWS} current={view} label="Mailing views" />
-      {view === 'overview' && <Overview orgId={orgId} appHref={appHref} base={base} credits={m.smsCredits ?? 0} lastRun={m.lastRunAt} />}
+      {view === 'overview' && <Overview orgId={orgId} base={base} credits={m.smsCredits ?? 0} lastRun={m.lastRunAt} />}
       {OBJECT_OF[view] && <Campaigns orgId={orgId} appHref={appHref} object={OBJECT_OF[view]} show={one(sp.show)} base={`${base}?view=${view}`} />}
       {view === 'ab' && <AbTests orgId={orgId} appHref={appHref} canSend={objectAccess(cu, 'EmailCampaign').edit} />}
       {view === 'links' && <Links orgId={orgId} appHref={appHref} />}
@@ -78,8 +81,11 @@ async function Mailings({ params, searchParams }: PageProps<'/app/[app]/mailings
   );
 }
 
-async function Overview({ orgId, appHref, base, credits, lastRun }: { orgId: string; appHref: string; base: string; credits: number; lastRun?: string }) {
-  const since = new Date(Date.now() - 30 * 86400_000);
+/** The moment n days before this request (outside the component: reading the clock is not render work). */
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
+
+async function Overview({ orgId, base, credits, lastRun }: { orgId: string; base: string; credits: number; lastRun?: string }) {
+  const since = daysAgo(30);
   const [e, s, w, res] = await Promise.all([deliveryBy(orgId, 'EmailCampaign', since), deliveryBy(orgId, 'SmsCampaign', since), deliveryBy(orgId, 'WhatsappCampaign', since), campaignOutcomes(orgId)]);
   const email = sumDelivery(e.values());
   const sms = sumDelivery(s.values());
@@ -99,7 +105,7 @@ async function Overview({ orgId, appHref, base, credits, lastRun }: { orgId: str
   const scheduled = [...(await rawRecords(orgId, 'EmailCampaign', eqData('status', 'Scheduled'), 50)), ...(await rawRecords(orgId, 'SmsCampaign', eqData('status', 'Scheduled'), 50)), ...(await rawRecords(orgId, 'WhatsappCampaign', eqData('status', 'Scheduled'), 50))];
   return (
     <div className="space-y-5">
-      <p className="text-xs text-muted">Last 30 days. {lastRun ? `Sending queue last worked ${new Date(lastRun).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.` : 'The sending queue runs while the app is open, or from /api/cron/marketing.'}</p>
+      <p className="text-xs text-muted">Last 30 days. {lastRun ? `Sending queue last worked ${formatDateTimeIN(lastRun)}.` : 'Scheduled sends go out automatically every few minutes.'}</p>
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Tile label="Emails sent" value={email.sent} hint={`${pct(re.delivery)} delivered`} href={`${base}?view=email`} />
         <Tile label="Open rate" value={pct(re.open)} hint={`${email.opened} opened`} />
@@ -109,7 +115,7 @@ async function Overview({ orgId, appHref, base, credits, lastRun }: { orgId: str
         <Tile label="WhatsApp sent" value={wa.sent} hint={`${percent(wa.opened, wa.delivered)}% read`} href={`${base}?view=whatsapp`} />
       </div>
       <div className="grid gap-3 sm:grid-cols-4">
-        <Tile label="Leads from campaigns" value={leads} hint="All time" />
+        <Tile label="Enquiries from campaigns" value={leads} hint="All time" />
         <Tile label="Orders" value={orders} />
         <Tile label="Revenue (invoiced)" value={money(revenue)} />
         <Tile label="Not delivered (24 h)" value={failed} warn={failed > 0} href={`${base}?view=undelivered`} />
@@ -129,7 +135,7 @@ async function Overview({ orgId, appHref, base, credits, lastRun }: { orgId: str
                 <tr key={c.id} className="border-t border-line">
                   <td className={TD}>{c.name}</td>
                   <td className={TD}>{str(c.data.status)}</td>
-                  <td className={TD}>{str(c.data.scheduledAt).slice(0, 16).replace('T', ' ') || '—'}</td>
+                  <td className={TD}>{formatDateTimeIN(c.data.scheduledAt) || '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -139,7 +145,7 @@ async function Overview({ orgId, appHref, base, credits, lastRun }: { orgId: str
         )}
       </Section>
       <p className="text-xs text-muted">
-        Open rates are estimates: some mail apps block the tracking picture, and some open every email automatically. Revenue is from invoices of orders whose deal came from an enquiry the campaign brought in. <Link href={`${appHref}/reports`} className="underline">Reports</Link> give more views.
+        Open rates are estimates: some mail apps block the tracking picture, and some open every email automatically. Revenue is from invoices of orders whose deal came from an enquiry the campaign brought in.
       </p>
     </div>
   );
@@ -167,7 +173,7 @@ async function Campaigns({ orgId, appHref, object, show, base }: { orgId: string
   return (
     <Section
       title={object === 'EmailCampaign' ? 'Email campaigns' : object === 'SmsCampaign' ? 'SMS campaigns' : 'WhatsApp campaigns'}
-      hint="Sent counts only real messages (tests left out). Leads, orders and revenue are from enquiries tied to the campaign."
+      hint="Sent counts only real messages (tests left out). Enquiries, orders and revenue are from enquiries tied to the campaign."
       action={
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {object === 'EmailCampaign' && (
@@ -200,7 +206,7 @@ async function Campaigns({ orgId, appHref, object, show, base }: { orgId: string
               <th className={THR}>{object === 'WhatsappCampaign' ? 'Read' : 'Opened'}</th>
               <th className={THR}>Clicked</th>
               <th className={THR}>Bounced</th>
-              <th className={THR}>Leads</th>
+              <th className={THR}>Enquiries</th>
               <th className={THR}>Orders</th>
               <th className={THR}>Revenue</th>
             </tr>
@@ -244,7 +250,7 @@ async function AbTests({ orgId, appHref, canSend }: { orgId: string; appHref: st
           const stats = await versionStats(orgId, object, c);
           const decided = stats.some((s) => s.v.data.abWinner === true);
           return (
-            <Section key={c.id} title={c.name} hint={`${str(c.data.status)} · winner by ${str(c.data.abWinnerBy) || 'Opens'}${str(c.data.abDecideAt) ? ` on ${str(c.data.abDecideAt).slice(0, 16).replace('T', ' ')} UTC` : ''}`}>
+            <Section key={c.id} title={c.name} hint={`${str(c.data.status)} · winner by ${str(c.data.abWinnerBy) || 'Opens'}${str(c.data.abDecideAt) ? ` on ${formatDateTimeIN(c.data.abDecideAt)}` : ''}`}>
               <table className="w-full text-sm">
                 <thead className="bg-gray-50">
                   <tr>
@@ -273,7 +279,7 @@ async function AbTests({ orgId, appHref, canSend }: { orgId: string; appHref: st
                         {s.clicked} ({percent(s.clicked, s.sent)}%)
                       </td>
                       <td className={TDR}>{s.replied}</td>
-                      <td className={TD}>{canSend && !decided && str(c.data.status) === 'Sending' && <ActionButton action={pickWinner.bind(null, object, c.id, s.v.id)} label="Send this to the rest" busy="Sending…" />}</td>
+                      <td className={TD}>{canSend && !decided && str(c.data.status) === 'Sending' && <ConfirmActionButton action={pickWinner.bind(null, object, c.id, s.v.id)} label="Send this to the rest" busy="Sending…" confirm={`Send “${s.v.name}” to everyone left in the audience now? This can't be undone.`} />}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -300,7 +306,7 @@ async function Links({ orgId, appHref }: { orgId: string; appHref: string }) {
               <th className={TH}>Short link</th>
               <th className={THR}>Clicks</th>
               <th className={THR}>Unique</th>
-              <th className={THR}>Leads</th>
+              <th className={THR}>Enquiries</th>
               <th className={THR}>Orders</th>
               <th className={THR}>Revenue</th>
             </tr>
@@ -362,7 +368,7 @@ async function Funnel({ orgId, days, base }: { orgId: string; days: number; base
               <th className={TH}>Campaign</th>
               <th className={THR}>Visits</th>
               <th className={THR}>Visitors</th>
-              <th className={THR}>Leads</th>
+              <th className={THR}>Enquiries</th>
               <th className={THR}>Deals</th>
               <th className={THR}>Orders</th>
               <th className={THR}>Order value</th>
@@ -418,7 +424,7 @@ async function Undelivered({ orgId, appHref }: { orgId: string; appHref: string 
                 <td className={TD}>{str(t.data.email) || str(t.data.mobile)}</td>
                 <td className={TD}>{str(t.data.status)}</td>
                 <td className={`${TD} max-w-md text-xs text-muted`}>{str(t.data.error)}</td>
-                <td className={TD}>{t.updatedAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</td>
+                <td className={TD}>{formatDateTimeIN(t.updatedAt.toISOString())}</td>
               </tr>
             ))}
           </tbody>

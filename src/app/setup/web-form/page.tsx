@@ -7,6 +7,9 @@ import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { formableFields } from '@/lib/crm/web-form';
 import { WEB_FORM_DEFAULT_FIELDS, WEB_FORM_REQUIRED } from '@/lib/crm/web-form-fields';
 import { describeObject } from '@/lib/metadata/describe';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Web Enquiry Form' };
 
 export default function WebFormSettingsPage() {
   return (

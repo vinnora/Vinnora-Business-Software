@@ -5,6 +5,9 @@ import { Lock, Plus } from 'lucide-react';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { FIELD_TYPE_MAP, type FieldType } from '@/lib/metadata/field-types';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/fields'>) => objectTitle(params, (o) => `Fields · ${o.label}`, 'Fields');
 
 export default function FieldsPage(props: PageProps<'/setup/objects/[object]/fields'>) {
   return (

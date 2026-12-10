@@ -2,6 +2,9 @@ import { Suspense } from 'react';
 import { CompanyForm } from '@/components/profile/forms';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { STATES } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Company Details' };
 
 export default function CompanyPage() {
   return (
@@ -33,6 +36,7 @@ async function Company() {
           pincode: o.pincode ?? '',
           fiscalYearStartMonth: o.fiscalYearStartMonth,
           timezone: o.timezone,
+          logo: o.settings?.logo ?? '',
           payment: {
             upiId: o.settings?.payment?.upiId ?? '',
             payeeName: o.settings?.payment?.payeeName ?? '',

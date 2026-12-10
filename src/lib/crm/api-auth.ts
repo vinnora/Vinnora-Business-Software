@@ -1,7 +1,7 @@
 /** REST API authentication: `Authorization: Bearer vnr_…`. Requests run as the key's user. */
 import { createHash } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
-import { userContext } from '@/lib/auth/current';
+import { billingLocked, userContext } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apiKeys } from '@/lib/db/schema';
 
@@ -18,7 +18,8 @@ export async function apiUser(req: Request) {
     .limit(1);
   if (!key) return null;
   const cu = await userContext(key.userId, key.orgId);
-  if (!cu) return null;
+  // Locked until the plan is paid.
+  if (!cu || billingLocked(cu)) return null;
   // At most one write a minute per key.
   if (!key.lastUsedAt || Date.now() - key.lastUsedAt.getTime() > 60_000) await db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, key.id));
   return cu;

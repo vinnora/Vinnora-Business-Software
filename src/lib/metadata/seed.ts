@@ -182,7 +182,7 @@ export function defaultLayout(obj: Pick<StdObject, 'fields' | 'highlights'>, chi
       sections.push({ id: `addr-${prefix}`, label, columns: 1, fields: [addr] });
     }
   }
-  const notes = obj.fields.filter(longText).map((f) => f.apiName);
+  const notes = obj.fields.filter((f) => longText(f) && !isAddress(f)).map((f) => f.apiName);
   if (notes.length) sections.push({ id: 'notes', label: 'Description & Notes', columns: 1, fields: [notes] });
   sections.push({ id: 'system', label: 'System Information', columns: 2, fields: [['createdById', 'createdAt'], ['updatedById', 'updatedAt']] });
 

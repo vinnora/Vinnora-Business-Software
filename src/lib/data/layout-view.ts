@@ -67,10 +67,59 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
       },
     };
   };
-  return layout.sections
+  const sections = layout.sections
     .filter((s) => s.id !== 'system')
     .map((s) => ({ id: s.id, label: s.label, columns: s.columns, fields: s.fields.map((col) => col.map((api) => (obj.byApi[api] ? toField(obj.byApi[api]) : null)).filter((x): x is FormField => Boolean(x))) }))
     .filter((s) => s.fields.some((c) => c.length));
+  return isNew ? requiredFirst(obj, sections, toField) : sections;
+}
+
+/**
+ * New records: every required field in one section at the top, so it can be filled in quickly, in the
+ * layout's order. A dropdown a required one depends on comes along (just before it), and a required
+ * field missing from the layout is added, so saving never fails on a field the user didn't see.
+ */
+function requiredFirst(obj: ObjectDef, sections: FormSection[], toField: (f: FieldDef) => FormField | null): FormSection[] {
+  const inLayout = new Map<string, FormField>();
+  for (const sec of sections) for (const col of sec.fields) for (const f of col) inLayout.set(f.apiName, f);
+  // Layout order reads across the columns of each section, row by row.
+  const ordered: FormField[] = [];
+  for (const sec of sections) {
+    const rows = Math.max(...sec.fields.map((c) => c.length));
+    for (let r = 0; r < rows; r++) for (const col of sec.fields) if (col[r]) ordered.push(col[r]);
+  }
+  const missing = obj.fields
+    .filter((f) => !inLayout.has(f.apiName) && f.required)
+    .map(toField)
+    .filter((f): f is FormField => Boolean(f?.required));
+  const top: FormField[] = [];
+  const add = (f: FormField | undefined) => {
+    if (!f || top.includes(f)) return;
+    const name = f.settings.controllingField;
+    const def = name ? obj.byApi[name] : undefined;
+    const ctl = name ? (inLayout.get(name) ?? (def ? (toField(def) ?? undefined) : undefined)) : undefined;
+    if (ctl && ctl.editable) add(ctl);
+    top.push(f);
+  };
+  for (const f of [...ordered, ...missing]) if (f.required) add(f);
+  if (!top.length) return sections;
+  const moved = new Set(top.map((f) => f.apiName));
+  const rest = sections.map((sec) => ({ ...sec, fields: sec.fields.map((col) => col.filter((f) => !moved.has(f.apiName))) })).filter((sec) => sec.fields.some((c) => c.length));
+  // Two columns, filled left-right so the order reads naturally.
+  const columns: FormField[][] = top.length > 1 ? [top.filter((_, i) => i % 2 === 0), top.filter((_, i) => i % 2 === 1)] : [top];
+  return [{ id: 'required', label: 'Required information', columns: top.length > 1 ? 2 : 1, fields: columns }, ...rest];
+}
+
+/**
+ * A section's fields in reading order, row by row across its columns. Laid out in a two-column grid,
+ * each row's fields sit side by side, and a longer column flows into both sides instead of leaving a
+ * gap beside it.
+ */
+export function rowMajor<T>(cols: T[][]): T[] {
+  const out: T[] = [];
+  const rows = Math.max(0, ...cols.map((c) => c.length));
+  for (let r = 0; r < rows; r++) for (const c of cols) if (c[r] !== undefined) out.push(c[r]);
+  return out;
 }
 
 /** Fields for list columns / related lists (by api name, only readable ones). */

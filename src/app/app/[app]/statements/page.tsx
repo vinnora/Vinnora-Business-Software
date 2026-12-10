@@ -8,6 +8,9 @@ import { financeOf } from '@/lib/finance/settings';
 import { gstSummary, ledgerMovements, type AccountRow, type GstLine } from '@/lib/finance/statements';
 import { round2 } from '@/lib/finance/system';
 import { dateFromToday, formatDateIN, formatINR } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Statements' };
 
 export default function StatementsPage(props: PageProps<'/app/[app]/statements'>) {
   return (

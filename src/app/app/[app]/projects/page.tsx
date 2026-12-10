@@ -11,6 +11,9 @@ import { canSeeProject, personalStages } from '@/lib/service/projects';
 import { loggedByTask, nowMs, toCards, toList, today } from '@/lib/service/views';
 import { TaskBoard, TaskTable } from '@/components/service/service-ui';
 import { Bar, Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Projects' };
 
 const VIEWS = [
   ['projects', 'Projects'],
@@ -280,28 +283,32 @@ async function Analysis({ cu, appHref }: { cu: CUser; appHref: string }) {
       </Section>
       <div className="grid gap-5 lg:grid-cols-2">
         <Section title="By person">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className={TH}>Assigned to</th>
-                <th className={THR}>Open</th>
-                <th className={THR}>Overdue</th>
-                <th className={THR}>Done</th>
-                <th className={THR}>Logged h</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...byPerson.entries()].map(([k, l]) => (
-                <tr key={k || 'none'} className="border-t border-line">
-                  <td className={TD}>{people.get(k)?.name ?? 'Nobody'}</td>
-                  <td className={TDR}>{l.filter((t) => str(t.data.status) !== 'Done').length}</td>
-                  <td className={`${TDR} ${l.some(late) ? 'text-red-700' : ''}`}>{l.filter(late).length}</td>
-                  <td className={TDR}>{l.filter((t) => str(t.data.status) === 'Done').length}</td>
-                  <td className={TDR}>{spent(l)}</td>
+          {byPerson.size ? (
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className={TH}>Assigned to</th>
+                  <th className={THR}>Open</th>
+                  <th className={THR}>Overdue</th>
+                  <th className={THR}>Done</th>
+                  <th className={THR}>Logged h</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {[...byPerson.entries()].map(([k, l]) => (
+                  <tr key={k || 'none'} className="border-t border-line">
+                    <td className={TD}>{people.get(k)?.name ?? 'Nobody'}</td>
+                    <td className={TDR}>{l.filter((t) => str(t.data.status) !== 'Done').length}</td>
+                    <td className={`${TDR} ${l.some(late) ? 'text-red-700' : ''}`}>{l.filter(late).length}</td>
+                    <td className={TDR}>{l.filter((t) => str(t.data.status) === 'Done').length}</td>
+                    <td className={TDR}>{spent(l)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <Empty text="No tasks yet." />
+          )}
         </Section>
         <Section title="By tag">
           {tags.size ? (

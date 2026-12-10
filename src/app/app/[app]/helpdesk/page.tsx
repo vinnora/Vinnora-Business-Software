@@ -10,6 +10,9 @@ import { addDays, usersById } from '@/lib/service/common';
 import { OPEN_TICKET } from '@/lib/service/helpdesk';
 import { nowMs, today } from '@/lib/service/views';
 import { Bar, Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Helpdesk' };
 
 const VIEWS = [
   ['teams', 'Teams'],
@@ -267,40 +270,44 @@ async function Agents({ cu, tickets }: { cu: CUser; tickets: RawRecord[] }) {
   const users = await usersById(cu.org.id, ids);
   return (
     <Section title="Agents" hint="Open load against each agent's limit (Support Team → agents), tickets resolved, ratings and hours logged on tickets (30 days).">
-      <table className="w-full text-sm">
-        <thead className="bg-gray-50">
-          <tr>
-            <th className={TH}>Agent</th>
-            <th className={THR}>Open</th>
-            <th className={THR}>Limit</th>
-            <th className={THR}>Resolved</th>
-            <th className={THR}>Past SLA</th>
-            <th className={THR}>Avg rating</th>
-            <th className={THR}>Hours on tickets</th>
-          </tr>
-        </thead>
-        <tbody>
-          {ids.map((u) => {
-            const mine = tickets.filter((t) => t.ownerId === u);
-            const limits = agents.filter((a) => a.data.user === u).map((a) => num(a.data.maxOpen)).filter(Boolean);
-            const open = mine.filter(isOpen).length;
-            const limit = limits.length ? Math.min(...limits) : 0;
-            const ratings = mine.map((t) => SCORE[str(t.data.satisfaction)]).filter(Boolean);
-            const hours = sheets.filter((s) => s.data.user === u).reduce((a, s) => a + num(s.data.hours), 0);
-            return (
-              <tr key={u} className="border-t border-line">
-                <td className={TD}>{users.get(u)?.name ?? 'Someone'}</td>
-                <td className={`${TDR} ${limit && open >= limit ? 'font-semibold text-red-700' : ''}`}>{open}</td>
-                <td className={TDR}>{limit || ''}</td>
-                <td className={TDR}>{mine.filter((t) => !isOpen(t)).length}</td>
-                <td className={TDR}>{mine.filter(overdue).length || ''}</td>
-                <td className={TDR}>{ratings.length ? `${avg(ratings)} / 5` : ''}</td>
-                <td className={TDR}>{Math.round(hours * 10) / 10 || ''}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      {ids.length ? (
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50">
+            <tr>
+              <th className={TH}>Agent</th>
+              <th className={THR}>Open</th>
+              <th className={THR}>Limit</th>
+              <th className={THR}>Resolved</th>
+              <th className={THR}>Past SLA</th>
+              <th className={THR}>Avg rating</th>
+              <th className={THR}>Hours on tickets</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ids.map((u) => {
+              const mine = tickets.filter((t) => t.ownerId === u);
+              const limits = agents.filter((a) => a.data.user === u).map((a) => num(a.data.maxOpen)).filter(Boolean);
+              const open = mine.filter(isOpen).length;
+              const limit = limits.length ? Math.min(...limits) : 0;
+              const ratings = mine.map((t) => SCORE[str(t.data.satisfaction)]).filter(Boolean);
+              const hours = sheets.filter((s) => s.data.user === u).reduce((a, s) => a + num(s.data.hours), 0);
+              return (
+                <tr key={u} className="border-t border-line">
+                  <td className={TD}>{users.get(u)?.name ?? 'Someone'}</td>
+                  <td className={`${TDR} ${limit && open >= limit ? 'font-semibold text-red-700' : ''}`}>{open}</td>
+                  <td className={TDR}>{limit || ''}</td>
+                  <td className={TDR}>{mine.filter((t) => !isOpen(t)).length}</td>
+                  <td className={TDR}>{mine.filter(overdue).length || ''}</td>
+                  <td className={TDR}>{ratings.length ? `${avg(ratings)} / 5` : ''}</td>
+                  <td className={TDR}>{Math.round(hours * 10) / 10 || ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : (
+        <Empty text="No agents or assigned tickets yet." />
+      )}
     </Section>
   );
 }

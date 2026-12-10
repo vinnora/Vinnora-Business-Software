@@ -173,7 +173,7 @@ export function KanbanBoard({
                       className={`rounded-lg border border-line bg-white p-3 text-sm shadow-sm ${card.canEdit ? 'cursor-grab active:cursor-grabbing' : ''} ${dragId === card.id ? 'opacity-50' : ''}`}
                     >
                       <div className="flex items-start gap-2">
-                        <Link href={`${recordHref}/${card.id}`} className="min-w-0 flex-1 font-medium text-el hover:underline" style={fmt.row ? { color: 'inherit' } : undefined}>
+                        <Link href={`${recordHref}/${card.id}`} className="min-w-0 flex-1 break-words font-medium text-el hover:underline" style={fmt.row ? { color: 'inherit' } : undefined}>
                           {String(card.values.name || '(no name)')}
                         </Link>
                         {saving.has(card.id) && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted" aria-label="Saving" />}

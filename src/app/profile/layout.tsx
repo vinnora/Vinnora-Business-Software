@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import { ChevronLeft, LogOut } from 'lucide-react';
 import { ProfileNav } from '@/components/profile/profile-nav';
 import { UserMenu } from '@/components/user-menu';
+import { CompanyBrand } from '@/components/shell/company-brand';
 import { logout } from '@/lib/auth/actions';
 import { requireUser } from '@/lib/auth/current';
 import { elementVars } from '@/lib/elements';
@@ -24,12 +25,8 @@ async function Shell({ children }: { children: React.ReactNode }) {
     <>
       <header className="bg-slate-950 text-white">
         <div className="flex h-16 items-center justify-between px-6">
-          <Link href="/" className="flex items-center gap-2.5" title="Back to Vinnora">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/10 font-bold">V</span>
-            <div>
-              <div className="text-[11px] uppercase tracking-[0.25em] text-white/50">Vinnora</div>
-              <div className="-mt-0.5 text-sm font-semibold">{cu.org.name}</div>
-            </div>
+          <Link href="/" className="flex min-w-0 items-center" title="Back to the apps">
+            <CompanyBrand name={cu.org.name} logo={cu.org.settings?.logo} />
           </Link>
           <UserMenu name={cu.user.name} email={cu.user.email} />
         </div>

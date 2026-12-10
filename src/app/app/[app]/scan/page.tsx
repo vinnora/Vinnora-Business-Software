@@ -11,6 +11,9 @@ import { aiConfigured } from '@/lib/finance/capture/ai';
 import { inboundPath } from '@/lib/finance/capture/inbound';
 import { kickBillQueue } from '@/lib/finance/capture/process';
 import { formatDateIN } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Scan Bills' };
 
 export default function ScanPage(props: PageProps<'/app/[app]/scan'>) {
   return (

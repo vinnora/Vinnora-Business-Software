@@ -39,6 +39,7 @@ import {
 import { SmsBox } from './controls';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { ActionButton } from '@/components/sales/sales-buttons';
+import { ConfirmActionButton } from './confirm-action-button';
 
 type CU = NonNullable<CurrentUser>;
 const CAMPAIGNS: CampaignObject[] = ['EmailCampaign', 'SmsCampaign', 'WhatsappCampaign'];
@@ -82,14 +83,15 @@ export async function MarketingButtons({ cu, object, record, appHref }: { cu: CU
           </Link>
         )}
         {edit && open && <MiniForm action={testFrom.bind(null, object, id) as never} label="Send test" submit="Send" busy="Sending…" fields={[{ name: 'to', label: object === 'EmailCampaign' ? 'Emails (commas)' : 'Mobile numbers (commas)', defaultValue: test, required: true }]} />}
-        {edit && open && !version && <ActionButton primary action={launchCampaign.bind(null, object, id)} label={status === 'Scheduled' ? 'Send now' : 'Send'} busy="Queuing…" />}
-        {edit && status === 'Draft' && !version && <MiniForm action={scheduleFrom.bind(null, object, id) as never} label="Schedule" submit="Schedule" busy="…" fields={[{ name: 'at', label: 'Send at (India time, YYYY-MM-DDTHH:MM)', placeholder: '2026-12-20T10:00', required: true }]} />}
-        {edit && (status === 'Scheduled' || status === 'Sending') && !version && <ActionButton action={cancelCampaign.bind(null, object, id)} label={status === 'Scheduled' ? 'Unschedule' : 'Stop sending'} busy="…" />}
+        {edit && open && !version && <ConfirmActionButton primary action={launchCampaign.bind(null, object, id)} label={status === 'Scheduled' ? 'Send now' : 'Send'} busy="Queuing…" confirm="Send this campaign to everyone in its audience now? This can't be undone." />}
+        {edit && status === 'Draft' && !version && <MiniForm action={scheduleFrom.bind(null, object, id) as never} label="Schedule" submit="Schedule" busy="Scheduling…" fields={[{ name: 'at', label: 'Send at (India time, YYYY-MM-DDTHH:MM)', placeholder: '2026-12-20T10:00', required: true }]} />}
+        {edit && status === 'Scheduled' && !version && <ActionButton action={cancelCampaign.bind(null, object, id)} label="Unschedule" busy="Unscheduling…" />}
+        {edit && status === 'Sending' && !version && <ConfirmActionButton action={cancelCampaign.bind(null, object, id)} label="Stop sending" busy="Stopping…" confirm="Stop sending this campaign? People who haven't got it yet won't get it." />}
         {edit && open && object !== 'WhatsappCampaign' && <ActionButton action={addCampaignVersion.bind(null, object, version ? str(v.abVariantOf) : id)} label="Add A/B version" busy="Copying…" title="A copy to change (subject, design or message); each version goes to a share of the people first" />}
-        {edit && status === 'Sending' && v.abTest === true && !version && <ActionButton action={pickWinner.bind(null, object, id, undefined)} label="Pick winner now" busy="…" />}
+        {edit && status === 'Sending' && v.abTest === true && !version && <ConfirmActionButton action={pickWinner.bind(null, object, id, undefined)} label="Pick winner now" busy="Picking…" confirm="Pick the winning version now and send it to everyone left in the audience?" />}
         {edit && <ActionButton action={copyCampaign.bind(null, object, id)} label="Copy" busy="Copying…" />}
-        {edit && object === 'EmailCampaign' && <ActionButton action={setCampaignFlag.bind(null, object, id, 'isTemplate', v.isTemplate !== true)} label={v.isTemplate === true ? 'Not a template' : 'Save as template'} busy="…" />}
-        {edit && object === 'EmailCampaign' && !open && <ActionButton action={setCampaignFlag.bind(null, object, id, 'archived', v.archived !== true)} label={v.archived === true ? 'Unarchive' : 'Archive'} busy="…" />}
+        {edit && object === 'EmailCampaign' && <ActionButton action={setCampaignFlag.bind(null, object, id, 'isTemplate', v.isTemplate !== true)} label={v.isTemplate === true ? 'Not a template' : 'Save as template'} busy="Saving…" />}
+        {edit && object === 'EmailCampaign' && !open && <ActionButton action={setCampaignFlag.bind(null, object, id, 'archived', v.archived !== true)} label={v.archived === true ? 'Unarchive' : 'Archive'} busy="Saving…" />}
       </>
     );
   }
@@ -110,7 +112,7 @@ export async function MarketingButtons({ cu, object, record, appHref }: { cu: CU
         </Link>
       </>
     );
-  if (object === 'SocialPost' && edit && isId(v.socialAccount) && !['Published', 'Cancelled'].includes(str(v.status))) return <ActionButton primary action={publishSocialPost.bind(null, id)} label="Publish now" busy="Publishing…" />;
+  if (object === 'SocialPost' && edit && isId(v.socialAccount) && !['Published', 'Cancelled'].includes(str(v.status))) return <ConfirmActionButton primary action={publishSocialPost.bind(null, id)} label="Publish now" busy="Publishing…" confirm="Post this to your page now?" />;
   if (object === 'SocialAccount' && edit && ['Facebook Page', 'Instagram'].includes(str(v.platform)))
     return <MiniForm action={connectSocialAccount.bind(null, id) as never} label={str(v.status) === 'Connected' ? 'Reconnect' : 'Connect'} submit="Connect" busy="Checking…" fields={[{ name: 'token', label: 'Page access token', type: 'textarea', required: true }]} />;
   if (object === 'WhatsappAccount')
@@ -128,7 +130,7 @@ export async function MarketingButtons({ cu, object, record, appHref }: { cu: CU
             Open in WhatsApp inbox
           </Link>
         )}
-        {!isId(v.enquiry) && !isId(v.contact) && objectAccess(cu, 'Enquiry').create && <ActionButton action={chatToEnquiry.bind(null, id)} label="Make enquiry" busy="…" />}
+        {!isId(v.enquiry) && !isId(v.contact) && objectAccess(cu, 'Enquiry').create && <ActionButton action={chatToEnquiry.bind(null, id)} label="Make enquiry" busy="Creating…" />}
       </>
     );
 
@@ -213,7 +215,7 @@ export async function MarketingPanels({ cu, object, record, appHref }: { cu: CU;
           </p>
         </div>
         <div>
-          <p className="text-xs text-muted">Leads · orders · revenue</p>
+          <p className="text-xs text-muted">Enquiries · orders · revenue</p>
           <p className="text-xl font-semibold tabular-nums">
             {o?.leads ?? 0} · {o?.orders ?? 0}
           </p>

@@ -6,8 +6,10 @@ import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/lib/db';
 import { orgs, profiles, users } from '@/lib/db/schema';
 import { ensureStandardApps } from '@/lib/metadata/upgrade';
+import { billingBlocked } from '@/lib/billing';
 import { appSubscribed } from '@/lib/pricing';
 import { readSession } from './session';
+import { setRequestTimeZone } from '@/lib/time-zone';
 import { clientIp, DEFAULT_SESSION_HOURS, EMPTY_SHARING, ipAllowed, loadSharing } from './sharing';
 
 export type CurrentUser = Awaited<ReturnType<typeof loadCurrentUser>>;
@@ -47,6 +49,7 @@ export async function userContext(userId: string, orgId: string) {
   void _omit;
   // Whose records the user reaches beyond their own (role hierarchy, sharing rules, manual shares).
   const sharing = row.profile?.systemPermissions?.viewAllData && row.profile?.systemPermissions?.modifyAllData ? EMPTY_SHARING : await loadSharing(db, orgId, userId, row.user.roleId, row.org.settings?.security);
+  setRequestTimeZone(row.org.timezone);
   return { user, org: row.org, profile: row.profile, sharing };
 }
 
@@ -68,10 +71,16 @@ export function hasSystemPermission(cu: NonNullable<CurrentUser>, key: string): 
 export async function requireSetupAccess() {
   const cu = await requireUser();
   if (!hasSystemPermission(cu, 'viewSetup') && !hasSystemPermission(cu, 'customizeApplication')) redirect('/');
+  if (billingLocked(cu)) redirect('/profile/plan/checkout');
   return cu;
 }
 
-/** Whether the user may open an app: their profile gives access and the workspace subscribes to it. */
+/** Whether the user may open an app: their profile gives access, the workspace subscribes to it and has paid (sandboxes follow their live workspace). */
 export function canOpenApp(cu: NonNullable<CurrentUser>, apiName: string): boolean {
-  return (cu.profile?.appAccess || []).includes(apiName) && appSubscribed(cu.org.subscription, apiName);
+  return (cu.profile?.appAccess || []).includes(apiName) && appSubscribed(cu.org.subscription, apiName) && !billingLocked(cu);
+}
+
+/** The workspace's apps are locked until its plan is paid (see src/lib/billing.ts). */
+export function billingLocked(cu: NonNullable<CurrentUser>): boolean {
+  return !cu.org.parentOrgId && billingBlocked(cu.org.subscription);
 }

@@ -9,6 +9,9 @@ import { listApps } from '@/lib/metadata/queries';
 import { SYSTEM_PERMISSIONS } from '@/lib/metadata/seed';
 import { ADMIN_PROFILE, can, objectsWithApps, securityLists } from '@/lib/security/queries';
 import { fieldSecurityRows } from '@/lib/security/fields';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Profile' };
 
 export default function ProfilePage(props: PageProps<'/setup/profiles/[id]'>) {
   return (

@@ -107,6 +107,8 @@ export const users = pgTable(
     managerId: uuid('manager_id'),
     isActive: boolean('is_active').notNull().default(true),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+    /** The user's own view choices (src/lib/prefs). */
+    preferences: jsonb('preferences').$type<UserPreferences>().notNull().default({}),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('users_email').on(t.email), index('users_org').on(t.orgId)],
@@ -794,6 +796,8 @@ export interface SecurityPolicy {
 }
 
 export interface OrgSettings {
+  /** The company's logo (Company Details): a small PNG, JPEG or WebP data URL, shown in the app launcher. */
+  logo?: string | null;
   /** Version of the standard metadata the workspace has (src/lib/metadata/upgrade.ts). */
   metadataVersion?: number;
   /** Passwords, sessions and sign-in IPs (Settings → Security). */
@@ -849,6 +853,12 @@ export interface DeployedItem {
   error?: string;
 }
 
+/** Per-user view choices. */
+export interface UserPreferences {
+  /** Related lists the user hid on record pages, per object: "ChildObject.field" keys. */
+  hiddenRelatedLists?: Record<string, string[]>;
+}
+
 export interface Subscription {
   /** Plan key from src/lib/pricing.ts: starter, growth or scale. Missing on per-user subscriptions from before company plans. */
   plan?: string;
@@ -862,6 +872,45 @@ export interface Subscription {
   users?: number;
   pricePerUserMonth?: number;
   startedAt: string;
+  /** 'pending': a paid plan chosen at sign-up and not paid yet (apps stay locked). Missing: active. */
+  status?: 'pending' | 'active';
+  /** End of the paid period (ISO). Missing on workspaces from before online payment: no expiry. */
+  paidUntil?: string;
+  /** A checkout that was started and not paid yet. Paying it replaces plan, apps and term. */
+  order?: SubscriptionOrder;
+  /** Payments received, newest last (the last 24). */
+  payments?: SubscriptionPayment[];
+}
+
+export interface SubscriptionOrder {
+  /** Razorpay order id. */
+  id: string;
+  plan: string;
+  apps: string[];
+  months: number;
+  /** Rupees, before GST: the new term's price less the credit for unused time. */
+  subtotal: number;
+  credit: number;
+  gst: number;
+  /** Rupees charged, with GST. */
+  amount: number;
+  createdAt: string;
+}
+
+export interface SubscriptionPayment {
+  /** Razorpay payment id ('dev_…' for activations without payment in development). */
+  paymentId: string;
+  orderId: string;
+  plan: string;
+  apps: string[];
+  months: number;
+  /** The term's full price before GST and credit, used to credit unused time on a later change. */
+  value: number;
+  /** Rupees charged, with GST. */
+  amount: number;
+  gst: number;
+  paidAt: string;
+  periodEnd: string;
 }
 
 export interface ObjectPermission {

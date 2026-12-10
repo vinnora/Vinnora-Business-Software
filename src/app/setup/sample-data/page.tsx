@@ -2,6 +2,9 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { SampleDataForm } from '@/components/setup/sample-data-form';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Sample Data' };
 
 export default function SampleDataPage() {
   return (

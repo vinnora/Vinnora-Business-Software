@@ -4,6 +4,9 @@ import { ChevronLeft } from 'lucide-react';
 import { UserForm } from '@/components/setup/security-forms';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'New User' };
 
 export default function NewUserPage() {
   return (

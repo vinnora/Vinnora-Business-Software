@@ -6,6 +6,9 @@ import { requireSetupAccess } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { duplicateRules } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/duplicate-rules/[id]'>) => objectTitle(params, (o) => `Duplicate Rule · ${o.label}`, 'Duplicate Rule');
 
 export default function DuplicateRulePage(props: PageProps<'/setup/objects/[object]/duplicate-rules/[id]'>) {
   return (

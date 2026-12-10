@@ -1,3 +1,4 @@
+import { ViewSwitch } from '@/components/shell/view-switch';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
@@ -17,6 +18,9 @@ import { inboundPath } from '@/lib/finance/capture/inbound';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { Gantt, type GanttRow } from '@/components/manufacturing/mfg-controls';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Manufacturing' };
 
 const VIEWS = [
   ['overview', 'To do'],
@@ -123,9 +127,12 @@ async function Manufacturing({ params, searchParams }: PageProps<'/app/[app]/man
   );
   const head = (text: string, action?: React.ReactNode) => (
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-semibold">Manufacturing</h1>
-        <p className="text-sm text-muted">{text}</p>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+        <div>
+          <h1 className="text-2xl font-semibold">Manufacturing</h1>
+          <p className="text-sm text-muted">{text}</p>
+        </div>
+        <ViewSwitch />
       </div>
       {action}
     </div>

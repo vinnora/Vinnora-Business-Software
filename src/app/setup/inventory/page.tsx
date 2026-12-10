@@ -4,6 +4,9 @@ import { Suspense } from 'react';
 import { InventorySettingsForm } from '@/components/setup/inventory-settings-form';
 import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Inventory Settings' };
 
 export default function InventorySettingsPage() {
   return (

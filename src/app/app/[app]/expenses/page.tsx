@@ -1,3 +1,4 @@
+import { ViewSwitch } from '@/components/shell/view-switch';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { after } from 'next/server';
@@ -17,6 +18,9 @@ import { claimTotals, managesExpenses, receiptFiles, type ReceiptFile } from '@/
 import { employeeOf } from '@/lib/finance/rules';
 import { isId, rawRecords, str, type RawRecord } from '@/lib/finance/system';
 import { formatDateIN, formatINR } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Expense Review' };
 
 export default function ExpensesPage(props: PageProps<'/app/[app]/expenses'>) {
   return (
@@ -111,9 +115,12 @@ async function Expenses({ params, searchParams }: PageProps<'/app/[app]/expenses
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+          <div>
           <h1 className="text-2xl font-semibold">Expense Review</h1>
           <p className="text-sm text-muted">Add receipts, group them into a report for approval, and review your team&apos;s reports with each receipt beside it.</p>
+          </div>
+          <ViewSwitch />
         </div>
         <div className="flex gap-2 text-sm">
           {objectAccess(cu, 'Expense').create && (

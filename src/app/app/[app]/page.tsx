@@ -1,19 +1,31 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { AlertTriangle, ArrowRight, CalendarClock, Clock, Flame, PhoneCall, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Box, CalendarClock, CheckCircle2, Clock, Download, FileSpreadsheet, Flame, PhoneCall, Plus, Send, TrendingUp, Users } from 'lucide-react';
+import { HomeTrendCard } from '@/components/home/home-trend';
+import { Pangolin } from '@/components/mascot/pangolin-mood';
+import { appHome, crmExtras, salesTrend, type HomeList } from '@/lib/home/app-home';
 import { ObjectIcon } from '@/components/icons';
 import { requireUser } from '@/lib/auth/current';
 import { homeData, type HomeItem } from '@/lib/crm/home';
 import { objectAccess } from '@/lib/data/access';
 import { listRecords } from '@/lib/data/records';
 import { dueReminders, type Reminder } from '@/lib/crm/reminders';
-import { formatDateIN, formatDateTimeIN, formatINRShort } from '@/lib/india';
+import { dateFromToday, formatDateIN, formatDateTimeIN, formatINRShort } from '@/lib/india';
 import { getApp, listObjects } from '@/lib/metadata/queries';
-import { STANDARD_APPS } from '@/lib/metadata/standard-objects';
+import { CRM_APP, STANDARD_APPS } from '@/lib/metadata/standard-objects';
 
 export default function AppHome(props: PageProps<'/app/[app]'>) {
   return (
-    <Suspense fallback={<div className="card h-64 animate-pulse" />}>
+    <Suspense
+      fallback={
+        <div className="grid h-64 place-items-center text-center text-sm text-muted">
+          <div>
+            <Pangolin mood="eating" size={120} />
+            <p className="mt-1">Crunching your numbers…</p>
+          </div>
+        </div>
+      }
+    >
       <Home {...props} />
     </Suspense>
   );
@@ -21,7 +33,7 @@ export default function AppHome(props: PageProps<'/app/[app]'>) {
 
 /** Objects whose numbers the sales & service dashboard shows (src/lib/crm/home.ts). */
 const DASHBOARD_OBJECTS = ['Enquiry', 'Deal', 'Invoice', 'Ticket'];
-const PAGE_TABS = new Set(['home', 'reports', 'forecast', 'statements', 'scan', 'expenses', 'calls', 'analysis', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'myspace', 'hr', 'timeoff', 'payroll', 'mailings', 'audience', 'social', 'whatsapp']);
+const PAGE_TABS = new Set(['home', 'forecast', 'statements', 'scan', 'expenses', 'calls', 'analysis', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'myspace', 'hr', 'timeoff', 'payroll', 'mailings', 'audience', 'social', 'whatsapp']);
 
 /** How many records of an object this user can see (for the app's record tiles). */
 async function countOf(cu: Awaited<ReturnType<typeof requireUser>>, api: string): Promise<number | null> {
@@ -78,15 +90,28 @@ function Row({ href, item, right }: { href: string; item: HomeItem; right?: stri
   );
 }
 
-/** Time of day for a reminder today, e.g. "3:30 pm". */
-const timeIN = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const LIST_ICONS = { alert: AlertTriangle, clock: Clock, calendar: CalendarClock, trend: TrendingUp, users: Users, box: Box, send: Send, check: CheckCircle2 } as const;
 
-function FollowUpRow({ base, r }: { base: string; r: Reminder }) {
+function ListPanel({ list }: { list: HomeList }) {
+  const title = list.total !== undefined && list.total > list.rows.length ? `${list.title} (${list.total})` : list.title;
+  return (
+    <Panel title={title} icon={LIST_ICONS[list.icon]} href={list.href} empty={list.empty}>
+      {list.rows.map((r) => (
+        <Row key={r.id} href={r.href} item={{ id: r.id, object: '', name: r.name, detail: r.detail ?? '', ...(r.late ? { tone: 'late' as const } : {}) }} right={r.right} />
+      ))}
+    </Panel>
+  );
+}
+
+/** Time of day for a reminder today in the company's time zone, e.g. "3:30 pm". */
+const timeIN = (iso: string, tz: string | null | undefined) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: tz || 'Asia/Kolkata' });
+
+function FollowUpRow({ base, r, tz }: { base: string; r: Reminder; tz: string | null | undefined }) {
   return (
     <Row
       href={r.related ? `${base}/${r.related.object}/${r.related.id}` : `${base}/FollowUp/${r.id}`}
       item={{ id: r.id, object: 'FollowUp', name: r.name, detail: r.type ?? '', ...(r.overdue ? { tone: 'late' as const } : {}) }}
-      right={r.overdue ? `Due ${formatDateIN(r.dueDate)}` : r.remindAt ? timeIN(r.remindAt) : 'Today'}
+      right={r.overdue ? `Due ${formatDateIN(r.dueDate)}` : r.remindAt ? timeIN(r.remindAt, tz) : 'Today'}
     />
   );
 }
@@ -100,9 +125,14 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
   const inApp = (k: string) => app.navItems.includes(k);
   const objs = new Map((await listObjects(cu.org.id)).map((o) => [o.apiName, o]));
   // The sales & service numbers only for apps that show those objects; every app gets its own record tiles.
-  const d = DASHBOARD_OBJECTS.some(inApp) ? await homeData(cu) : null;
-  const reminders = !d && objectAccess(cu, 'FollowUp').read ? await dueReminders(cu, 8) : null;
-  const tileObjects = app.navItems.filter((k) => !PAGE_TABS.has(k) && !DASHBOARD_OBJECTS.includes(k) && objs.has(k) && objectAccess(cu, k).read).slice(0, 12);
+  const own = await appHome(cu, app.apiName, base);
+  const d = !own && DASHBOARD_OBJECTS.some(inApp) ? await homeData(cu) : null;
+  const trend = own ? own.trend : app.apiName === CRM_APP && objectAccess(cu, 'Deal').read ? await salesTrend(cu) : null;
+  const reminders = !d && objectAccess(cu, 'FollowUp').read ? await dueReminders(cu, 6) : null;
+  // Win rate, pipeline by stage, top sellers, service levels and enquiry sources for the sales & service apps.
+  const extras = d ? await crmExtras(cu, base, inApp) : null;
+  // Record counts only for the admin's own apps, which have no dashboard of their own.
+  const tileObjects = own || app.isStandard ? [] : app.navItems.filter((k) => !PAGE_TABS.has(k) && !DASHBOARD_OBJECTS.includes(k) && objs.has(k) && objectAccess(cu, k).read).slice(0, 12);
   const tiles = await Promise.all(tileObjects.map(async (k) => ({ key: k, obj: objs.get(k)!, count: await countOf(cu, k) })));
   const firstName = cu.user.name.split(' ')[0];
 
@@ -131,6 +161,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       />
     ),
   ].filter(Boolean);
+  for (const m of [...(extras?.metrics ?? []), ...(own?.metrics ?? [])]) metrics.push(<Metric key={m.key} href={m.href} label={m.label} value={m.value} sub={m.sub} alert={m.alert} />);
 
   const quickKeys = STANDARD_APPS.find((a) => a.apiName === app.apiName)?.quickCreate ?? app.navItems.filter((k) => !PAGE_TABS.has(k)).slice(0, 4);
   const quick = quickKeys.filter((k) => inApp(k) && objs.has(k) && objectAccess(cu, k).create);
@@ -142,7 +173,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
           <h1 className="text-2xl font-semibold">
             {greeting(cu.org.timezone)}, {firstName}
           </h1>
-          <p className="text-sm text-muted">{d ? `${formatDateIN(d.today)} · here is what needs you today.` : app.description}</p>
+          <p className="text-sm text-muted">{d ? `${formatDateIN(d.today)} · here is what needs you today.` : own ? own.summary : app.description}</p>
         </div>
         {quick.length > 0 && (
           <div className="ml-auto flex flex-wrap gap-2">
@@ -156,6 +187,8 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       </div>
 
       {metrics.length > 0 && <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">{metrics}</div>}
+
+      {trend && <HomeTrendCard trend={trend} />}
 
       {inApp('inventory') && objectAccess(cu, 'StockMove').read && (
         <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Inventory reports">
@@ -199,8 +232,8 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       )}
 
       {inApp('analysis') && objectAccess(cu, 'Deal').read && (
-        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Reports">
-          <span className="text-muted">Reports:</span>
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Sales analysis">
+          <span className="text-muted">Sales analysis:</span>
           {[
             ['kpis', 'KPIs (invoiced, MRR, churn, CAC)'],
             ['activities', 'Activities & next actions'],
@@ -212,6 +245,23 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
             </Link>
           ))}
         </nav>
+      )}
+
+      {app.apiName === 'finance' && objectAccess(cu, 'Invoice').read && (
+        <form method="get" action="/api/exports/sales-register" className="card flex flex-wrap items-center gap-3 p-4">
+          <FileSpreadsheet className="h-5 w-5 text-el" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">Monthly Sales Register</p>
+            <p className="text-xs text-muted">For Tally or your CA: date, party, GSTIN, invoice no., taxable value, CGST, SGST, IGST and total for every invoice in the month.</p>
+          </div>
+          <input type="month" name="month" required defaultValue={dateFromToday(cu.org.timezone, 0).slice(0, 7)} className="field-input !w-auto" aria-label="Month" />
+          <button name="format" value="xlsx" className="btn-primary !py-1.5">
+            <Download className="h-4 w-4" /> Excel
+          </button>
+          <button name="format" value="csv" className="btn-secondary !py-1.5">
+            CSV
+          </button>
+        </form>
       )}
 
       {tiles.length > 0 && (
@@ -231,24 +281,25 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       )}
 
       <div className="grid gap-4 lg:grid-cols-3">
+        {own?.lists.map((l) => <ListPanel key={l.key} list={l} />)}
         {d?.followUps && (
           <Panel title={`Calls & tasks due today${d.followUps.today.total > d.followUps.today.items.length ? ` (${d.followUps.today.total})` : ''}`} icon={PhoneCall} href={`${base}/FollowUp`} empty="Nothing due today.">
             {d.followUps.today.items.map((r) => (
-              <FollowUpRow key={r.id} base={base} r={r} />
+              <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
             ))}
           </Panel>
         )}
         {d?.followUps && (
           <Panel title={`Overdue follow-ups${d.followUps.overdue.total ? ` (${d.followUps.overdue.total})` : ''}`} icon={Clock} href={`${base}/FollowUp`} empty="Nothing overdue. Well done!">
             {d.followUps.overdue.items.map((r) => (
-              <FollowUpRow key={r.id} base={base} r={r} />
+              <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
             ))}
           </Panel>
         )}
         {reminders && (
           <Panel title={`My follow-ups due${reminders.total > reminders.items.length ? ` (${reminders.total})` : ''}`} icon={PhoneCall} href={inApp('FollowUp') ? `${base}/FollowUp` : undefined} empty="Nothing due. Well done!">
             {reminders.items.map((r) => (
-              <FollowUpRow key={r.id} base={base} r={r} />
+              <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
             ))}
           </Panel>
         )}
@@ -273,6 +324,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
             ))}
           </Panel>
         )}
+        {extras?.lists.map((l) => <ListPanel key={l.key} list={l} />)}
         {d && objectAccess(cu, 'Meeting').read && (
           <Panel title="My meetings this week" icon={CalendarClock} href={objs.has('Meeting') && inApp('Meeting') ? `${base}/Meeting` : undefined} empty="No meetings in the next 7 days.">
             {d.meetings.map((m) => (

@@ -9,6 +9,9 @@ import { describeObject } from '@/lib/metadata/describe';
 import { salesAnalysis } from '@/lib/sales/analysis';
 import { GROUPS, people as salesPeople, type Basis, type GroupBy } from '@/lib/sales/reports';
 import { ActivitiesView, KpiView, OrdersView } from '@/components/sales/report-views';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Sales Analysis' };
 
 const VIEWS = [
   ['kpis', 'KPIs'],

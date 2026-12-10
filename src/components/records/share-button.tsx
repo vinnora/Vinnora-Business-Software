@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import { Share2, Trash2, X } from 'lucide-react';
 import { recordSharing, shareRecord, unshareRecord } from '@/lib/security/actions';
+import { useDialogFocus } from '@/components/ui/popover';
 
 type Data = NonNullable<Awaited<ReturnType<typeof recordSharing>>>;
 
@@ -51,14 +52,7 @@ export function ShareButton({ object, id, label }: { object: string; id: string;
         <Share2 className="h-4 w-4" /> Share
       </button>
       {open && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label={`Share ${label}`} onClick={() => setOpen(false)}>
-          <div className="card w-full max-w-lg space-y-4 p-5" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold">Share {label.toLowerCase()}</h2>
-              <button type="button" className="btn-ghost ml-auto !p-1.5" onClick={() => setOpen(false)} aria-label="Close">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+        <ShareDialog label={label} onClose={() => setOpen(false)}>
             {!data ? (
               <p className="text-sm text-muted">{pending ? 'Loading…' : 'You can’t see this record’s sharing.'}</p>
             ) : (
@@ -75,7 +69,16 @@ export function ShareButton({ object, id, label }: { object: string; id: string;
                           <span className="font-medium">{s.name}</span>
                           <span className="text-muted">{s.access === 'edit' ? 'Read/Write' : 'Read Only'}</span>
                           {data.canManage && (
-                            <button type="button" className="btn-ghost ml-auto !p-1 !text-red-600" disabled={pending} onClick={() => act(() => unshareRecord(object, id, s.id))} aria-label={`Stop sharing with ${s.name}`}>
+                            <button
+                              type="button"
+                              className="btn-ghost ml-auto !p-1 !text-red-600"
+                              disabled={pending}
+                              onClick={() => {
+                                if (!window.confirm(`Stop sharing this ${label.toLowerCase()} with ${s.name}?`)) return;
+                                act(() => unshareRecord(object, id, s.id));
+                              }}
+                              aria-label={`Stop sharing with ${s.name}`}
+                            >
                               <Trash2 className="h-4 w-4" />
                             </button>
                           )}
@@ -107,12 +110,36 @@ export function ShareButton({ object, id, label }: { object: string; id: string;
                 ) : (
                   <p className="text-xs text-muted">Only the owner, their managers or someone with Modify All can change this.</p>
                 )}
-                {msg && <p className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>{msg.text}</p>}
+                {msg && (
+                  <p role="status" className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {msg.text}
+                  </p>
+                )}
               </>
             )}
-          </div>
-        </div>
+        </ShareDialog>
       )}
     </>
+  );
+}
+
+/** The modal frame: focus moves in on open, Escape or a click outside closes it. */
+function ShareDialog({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box, onClose);
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-labelledby="share-title" onClick={onClose}>
+      <div ref={box} className="card w-full max-w-lg space-y-4 p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2">
+          <h2 id="share-title" className="text-lg font-semibold">
+            Share {label.toLowerCase()}
+          </h2>
+          <button type="button" className="btn-ghost ml-auto !p-1.5" onClick={onClose} aria-label="Close">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
   );
 }

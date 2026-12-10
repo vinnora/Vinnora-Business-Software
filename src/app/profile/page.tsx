@@ -1,6 +1,9 @@
 import { Suspense } from 'react';
 import { MyProfileForm, PasswordForm } from '@/components/profile/forms';
 import { requireUser } from '@/lib/auth/current';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Personal Information' };
 
 export default function MyProfilePage() {
   return (

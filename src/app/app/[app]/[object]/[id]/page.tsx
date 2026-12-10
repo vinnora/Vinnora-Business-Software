@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Fragment, Suspense } from 'react';
-import { ArrowRightLeft, ExternalLink, FileCode2, FileDown, LayoutPanelTop, Pencil, Plus } from 'lucide-react';
+import { ArrowRightLeft, Eye, EyeOff, ExternalLink, FileCode2, FileDown, LayoutPanelTop, Pencil, Plus } from 'lucide-react';
+import { setRelatedListHidden } from '@/lib/prefs/actions';
 import { EmailDocumentButton } from '@/components/finance/email-document-button';
 import { ObjectIcon } from '@/components/icons';
 import { DeleteRecordButton } from '@/components/records/delete-button';
@@ -29,7 +30,7 @@ import { portalPath, sharePath, siteOrigin } from '@/lib/crm/share-link';
 import { financeOf } from '@/lib/finance/settings';
 import { whatsappFor } from '@/lib/crm/whatsapp-templates';
 import { getHistory } from '@/lib/data/history';
-import { columnFields, detailSections, displayField, fallbackLayout, inlineEditable } from '@/lib/data/layout-view';
+import { columnFields, detailSections, displayField, fallbackLayout, inlineEditable, rowMajor } from '@/lib/data/layout-view';
 import { getRecord, listRecords, RecordError } from '@/lib/data/records';
 import { describeObject, objectLayout } from '@/lib/metadata/describe';
 import { getApp } from '@/lib/metadata/queries';
@@ -37,6 +38,20 @@ import { objectInApp } from '@/lib/app-scope';
 import { layoutFields, linkOptions, relatedOptions } from '@/lib/setup/layout-data';
 import { widgetsOf } from '@/lib/layout-widgets';
 import type { LayoutWidget } from '@/lib/db/schema';
+import type { Metadata } from 'next';
+
+export async function generateMetadata({ params }: PageProps<'/app/[app]/[object]/[id]'>): Promise<Metadata> {
+  const { object, id } = await params;
+  const cu = await requireUser();
+  const obj = await describeObject(cu.org.id, object);
+  if (!obj) return { title: 'Record' };
+  try {
+    const { record } = await getRecord(cu, obj.apiName, id);
+    return { title: `${String(record.values.name || '(no name)')} · ${obj.label}` };
+  } catch {
+    return { title: obj.label };
+  }
+}
 
 export default function RecordPage(props: PageProps<'/app/[app]/[object]/[id]'>) {
   return (
@@ -48,6 +63,7 @@ export default function RecordPage(props: PageProps<'/app/[app]/[object]/[id]'>)
 
 /** Dropdown that drives the stage tracker, if the object has one. */
 const STAGE_FIELDS = ['stage', 'status'];
+const RELATED_LIMIT = 6;
 const CLOSED_LOST = ['Lost', 'Cancelled', 'Rejected', 'Expired', 'Terminated', 'Not Interested', 'Aborted', 'Failed', 'Bounced', 'Scrapped'];
 
 async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[object]/[id]'>) {
@@ -66,6 +82,11 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   const { record } = found;
   const layout = (await objectLayout(cu.org.id, obj.id)) || fallbackLayout(obj);
   const sections = detailSections(cu, obj, layout);
+  // Related lists this user chose to hide on records of this object.
+  const hiddenLists = cu.user.preferences?.hiddenRelatedLists?.[obj.apiName] ?? [];
+  const shownLists = layout.relatedLists.filter((rl) => !hiddenLists.includes(`${rl.object}.${rl.field}`));
+  // Each related list is its own set of queries; a record with dozens of them loads the first few and links the rest.
+  const listLimit = sp.related === 'all' ? Infinity : RELATED_LIMIT;
   const highlights = columnFields(cu, obj, layout.highlights || []);
   const appHref = `/app/${app}`;
   const self = `${appHref}/${obj.apiName}/${record.id}`;
@@ -139,7 +160,8 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="card overflow-hidden">
+      {/* No overflow-hidden here: the action buttons open pop-ups; the band below rounds its own corners. */}
+      <div className="card">
         <div className="flex flex-wrap items-start gap-3 p-5">
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-el text-white">
             <ObjectIcon name={obj.icon} className="h-5 w-5" />
@@ -222,7 +244,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
           </div>
         </div>
         {highlights.length > 0 && (
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-line bg-el-tint/40 px-5 py-3 sm:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-b-[inherit] border-t border-line bg-el-tint/40 px-5 py-3 sm:grid-cols-4">
             {highlights.map((f) => (
               <div key={f.apiName} className="min-w-0">
                 <dt className="text-xs text-muted">{f.label}</dt>
@@ -255,39 +277,41 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
           {/* Widgets the admin placed on the page (Edit page → Widgets), in their order. */}
           {widgets.filter((w) => w.column === 'top').map(renderWidget)}
 
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             {/* Details */}
             <div className="space-y-4">
               {sections.map((s) => (
                 <section key={s.id} className="card">
                   <h2 className="border-b border-line px-5 py-2.5 text-sm font-semibold">{s.label}</h2>
-                  <div className={`grid gap-x-8 px-5 py-3 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
-                    {s.fields.map((col, i) => (
-                      <dl key={i}>
-                        {col.map((f) => (
-                          <div key={f.apiName} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2 last:border-0">
-                            <dt className="text-xs text-muted">{f.label}</dt>
-                            <dd className="min-w-0 break-words text-sm">
-                              <FieldValue field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
+                  <dl className={`grid gap-x-8 px-5 py-3 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+                    {rowMajor(s.fields).map((f) => (
+                      <div key={f.apiName} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2">
+                        <dt className="text-xs text-muted">{f.label}</dt>
+                        <dd className="min-w-0 break-words text-sm">
+                          <FieldValue field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
+                        </dd>
+                      </div>
                     ))}
-                  </div>
+                  </dl>
                 </section>
               ))}
               {widgets.filter((w) => w.column === 'main').map(renderWidget)}
             </div>
 
-            {/* Side widgets and related lists */}
-            <div className="space-y-4">
+            {/* Side widgets and related lists: stay in view on the right; each user hides the lists they don't need. */}
+            <div className="space-y-4 lg:sticky lg:top-[calc(var(--shell-h,0px)+1.25rem)] lg:max-h-[calc(100vh-var(--shell-h,0px)-2.5rem)] lg:overflow-y-auto lg:pb-2 [scrollbar-width:thin]">
               {widgets.filter((w) => w.column === 'side').map(renderWidget)}
-              {layout.relatedLists.map((rl) => (
+              {shownLists.slice(0, listLimit).map((rl) => (
                 <Suspense key={`${rl.object}.${rl.field}`} fallback={<div className="card h-32 animate-pulse" />}>
-                  <RelatedList appHref={appHref} parentId={record.id} childApi={rl.object} field={rl.field} columns={rl.columns} returnTo={self} />
+                  <RelatedList appHref={appHref} parentId={record.id} parentApi={obj.apiName} childApi={rl.object} field={rl.field} columns={rl.columns} returnTo={self} />
                 </Suspense>
               ))}
+              {shownLists.length > listLimit && (
+                <Suspense fallback={<div className="card h-24 animate-pulse" />}>
+                  <MoreRelated appHref={appHref} parentId={record.id} lists={shownLists.slice(listLimit)} expandHref={`${self}?related=all`} />
+                </Suspense>
+              )}
+              <HiddenLists parentApi={obj.apiName} lists={layout.relatedLists.filter((rl) => hiddenLists.includes(`${rl.object}.${rl.field}`))} returnTo={self} />
             </div>
           </div>
         </>
@@ -364,7 +388,7 @@ async function Activity({ appHref, objectApi, recordId, canEdit }: { appHref: st
   );
 }
 
-async function RelatedList({ appHref, parentId, childApi, field, columns, returnTo }: { appHref: string; parentId: string; childApi: string; field: string; columns: string[]; returnTo: string }) {
+async function RelatedList({ appHref, parentId, parentApi, childApi, field, columns, returnTo }: { appHref: string; parentId: string; parentApi: string; childApi: string; field: string; columns: string[]; returnTo: string }) {
   const cu = await requireUser();
   const [child, app] = await Promise.all([describeObject(cu.org.id, childApi), getApp(cu.org.id, appHref.split('/')[2] ?? '')]);
   if (!child || !child.byApi[field] || !objectAccess(cu, childApi).read) return null;
@@ -401,11 +425,18 @@ async function RelatedList({ appHref, parentId, childApi, field, columns, return
         <h2 className="text-sm font-semibold">
           {title} <span className="font-normal text-muted">({total})</span>
         </h2>
-        {objectAccess(cu, childApi).create && (
-          <Link href={`${childBase}/new?${field}=${parentId}&returnTo=${encodeURIComponent(returnTo)}`} className="btn-ghost ml-auto !px-2 !py-1 text-xs">
-            <Plus className="h-3.5 w-3.5" /> New
-          </Link>
-        )}
+        <div className="ml-auto flex items-center gap-1">
+          {objectAccess(cu, childApi).create && (
+            <Link href={`${childBase}/new?${field}=${parentId}&returnTo=${encodeURIComponent(returnTo)}`} className="btn-ghost !px-2 !py-1 text-xs">
+              <Plus className="h-3.5 w-3.5" /> New
+            </Link>
+          )}
+          <form action={setRelatedListHidden.bind(null, parentApi, `${childApi}.${field}`, true, returnTo)}>
+            <button className="grid h-7 w-7 place-items-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700" title={`Hide ${title} on every record like this (only for you)`} aria-label={`Hide ${title}`}>
+              <EyeOff className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        </div>
       </div>
       {records.length === 0 ? (
         <p className="px-4 py-4 text-sm text-muted">None yet.</p>
@@ -434,6 +465,71 @@ async function RelatedList({ appHref, parentId, childApi, field, columns, return
           View all
         </Link>
       )}
+    </section>
+  );
+}
+
+/** Related lists past the first few: one link each to the filtered list, without loading their records. */
+async function MoreRelated({ appHref, parentId, lists, expandHref }: { appHref: string; parentId: string; lists: { object: string; field: string }[]; expandHref: string }) {
+  const cu = await requireUser();
+  const app = await getApp(cu.org.id, appHref.split('/')[2] ?? '');
+  const links = (
+    await Promise.all(
+      lists.map(async (rl) => {
+        const child = await describeObject(cu.org.id, rl.object);
+        if (!child || !child.byApi[rl.field] || !objectAccess(cu, rl.object).read) return null;
+        if (app && !objectInApp(app, child)) return null;
+        return { key: `${rl.object}.${rl.field}`, icon: child.icon, label: child.byApi[rl.field].settings.relationshipLabel || child.pluralLabel, href: `${appHref}/${child.apiName}?pf=${rl.field}&pid=${parentId}` };
+      }),
+    )
+  ).filter((l) => l !== null);
+  if (!links.length) return null;
+  return (
+    <section className="card">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <h2 className="text-sm font-semibold">More related ({links.length})</h2>
+        <Link href={expandHref} className="ml-auto text-xs text-el hover:underline" scroll={false}>
+          Show all here
+        </Link>
+      </div>
+      <ul className="grid gap-0.5 px-2 py-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        {links.map((l) => (
+          <li key={l.key}>
+            <Link href={l.href} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-50 hover:text-el">
+              <ObjectIcon name={l.icon} className="h-4 w-4 shrink-0 text-el" />
+              <span className="truncate">{l.label}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The related lists this user hid on this kind of record, each with a button to show it again. */
+async function HiddenLists({ parentApi, lists, returnTo }: { parentApi: string; lists: { object: string; field: string }[]; returnTo: string }) {
+  if (!lists.length) return null;
+  const cu = await requireUser();
+  const named = await Promise.all(
+    lists.map(async (rl) => {
+      const child = await describeObject(cu.org.id, rl.object);
+      return { key: `${rl.object}.${rl.field}`, label: child?.byApi[rl.field]?.settings.relationshipLabel || child?.pluralLabel || rl.object };
+    }),
+  );
+  return (
+    <section className="rounded-xl border border-dashed border-line px-4 py-3">
+      <h2 className="text-xs font-medium text-muted">Hidden by you ({named.length})</h2>
+      <ul className="mt-2 flex flex-wrap gap-1.5">
+        {named.map((n) => (
+          <li key={n.key}>
+            <form action={setRelatedListHidden.bind(null, parentApi, n.key, false, returnTo)}>
+              <button className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2.5 py-1 text-xs text-gray-700 hover:border-gray-400" title={`Show ${n.label} again`}>
+                <Eye className="h-3.5 w-3.5" /> {n.label}
+              </button>
+            </form>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

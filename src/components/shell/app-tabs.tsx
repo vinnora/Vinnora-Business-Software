@@ -10,6 +10,8 @@ export interface Tab {
   label: string;
   href: string;
   icon: string;
+  /** Other pages this tab stands for (a summary's record list), so it stays underlined there. */
+  also?: string[];
 }
 
 /**
@@ -19,7 +21,8 @@ export interface Tab {
 export function AppTabs({ tabs, editHref }: { tabs: Tab[]; editHref?: string }) {
   const pathname = usePathname();
   const home = tabs.find((t) => t.key === 'home')?.href;
-  const isActive = (t: Tab) => (t.href === home ? pathname === home : pathname === t.href || pathname.startsWith(`${t.href}/`));
+  const under = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  const isActive = (t: Tab) => (t.href === home ? pathname === home : under(t.href) || (t.also ?? []).some(under));
   return (
     <nav className="border-b border-line bg-white">
       <ul className="flex gap-1 overflow-x-auto px-3 sm:px-5 [scrollbar-width:none]">

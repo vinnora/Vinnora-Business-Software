@@ -13,6 +13,9 @@ import { DOC_PLURAL, DOC_TEMPLATE_APP } from '@/lib/templates/documents';
 import { EMAIL_SAMPLES, EMAIL_TEMPLATE_OBJECTS } from '@/lib/templates/email-samples';
 import { currentSetupApp } from '@/lib/setup/current-app';
 import { companyDetails, recordApp } from '@/lib/templates/page-data';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/templates'>) => objectTitle(params, (o) => `${o.label} Templates`, 'Templates');
 
 export default function TemplatesPage(props: PageProps<'/setup/objects/[object]/templates'>) {
   return (

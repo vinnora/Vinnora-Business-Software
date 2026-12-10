@@ -13,7 +13,12 @@ import { blockAddress, countFilter, filterToList, pasteSubscribers, saveFilter, 
 import { FilterEditor, PasteBox } from '@/components/marketing/controls';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { ActionButton } from '@/components/sales/sales-buttons';
+import { ConfirmActionButton } from '@/components/marketing/confirm-action-button';
+import { formatDateIN } from '@/lib/india';
 import { Empty, Head, one, Section, Tabs, TD, TDR, TH, THR } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Audience' };
 
 const VIEWS = [
   ['lists', 'Mailing lists'],
@@ -138,7 +143,7 @@ async function Lists({ orgId, appHref, base, listId, edit }: { orgId: string; ap
                     <td className={TD}>{str(m.data.mobile)}</td>
                     <td className={TD}>{str(m.data.source)}</td>
                     <td className={TD}>
-                      {edit ? <ActionButton action={setSubscribed.bind(null, m.id, m.data.optedOut === true)} label={m.data.optedOut === true ? 'Opted out: subscribe' : 'Yes: opt out'} busy="…" /> : m.data.optedOut === true ? 'Opted out' : 'Yes'}
+                      {edit ? <ActionButton action={setSubscribed.bind(null, m.id, m.data.optedOut === true)} label={m.data.optedOut === true ? 'Opted out: subscribe' : 'Yes: opt out'} busy="Saving…" /> : m.data.optedOut === true ? 'Opted out' : 'Yes'}
                     </td>
                   </tr>
                 ))}
@@ -262,8 +267,8 @@ async function OptOuts({ orgId, edit }: { orgId: string; edit: boolean }) {
                 <td className={TD}>{str(o.data.channel)}</td>
                 <td className={TD}>{str(o.data.origin)}</td>
                 <td className={`${TD} text-xs text-muted`}>{str(o.data.reason)}</td>
-                <td className={TD}>{str(o.data.optedOutAt).slice(0, 10)}</td>
-                <td className={TD}>{edit && <ActionButton action={unblockAddress.bind(null, o.id)} label="Remove" busy="…" title="Only if they asked to hear from you again" />}</td>
+                <td className={TD}>{formatDateIN(o.data.optedOutAt)}</td>
+                <td className={TD}>{edit && <ConfirmActionButton action={unblockAddress.bind(null, o.id)} label="Remove" busy="Removing…" title="Only if they asked to hear from you again" confirm="They asked not to be contacted. Remove them from the opt-out list?" />}</td>
               </tr>
             ))}
           </tbody>

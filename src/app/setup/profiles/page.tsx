@@ -3,6 +3,9 @@ import { Suspense } from 'react';
 import { NewProfileForm } from '@/components/setup/security-forms';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Profiles' };
 
 export default function ProfilesPage() {
   return (

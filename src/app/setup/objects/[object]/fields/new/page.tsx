@@ -4,6 +4,9 @@ import { FieldEditor } from '@/components/setup/field-editor';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { fieldEditorData } from '@/lib/setup/editor-data';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/fields/new'>) => objectTitle(params, (o) => `New Field · ${o.label}`, 'New Field');
 
 export default function NewFieldPage(props: PageProps<'/setup/objects/[object]/fields/new'>) {
   return (

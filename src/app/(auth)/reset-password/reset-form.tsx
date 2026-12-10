@@ -10,7 +10,7 @@ export function ResetForm({ token }: { token: string }) {
     <form action={action} className="mt-8 space-y-4">
       <input type="hidden" name="token" value={token} />
       {state?.error && (
-        <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {state.error}{' '}
           {state.error.includes('expired') && (
             <Link href="/forgot-password" className="font-medium underline">

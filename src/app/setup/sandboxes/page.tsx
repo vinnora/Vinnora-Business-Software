@@ -6,6 +6,10 @@ import { SandboxManager } from '@/components/setup/sandbox-manager';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { listSandboxes, MAX_SANDBOXES, sandboxEmail } from '@/lib/sandbox/clone';
 import { deploymentHistory, KIND_LABELS, type Kind } from '@/lib/sandbox/deploy';
+import { formatDateTimeIN } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Sandboxes' };
 
 export default function SandboxesPage() {
   return (
@@ -15,7 +19,7 @@ export default function SandboxesPage() {
   );
 }
 
-const when = (d: Date) => d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const when = (d: Date) => formatDateTimeIN(d);
 
 async function Sandboxes() {
   const cu = await requireSetupAccess();

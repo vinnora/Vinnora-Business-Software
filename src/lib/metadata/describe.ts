@@ -94,8 +94,19 @@ export const objectLayout = cache(async (orgId: string, objectId: string): Promi
     .from(pageLayouts)
     .where(and(eq(pageLayouts.orgId, orgId), eq(pageLayouts.objectId, objectId), eq(pageLayouts.isDefault, true)))
     .limit(1);
-  return def?.layout ?? null;
+  return def?.layout ? placeOnce(def.layout) : null;
 });
+
+/**
+ * Each field on the page once, where it first appears. Older default layouts put the street
+ * lines in both the address and the notes sections, which drew the box twice on the form.
+ */
+function placeOnce(layout: LayoutDefinition): LayoutDefinition {
+  const seen = new Set<string>();
+  // Sections left empty stay, so the page editor still shows them; pages skip empty ones.
+  const sections = layout.sections.map((s) => ({ ...s, fields: s.fields.map((col) => col.filter((api) => (seen.has(api) ? false : (seen.add(api), true)))) }));
+  return { ...layout, sections };
+}
 
 export async function getListViews(orgId: string, objectId: string, userId: string) {
   const db = await getDb();

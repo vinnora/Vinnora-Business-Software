@@ -9,6 +9,9 @@ import { personFor } from '@/lib/crm/whatsapp-templates';
 import { objectAccess } from '@/lib/data/access';
 import { getRecord } from '@/lib/data/records';
 import { formatDateIN } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Today' };
 
 export default function TodayPage(props: PageProps<'/app/[app]/today'>) {
   return (
@@ -18,12 +21,13 @@ export default function TodayPage(props: PageProps<'/app/[app]/today'>) {
   );
 }
 
-const timeIN = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const timeIn = (iso: string, tz: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: tz });
 
 async function Today({ params }: PageProps<'/app/[app]/today'>) {
   const { app } = await params;
   const base = `/app/${app}`;
   const cu = await requireUser();
+  const tz = cu.org.timezone || 'Asia/Kolkata';
   if (!objectAccess(cu, 'FollowUp').read) return <p className="text-sm text-muted">You don&apos;t have access to follow-ups.</p>;
   const [today, overdue] = await Promise.all([dueReminders(cu, 30, 'today'), dueReminders(cu, 30, 'overdue')]);
 
@@ -50,7 +54,7 @@ async function Today({ params }: PageProps<'/app/[app]/today'>) {
         <Link href={r.related ? `${base}/${r.related.object}/${r.related.id}` : `${base}/FollowUp/${r.id}`} className="block">
           <span className="block font-medium">{r.name}</span>
           <span className={`block text-xs ${r.overdue ? 'font-medium text-red-600' : 'text-muted'}`}>
-            {[r.type, p?.name, r.overdue ? `Overdue since ${formatDateIN(r.dueDate)}` : r.remindAt ? timeIN(r.remindAt) : 'Today'].filter(Boolean).join(' · ')}
+            {[r.type, p?.name, r.overdue ? `Overdue since ${formatDateIN(r.dueDate)}` : r.remindAt ? timeIn(r.remindAt, tz) : 'Today'].filter(Boolean).join(' · ')}
           </span>
         </Link>
         <div className="mt-2 flex gap-2">

@@ -8,6 +8,9 @@ import { objectAccess } from '@/lib/data/access';
 import { getRecord, listAllRecords, RecordError, type RecordView } from '@/lib/data/records';
 import { num, str } from '@/lib/finance/system';
 import { amountInWords, dateFromToday, formatDateIN, formatINR } from '@/lib/india';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Print Cheques' };
 
 export default function ChequesPage(props: PageProps<'/app/[app]/cheques'>) {
   return (

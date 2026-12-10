@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, ExternalLink, FileDown } from 'lucide-react';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { isId, rawRecord, rawRecords, str } from '@/lib/finance/system';
+import { formatDateTimeIN } from '@/lib/india';
 import { QUESTION_TYPES, SURVEY_MAPPINGS } from '@/lib/metadata/marketing-objects';
 import { canMarket, originFor } from '@/lib/marketing/common';
 import { answerText, parseAnswers, questionsOf, surveyResults, type Question, type QuestionResult } from '@/lib/marketing/surveys';
@@ -12,7 +13,11 @@ import { copySurveyAction, deleteSurveyQuestion, liveSurvey, moveSurveyQuestion,
 import { AutoRefresh, QuestionEditor, type QuestionValues } from '@/components/marketing/controls';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { ActionButton } from '@/components/sales/sales-buttons';
+import { ConfirmActionButton } from '@/components/marketing/confirm-action-button';
 import { Bar, Empty, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Survey' };
 
 const VIEWS = [
   ['build', 'Questions'],
@@ -80,8 +85,8 @@ async function Survey({ params, searchParams }: PageProps<'/app/[app]/surveys/[i
         </div>
         {edit && (
           <div className="flex flex-wrap gap-2">
-            {status !== 'Open' && <ActionButton primary action={setSurveyStatus.bind(null, id, 'Open')} label="Open for answers" busy="…" />}
-            {status === 'Open' && <ActionButton action={setSurveyStatus.bind(null, id, 'Closed')} label="Close" busy="…" />}
+            {status !== 'Open' && <ActionButton primary action={setSurveyStatus.bind(null, id, 'Open')} label="Open for answers" busy="Opening…" />}
+            {status === 'Open' && <ActionButton action={setSurveyStatus.bind(null, id, 'Closed')} label="Close" busy="Closing…" />}
             <ActionButton action={copySurveyAction.bind(null, id)} label="Copy" busy="Copying…" />
           </div>
         )}
@@ -112,9 +117,9 @@ async function Survey({ params, searchParams }: PageProps<'/app/[app]/surveys/[i
                   </div>
                   {edit && (
                     <div className="flex items-center gap-1">
-                      <ActionButton action={moveSurveyQuestion.bind(null, q.id, 'up')} label="" busy="" title="Up" icon={<ArrowUp className="h-3.5 w-3.5" />} />
-                      <ActionButton action={moveSurveyQuestion.bind(null, q.id, 'down')} label="" busy="" title="Down" icon={<ArrowDown className="h-3.5 w-3.5" />} />
-                      <ActionButton action={deleteSurveyQuestion.bind(null, q.id)} label="Delete" busy="…" />
+                      <ActionButton action={moveSurveyQuestion.bind(null, q.id, 'up')} label="" busy="" title="Move up" icon={<ArrowUp className="h-3.5 w-3.5" />} />
+                      <ActionButton action={moveSurveyQuestion.bind(null, q.id, 'down')} label="" busy="" title="Move down" icon={<ArrowDown className="h-3.5 w-3.5" />} />
+                      <ConfirmActionButton action={deleteSurveyQuestion.bind(null, q.id)} label="Delete" busy="Deleting…" confirm="Delete this question and its answers? Any “only show if” rules that depend on it will be cleared too." />
                     </div>
                   )}
                 </div>
@@ -226,10 +231,10 @@ async function Live({ orgId, s, link, edit }: { orgId: string; s: NonNullable<Aw
         </div>
         {edit && (
           <div className="flex flex-wrap gap-2 border-t border-line p-4">
-            {!on && <ActionButton primary action={liveSurvey.bind(null, s.id, 'start')} label="Start a session" busy="…" />}
-            {on && (status === 'Waiting' || status === 'Results') && <ActionButton primary action={liveSurvey.bind(null, s.id, 'next')} label={q ? 'Next question' : 'First question'} busy="…" />}
-            {on && status === 'Question' && <ActionButton primary action={liveSurvey.bind(null, s.id, 'results')} label="Show results" busy="…" />}
-            {on && <ActionButton action={liveSurvey.bind(null, s.id, 'end')} label="End session" busy="…" />}
+            {!on && <ActionButton primary action={liveSurvey.bind(null, s.id, 'start')} label="Start a session" busy="Starting…" />}
+            {on && (status === 'Waiting' || status === 'Results') && <ActionButton primary action={liveSurvey.bind(null, s.id, 'next')} label={q ? 'Next question' : 'First question'} busy="Moving on…" />}
+            {on && status === 'Question' && <ActionButton primary action={liveSurvey.bind(null, s.id, 'results')} label="Show results" busy="Loading…" />}
+            {on && <ActionButton action={liveSurvey.bind(null, s.id, 'end')} label="End session" busy="Ending…" />}
           </div>
         )}
       </Section>
@@ -267,7 +272,7 @@ async function Responses({ orgId, id, appHref, edit }: { orgId: string; id: stri
                     {str(r.data.respondentName) || str(r.data.email) || r.name}
                   </Link>
                   <span className="block text-xs text-muted">
-                    {str(r.data.submittedAt).slice(0, 16).replace('T', ' ')}
+                    {formatDateTimeIN(r.data.submittedAt)}
                     {str(r.data.status) === 'In Progress' ? ' · in progress' : ''}
                     {r.data.needsFollowUp === true ? ' · needs follow-up' : ''}
                   </span>
@@ -288,9 +293,9 @@ async function Responses({ orgId, id, appHref, edit }: { orgId: string; id: stri
                 <td className={TD}>
                   {edit && (
                     <div className="flex flex-col gap-1">
-                      <MiniForm action={reviewResponse.bind(null, r.id) as never} label="Note" submit="Add note" busy="…" fields={[{ name: 'notes', label: 'Note for the team', type: 'textarea', required: true }]} />
+                      <MiniForm action={reviewResponse.bind(null, r.id) as never} label="Note" submit="Add note" busy="Saving…" fields={[{ name: 'notes', label: 'Note for the team', type: 'textarea', required: true }]} />
                       {str(r.data.email) && <MiniForm action={reviewResponse.bind(null, r.id) as never} label="Reply" submit="Send" busy="Sending…" fields={[{ name: 'reply', label: `Email to ${str(r.data.email)}`, type: 'textarea', required: true }]} />}
-                      {r.data.needsFollowUp === true && <ActionButton action={reviewResponse.bind(null, r.id, { done: true })} label="Done" busy="…" />}
+                      {r.data.needsFollowUp === true && <ActionButton action={reviewResponse.bind(null, r.id, { done: true })} label="Done" busy="Saving…" />}
                     </div>
                   )}
                 </td>

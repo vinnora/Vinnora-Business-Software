@@ -13,6 +13,9 @@ import { automationRuns, automations, type AutomationAction, type FilterConditio
 import { industryOf } from '@/lib/industries';
 import { describeObject } from '@/lib/metadata/describe';
 import { RunStatus } from './run-status';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]/automations'>) => objectTitle(params, (o) => `Automations · ${o.label}`, 'Automations');
 
 export default function AutomationsPage(props: PageProps<'/setup/objects/[object]/automations'>) {
   return (

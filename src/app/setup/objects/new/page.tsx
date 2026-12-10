@@ -2,6 +2,9 @@ import { Suspense } from 'react';
 import { ObjectForm } from '@/components/setup/object-form';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { listApps } from '@/lib/metadata/queries';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'New Object' };
 
 export default function NewObjectPage(props: PageProps<'/setup/objects/new'>) {
   return (

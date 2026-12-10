@@ -1,3 +1,4 @@
+import { ViewSwitch } from '@/components/shell/view-switch';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
@@ -15,6 +16,9 @@ import { OUTWARD_MOVES, INWARD_MOVES } from '@/lib/metadata/inventory-objects';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { PickBatchForm } from '@/components/inventory/inventory-buttons';
 import { LotTrace } from '@/components/inventory/record-extras';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Inventory' };
 
 const VIEWS = [
   ['overview', 'To do'],
@@ -128,9 +132,12 @@ async function Inventory({ params, searchParams }: PageProps<'/app/[app]/invento
     </label>
   );
   const head = (text: string) => (
-    <div>
-      <h1 className="text-2xl font-semibold">Inventory</h1>
-      <p className="text-sm text-muted">{text}</p>
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+      <div>
+        <h1 className="text-2xl font-semibold">Inventory</h1>
+        <p className="text-sm text-muted">{text}</p>
+      </div>
+      <ViewSwitch />
     </div>
   );
 

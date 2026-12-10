@@ -4,6 +4,9 @@ import { ObjectForm } from '@/components/setup/object-form';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { listApps } from '@/lib/metadata/queries';
+import { objectTitle } from '@/lib/metadata/page-title';
+
+export const generateMetadata = ({ params }: PageProps<'/setup/objects/[object]'>) => objectTitle(params, (o) => `${o.label}`, 'Object');
 
 export default function ObjectDetailsPage(props: PageProps<'/setup/objects/[object]'>) {
   return (
