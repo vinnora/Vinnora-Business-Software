@@ -1,3 +1,4 @@
+import { ViewSwitch } from '@/components/shell/view-switch';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
@@ -111,6 +112,7 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
           <p className="text-xs uppercase tracking-wide text-muted">{obj.pluralLabel}</p>
           <ViewPicker views={views.map((v) => ({ id: v.id, name: v.name }))} current={view?.id} baseHref={base} />
         </div>
+        <ViewSwitch />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <form method="get" action={base} className="relative" role="search">
             {view && <input type="hidden" name="view" value={view.id} />}

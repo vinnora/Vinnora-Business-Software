@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { AlertTriangle, ArrowRight, CalendarClock, Clock, Flame, PhoneCall, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Box, CalendarClock, CheckCircle2, Clock, Flame, PhoneCall, Plus, Send, TrendingUp, Users } from 'lucide-react';
+import { HomeTrendCard } from '@/components/home/home-trend';
+import { appHome, salesTrend, type HomeList } from '@/lib/home/app-home';
 import { ObjectIcon } from '@/components/icons';
 import { requireUser } from '@/lib/auth/current';
 import { homeData, type HomeItem } from '@/lib/crm/home';
@@ -9,7 +11,7 @@ import { listRecords } from '@/lib/data/records';
 import { dueReminders, type Reminder } from '@/lib/crm/reminders';
 import { formatDateIN, formatDateTimeIN, formatINRShort } from '@/lib/india';
 import { getApp, listObjects } from '@/lib/metadata/queries';
-import { STANDARD_APPS } from '@/lib/metadata/standard-objects';
+import { CRM_APP, STANDARD_APPS } from '@/lib/metadata/standard-objects';
 
 export default function AppHome(props: PageProps<'/app/[app]'>) {
   return (
@@ -78,6 +80,19 @@ function Row({ href, item, right }: { href: string; item: HomeItem; right?: stri
   );
 }
 
+const LIST_ICONS = { alert: AlertTriangle, clock: Clock, calendar: CalendarClock, trend: TrendingUp, users: Users, box: Box, send: Send, check: CheckCircle2 } as const;
+
+function ListPanel({ list }: { list: HomeList }) {
+  const title = list.total !== undefined && list.total > list.rows.length ? `${list.title} (${list.total})` : list.title;
+  return (
+    <Panel title={title} icon={LIST_ICONS[list.icon]} href={list.href} empty={list.empty}>
+      {list.rows.map((r) => (
+        <Row key={r.id} href={r.href} item={{ id: r.id, object: '', name: r.name, detail: r.detail ?? '', ...(r.late ? { tone: 'late' as const } : {}) }} right={r.right} />
+      ))}
+    </Panel>
+  );
+}
+
 /** Time of day for a reminder today, e.g. "3:30 pm". */
 const timeIN = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 
@@ -100,9 +115,12 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
   const inApp = (k: string) => app.navItems.includes(k);
   const objs = new Map((await listObjects(cu.org.id)).map((o) => [o.apiName, o]));
   // The sales & service numbers only for apps that show those objects; every app gets its own record tiles.
-  const d = DASHBOARD_OBJECTS.some(inApp) ? await homeData(cu) : null;
-  const reminders = !d && objectAccess(cu, 'FollowUp').read ? await dueReminders(cu, 8) : null;
-  const tileObjects = app.navItems.filter((k) => !PAGE_TABS.has(k) && !DASHBOARD_OBJECTS.includes(k) && objs.has(k) && objectAccess(cu, k).read).slice(0, 12);
+  const own = await appHome(cu, app.apiName, base);
+  const d = !own && DASHBOARD_OBJECTS.some(inApp) ? await homeData(cu) : null;
+  const trend = own ? own.trend : app.apiName === CRM_APP && objectAccess(cu, 'Deal').read ? await salesTrend(cu) : null;
+  const reminders = !d && objectAccess(cu, 'FollowUp').read ? await dueReminders(cu, 6) : null;
+  // Record counts only for the admin's own apps, which have no dashboard of their own.
+  const tileObjects = own || app.isStandard ? [] : app.navItems.filter((k) => !PAGE_TABS.has(k) && !DASHBOARD_OBJECTS.includes(k) && objs.has(k) && objectAccess(cu, k).read).slice(0, 12);
   const tiles = await Promise.all(tileObjects.map(async (k) => ({ key: k, obj: objs.get(k)!, count: await countOf(cu, k) })));
   const firstName = cu.user.name.split(' ')[0];
 
@@ -131,6 +149,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       />
     ),
   ].filter(Boolean);
+  if (own) metrics.push(...own.metrics.map((m) => <Metric key={m.key} href={m.href} label={m.label} value={m.value} sub={m.sub} alert={m.alert} />));
 
   const quickKeys = STANDARD_APPS.find((a) => a.apiName === app.apiName)?.quickCreate ?? app.navItems.filter((k) => !PAGE_TABS.has(k)).slice(0, 4);
   const quick = quickKeys.filter((k) => inApp(k) && objs.has(k) && objectAccess(cu, k).create);
@@ -142,7 +161,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
           <h1 className="text-2xl font-semibold">
             {greeting(cu.org.timezone)}, {firstName}
           </h1>
-          <p className="text-sm text-muted">{d ? `${formatDateIN(d.today)} · here is what needs you today.` : app.description}</p>
+          <p className="text-sm text-muted">{d ? `${formatDateIN(d.today)} · here is what needs you today.` : own ? own.summary : app.description}</p>
         </div>
         {quick.length > 0 && (
           <div className="ml-auto flex flex-wrap gap-2">
@@ -156,6 +175,8 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       </div>
 
       {metrics.length > 0 && <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">{metrics}</div>}
+
+      {trend && <HomeTrendCard trend={trend} />}
 
       {inApp('inventory') && objectAccess(cu, 'StockMove').read && (
         <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Inventory reports">
@@ -231,6 +252,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       )}
 
       <div className="grid gap-4 lg:grid-cols-3">
+        {own?.lists.map((l) => <ListPanel key={l.key} list={l} />)}
         {d?.followUps && (
           <Panel title={`Calls & tasks due today${d.followUps.today.total > d.followUps.today.items.length ? ` (${d.followUps.today.total})` : ''}`} icon={PhoneCall} href={`${base}/FollowUp`} empty="Nothing due today.">
             {d.followUps.today.items.map((r) => (

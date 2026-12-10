@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 const SESSION_COOKIE = 'vinnora_session';
 /** Same as SETUP_APP_COOKIE in src/lib/app-scope.ts: the app the user is working in. */
 const SETUP_APP_COOKIE = 'vinnora_current_app';
-const PUBLIC = ['/login', '/signup', '/pricing', '/forgot-password', '/reset-password', '/api/auth/google', '/f', '/d', '/portal', '/hr', '/api/v1', '/api/mcp', '/api/inbound', '/api/track', '/api/calendar', '/r', '/m', '/s', '/api/m', '/api/whatsapp', '/api/survey', '/api/cron', '/book', '/rate', '/manifest.webmanifest', '/pwa'];
+const PUBLIC = ['/login', '/signup', '/pricing', '/forgot-password', '/reset-password', '/api/auth/google', '/api/billing/razorpay', '/f', '/d', '/portal', '/hr', '/api/v1', '/api/mcp', '/api/inbound', '/api/track', '/api/calendar', '/r', '/m', '/s', '/api/m', '/api/whatsapp', '/api/survey', '/api/cron', '/book', '/rate', '/manifest.webmanifest', '/pwa'];
 
 /**
  * Optimistic check only: no session cookie → sign-in page. Pages still verify the session itself

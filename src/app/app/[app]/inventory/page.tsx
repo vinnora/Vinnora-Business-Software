@@ -1,3 +1,4 @@
+import { ViewSwitch } from '@/components/shell/view-switch';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
@@ -128,9 +129,12 @@ async function Inventory({ params, searchParams }: PageProps<'/app/[app]/invento
     </label>
   );
   const head = (text: string) => (
-    <div>
-      <h1 className="text-2xl font-semibold">Inventory</h1>
-      <p className="text-sm text-muted">{text}</p>
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+      <div>
+        <h1 className="text-2xl font-semibold">Inventory</h1>
+        <p className="text-sm text-muted">{text}</p>
+      </div>
+      <ViewSwitch />
     </div>
   );
 

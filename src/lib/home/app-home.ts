@@ -1,0 +1,584 @@
+/**
+ * Home dashboards for Finance, Operations, Marketing and People (CRM's is src/lib/crm/home.ts): the
+ * numbers each team tracks, a trend with a forecast, and the lists that need action. Built from the
+ * records the user can see, so access and sharing apply. Server-only.
+ */
+import type { CurrentUser } from '@/lib/auth/current';
+import { objectAccess } from '@/lib/data/access';
+import { listAllRecords, type RecordView } from '@/lib/data/records';
+import { dateFromToday, formatDateIN, formatINRShort } from '@/lib/india';
+import { isClosedStage, isWonStage, STAGE_PROBABILITY } from '@/lib/crm/pipeline';
+
+type CU = NonNullable<CurrentUser>;
+
+export interface HomeMetric {
+  key: string;
+  label: string;
+  value: string;
+  sub?: string;
+  alert?: boolean;
+  href: string;
+}
+export interface HomeRow {
+  id: string;
+  href: string;
+  name: string;
+  detail?: string;
+  right?: string;
+  late?: boolean;
+}
+export interface HomeList {
+  key: string;
+  title: string;
+  icon: 'alert' | 'clock' | 'calendar' | 'trend' | 'users' | 'box' | 'send' | 'check';
+  href?: string;
+  empty: string;
+  rows: HomeRow[];
+  total?: number;
+}
+/** Months (or weeks) of actual values followed by forecast ones. */
+export interface HomeTrend {
+  title: string;
+  note: string;
+  kind: 'currency' | 'count';
+  points: { label: string; actual: number | null; forecast: number | null }[];
+}
+export interface AppHomeData {
+  summary: string;
+  metrics: HomeMetric[];
+  trend: HomeTrend | null;
+  lists: HomeList[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+const num = (v: unknown) => Number(v) || 0;
+const day = (v: unknown) => (typeof v === 'string' ? v.slice(0, 10) : v instanceof Date ? v.toISOString().slice(0, 10) : '');
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const top = <T>(list: T[], n: number, by: (x: T) => number) => [...list].sort((a, b) => by(b) - by(a)).slice(0, n);
+
+async function all(cu: CU, api: string): Promise<RecordView[] | null> {
+  if (!objectAccess(cu, api).read) return null;
+  try {
+    return (await listAllRecords(cu, api, {}, 5000)).records;
+  } catch {
+    return null;
+  }
+}
+
+/** "2026-12" for a date string, and the months around a month. */
+const monthOf = (d: string) => d.slice(0, 7);
+function shiftMonth(month: string, by: number) {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + by, 1));
+  return d.toISOString().slice(0, 7);
+}
+const monthLabel = (month: string) => new Intl.DateTimeFormat('en-IN', { month: 'short', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
+function daysInMonth(month: string) {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+const lastDay = (month: string) => `${month}-${String(daysInMonth(month)).padStart(2, '0')}`;
+const pctChange = (now: number, before: number) => (before > 0 ? Math.round(((now - before) / before) * 100) : null);
+const vs = (now: number, before: number, what = 'last month') => {
+  const p = pctChange(now, before);
+  return p === null ? undefined : `${p >= 0 ? '+' : ''}${p}% vs ${what}`;
+};
+
+function ctx(cu: CU) {
+  const today = dateFromToday(cu.org.timezone, 0);
+  return { today, month: monthOf(today), in7: dateFromToday(cu.org.timezone, 7), in30: dateFromToday(cu.org.timezone, 30), ago30: dateFromToday(cu.org.timezone, -30), ago90: dateFromToday(cu.org.timezone, -90) };
+}
+
+/* ------------------------------------------------------------------ */
+/* CRM: the won-revenue trend and forecast (the rest is crm/home.ts)    */
+/* ------------------------------------------------------------------ */
+
+export async function salesTrend(cu: CU): Promise<HomeTrend | null> {
+  const deals = await all(cu, 'Deal');
+  if (!deals) return null;
+  const { month } = ctx(cu);
+  const points = [];
+  for (let i = -5; i <= 2; i++) {
+    const m = shiftMonth(month, i);
+    const won = i <= 0 ? deals.filter((d) => isWonStage(d.values.stage) && monthOf(day(d.values.closeDate)) === m).reduce((a, d) => a + num(d.values.amount), 0) : null;
+    // Open deals expected to close that month, weighted by probability (overdue ones count this month).
+    const expected =
+      i >= 0
+        ? deals
+            .filter((d) => !isClosedStage(d.values.stage) && d.values.forecastCategory !== 'Omitted')
+            .filter((d) => {
+              const c = monthOf(day(d.values.closeDate));
+              return c === m || (i === 0 && c !== '' && c < m);
+            })
+            .reduce((a, d) => {
+              const p = d.values.probability !== undefined && d.values.probability !== null && d.values.probability !== '' ? num(d.values.probability) : (STAGE_PROBABILITY[str(d.values.stage)] ?? 0);
+              return a + (num(d.values.amount) * p) / 100;
+            }, 0)
+        : null;
+    points.push({ label: monthLabel(m), actual: won, forecast: expected });
+  }
+  return { title: 'Won revenue and forecast', note: 'Forecast: open deals by close date, weighted by their probability.', kind: 'currency', points };
+}
+
+/* ------------------------------------------------------------------ */
+/* Finance                                                             */
+/* ------------------------------------------------------------------ */
+
+const OPEN_INVOICE = (i: RecordView) => !['Paid', 'Cancelled', 'Draft'].includes(str(i.values.status)) && i.values.invoiceType !== 'Proforma' && num(i.values.balanceDue) > 0;
+const ISSUED_INVOICE = (i: RecordView) => !['Cancelled', 'Draft'].includes(str(i.values.status)) && i.values.invoiceType !== 'Proforma';
+const OPEN_BILL = (b: RecordView) => ['Approved', 'Partly Paid', 'On Hold'].includes(str(b.values.status)) && num(b.values.balanceDue) > 0;
+const GOOD_PAYMENT = (p: RecordView) => !['Bounced', 'Refunded'].includes(str(p.values.status));
+const MONTHS_PER: Record<string, number> = { Monthly: 1, Quarterly: 3, 'Half-Yearly': 6, Yearly: 12 };
+
+export async function financeHome(cu: CU, base: string): Promise<AppHomeData> {
+  const t = ctx(cu);
+  const [invoices, bills, payments, subs, claims] = await Promise.all([all(cu, 'Invoice'), all(cu, 'VendorBill'), all(cu, 'Payment'), all(cu, 'Subscription'), all(cu, 'ExpenseClaim')]);
+  const metrics: HomeMetric[] = [];
+  const lists: HomeList[] = [];
+  let cashIn = 0;
+  let cashOut = 0;
+
+  if (invoices) {
+    const open = invoices.filter(OPEN_INVOICE);
+    const overdue = open.filter((i) => day(i.values.dueDate) && day(i.values.dueDate) < t.today);
+    const due = open.reduce((a, i) => a + num(i.values.balanceDue), 0);
+    const late = overdue.reduce((a, i) => a + num(i.values.balanceDue), 0);
+    metrics.push({ key: 'ar', label: 'To collect', value: formatINRShort(due), sub: overdue.length ? `${formatINRShort(late)} overdue on ${plural(overdue.length, 'invoice')}` : 'Nothing overdue', alert: overdue.length > 0, href: `${base}/Invoice` });
+    const issued = invoices.filter(ISSUED_INVOICE);
+    const thisMonth = issued.filter((i) => monthOf(day(i.values.invoiceDate)) === t.month).reduce((a, i) => a + num(i.values.grandTotal), 0);
+    const lastMonth = issued.filter((i) => monthOf(day(i.values.invoiceDate)) === shiftMonth(t.month, -1)).reduce((a, i) => a + num(i.values.grandTotal), 0);
+    metrics.push({ key: 'sales', label: 'Invoiced this month', value: formatINRShort(thisMonth), sub: vs(thisMonth, lastMonth), href: `${base}/Invoice` });
+    cashIn = open.filter((i) => !day(i.values.dueDate) || day(i.values.dueDate) <= t.in30).reduce((a, i) => a + num(i.values.balanceDue), 0);
+    lists.push({
+      key: 'overdue',
+      title: 'Overdue invoices',
+      icon: 'alert',
+      href: `${base}/Invoice`,
+      empty: 'No overdue invoices.',
+      total: overdue.length,
+      rows: top(overdue, 6, (i) => num(i.values.balanceDue)).map((i) => ({ id: i.id, href: `${base}/Invoice/${i.id}`, name: `${str(i.values.name)} · ${i.refNames.customer ?? ''}`, detail: `Due ${formatDateIN(day(i.values.dueDate))}`, right: formatINRShort(num(i.values.balanceDue)), late: true })),
+    });
+  }
+  if (payments) {
+    const received = (m: string) => payments.filter((p) => GOOD_PAYMENT(p) && monthOf(day(p.values.paymentDate)) === m).reduce((a, p) => a + num(p.values.amount), 0);
+    const now = received(t.month);
+    metrics.push({ key: 'received', label: 'Received this month', value: formatINRShort(now), sub: vs(now, received(shiftMonth(t.month, -1))), href: `${base}/Payment` });
+  }
+  if (bills) {
+    const open = bills.filter(OPEN_BILL);
+    const overdue = open.filter((b) => day(b.values.dueDate) && day(b.values.dueDate) < t.today);
+    metrics.push({
+      key: 'ap',
+      label: 'To pay',
+      value: formatINRShort(open.reduce((a, b) => a + num(b.values.balanceDue), 0)),
+      sub: overdue.length ? `${plural(overdue.length, 'bill')} overdue` : 'Nothing overdue',
+      alert: overdue.length > 0,
+      href: `${base}/VendorBill`,
+    });
+    cashOut = open.filter((b) => !day(b.values.dueDate) || day(b.values.dueDate) <= t.in30).reduce((a, b) => a + num(b.values.balanceDue), 0);
+    const soon = open.filter((b) => !day(b.values.dueDate) || day(b.values.dueDate) <= t.in7).sort((a, b) => day(a.values.dueDate).localeCompare(day(b.values.dueDate)));
+    lists.push({
+      key: 'bills',
+      title: 'Bills due this week',
+      icon: 'clock',
+      href: `${base}/VendorBill`,
+      empty: 'No bills due in the next 7 days.',
+      total: soon.length,
+      rows: soon.slice(0, 6).map((b) => {
+        const d = day(b.values.dueDate);
+        return { id: b.id, href: `${base}/VendorBill/${b.id}`, name: `${b.refNames.vendor ?? str(b.values.name)}`, detail: d ? `${d < t.today ? 'Was due' : 'Due'} ${formatDateIN(d)}` : 'No due date', right: formatINRShort(num(b.values.balanceDue)), late: Boolean(d && d < t.today) };
+      }),
+    });
+  }
+  if (invoices && bills) {
+    const net = cashIn - cashOut;
+    metrics.push({ key: 'cash', label: 'Cash forecast, next 30 days', value: `${net < 0 ? '−' : '+'}${formatINRShort(Math.abs(net))}`, sub: `${formatINRShort(cashIn)} in · ${formatINRShort(cashOut)} out`, alert: net < 0, href: `${base}/Invoice` });
+  }
+  if (subs) {
+    const mrr = subs.filter((s) => s.values.status === 'Active').reduce((a, s) => a + num(s.values.recurringAmount) / (MONTHS_PER[str(s.values.billingPeriod)] ?? 1), 0);
+    const active = subs.filter((s) => s.values.status === 'Active').length;
+    if (active) metrics.push({ key: 'mrr', label: 'Monthly recurring revenue', value: formatINRShort(mrr), sub: plural(active, 'active subscription'), href: `${base}/Subscription` });
+  }
+  if (claims) {
+    const toPay = claims.filter((c) => c.values.status === 'Approved');
+    if (toPay.length || objectAccess(cu, 'ExpenseClaim').edit)
+      lists.push({
+        key: 'claims',
+        title: 'Expense claims to reimburse',
+        icon: 'check',
+        href: `${base}/ExpenseClaim`,
+        empty: 'Nothing waiting to be reimbursed.',
+        total: toPay.length,
+        rows: toPay.slice(0, 6).map((c) => ({ id: c.id, href: `${base}/ExpenseClaim/${c.id}`, name: c.refNames.employee ?? str(c.values.name), detail: str(c.values.purpose), right: formatINRShort(num(c.values.toReimburse) || num(c.values.totalAmount)) })),
+      });
+  }
+
+  // Money in: received per month, then open invoices by due month (overdue ones count this month).
+  let trend: HomeTrend | null = null;
+  if (payments && invoices) {
+    const open = invoices.filter(OPEN_INVOICE);
+    const points = [];
+    for (let i = -5; i <= 2; i++) {
+      const m = shiftMonth(t.month, i);
+      const actual = i <= 0 ? payments.filter((p) => GOOD_PAYMENT(p) && monthOf(day(p.values.paymentDate)) === m).reduce((a, p) => a + num(p.values.amount), 0) : null;
+      const forecast =
+        i >= 0
+          ? open
+              .filter((x) => {
+                const d = monthOf(day(x.values.dueDate) || t.today);
+                return d === m || (i === 0 && d < m);
+              })
+              .reduce((a, x) => a + num(x.values.balanceDue), 0)
+          : null;
+      points.push({ label: monthLabel(m), actual, forecast });
+    }
+    trend = { title: 'Money in: received and due', note: 'Expected: unpaid invoices by due date; overdue ones count in this month.', kind: 'currency', points };
+  }
+  return { summary: 'Cash, receivables and payables at a glance.', metrics, trend, lists };
+}
+
+/* ------------------------------------------------------------------ */
+/* Operations                                                          */
+/* ------------------------------------------------------------------ */
+
+const SO_OPEN = ['Confirmed', 'In Production', 'Ready to Dispatch', 'Partially Dispatched'];
+const PO_OPEN = ['Sent', 'Confirmed', 'Partly Received'];
+const WO_OPEN = ['Confirmed', 'Materials Issued', 'In Progress'];
+const MR_OPEN = ['New', 'In Progress', 'Waiting for Parts'];
+
+export async function operationsHome(cu: CU, base: string): Promise<AppHomeData> {
+  const t = ctx(cu);
+  const [products, sos, pos, wos, alerts, maint] = await Promise.all([all(cu, 'Product'), all(cu, 'SalesOrder'), all(cu, 'PurchaseOrder'), all(cu, 'WorkOrder'), all(cu, 'QualityAlert'), all(cu, 'MaintenanceRequest')]);
+  const metrics: HomeMetric[] = [];
+  const lists: HomeList[] = [];
+
+  if (products) {
+    const goods = products.filter((p) => p.values.productType !== 'Service' && p.values.isActive !== false);
+    const value = goods.reduce((a, p) => a + Math.max(0, num(p.values.stockOnHand)) * num(p.values.costPrice), 0);
+    const low = goods.filter((p) => num(p.values.reorderLevel) > 0 && num(p.values.stockOnHand) <= num(p.values.reorderLevel));
+    const out = low.filter((p) => num(p.values.stockOnHand) <= 0).length;
+    metrics.push({ key: 'value', label: 'Stock value', value: formatINRShort(value), sub: `${plural(goods.filter((p) => num(p.values.stockOnHand) > 0).length, 'item')} in stock`, href: `${base}/inventory?view=valuation` });
+    metrics.push({ key: 'low', label: 'Below reorder level', value: String(low.length), sub: out ? `${out} out of stock` : 'None out of stock', alert: out > 0, href: `${base}/inventory?view=forecast` });
+    lists.push({
+      key: 'low',
+      title: 'Running low',
+      icon: 'box',
+      href: `${base}/inventory?view=forecast`,
+      empty: 'Everything is above its reorder level.',
+      total: low.length,
+      rows: [...low]
+        .sort((a, b) => num(a.values.stockOnHand) / num(a.values.reorderLevel) - num(b.values.stockOnHand) / num(b.values.reorderLevel))
+        .slice(0, 6)
+        .map((p) => ({ id: p.id, href: `${base}/Product/${p.id}`, name: str(p.values.name), detail: str(p.values.sku), right: `${num(p.values.stockOnHand)} / ${num(p.values.reorderLevel)} ${str(p.values.unit)}`.trim(), late: num(p.values.stockOnHand) <= 0 })),
+    });
+  }
+  if (sos) {
+    const open = sos.filter((s) => SO_OPEN.includes(str(s.values.status)));
+    const late = open.filter((s) => day(s.values.expectedDelivery) && day(s.values.expectedDelivery) < t.today);
+    metrics.push({ key: 'dispatch', label: 'Orders to dispatch', value: String(open.length), sub: late.length ? `${late.length} late` : 'None late', alert: late.length > 0, href: `${base}/SalesOrder` });
+    lists.push({
+      key: 'late',
+      title: 'Late deliveries',
+      icon: 'alert',
+      href: `${base}/SalesOrder`,
+      empty: 'No orders past their delivery date.',
+      total: late.length,
+      rows: [...late]
+        .sort((a, b) => day(a.values.expectedDelivery).localeCompare(day(b.values.expectedDelivery)))
+        .slice(0, 6)
+        .map((s) => ({ id: s.id, href: `${base}/SalesOrder/${s.id}`, name: `${str(s.values.name)} · ${s.refNames.customer ?? ''}`, detail: str(s.values.status), right: `Due ${formatDateIN(day(s.values.expectedDelivery))}`, late: true })),
+    });
+  }
+  if (pos) {
+    const open = pos.filter((p) => PO_OPEN.includes(str(p.values.status)));
+    const late = open.filter((p) => day(p.values.expectedDate) && day(p.values.expectedDate) < t.today);
+    metrics.push({ key: 'po', label: 'Purchases on the way', value: formatINRShort(open.reduce((a, p) => a + num(p.values.grandTotal), 0)), sub: `${plural(open.length, 'order')}${late.length ? ` · ${late.length} late` : ''}`, alert: late.length > 0, href: `${base}/PurchaseOrder` });
+  }
+  if (wos) {
+    const open = wos.filter((w) => WO_OPEN.includes(str(w.values.status)));
+    const late = open.filter((w) => day(w.values.plannedEnd) && day(w.values.plannedEnd) < t.today);
+    metrics.push({ key: 'wo', label: 'Work orders in production', value: String(open.length), sub: late.length ? `${late.length} behind plan` : 'All on plan', alert: late.length > 0, href: `${base}/manufacturing` });
+    const week = open.filter((w) => day(w.values.plannedEnd) && day(w.values.plannedEnd) <= t.in7).sort((a, b) => day(a.values.plannedEnd).localeCompare(day(b.values.plannedEnd)));
+    lists.push({
+      key: 'wo',
+      title: 'Work orders due this week',
+      icon: 'clock',
+      href: `${base}/manufacturing`,
+      empty: 'No work orders due in the next 7 days.',
+      total: week.length,
+      rows: week.slice(0, 6).map((w) => ({
+        id: w.id,
+        href: `${base}/WorkOrder/${w.id}`,
+        name: `${str(w.values.name)} · ${w.refNames.product ?? ''}`,
+        detail: `${num(w.values.producedQty)} of ${num(w.values.quantity)} made · ${str(w.values.status)}`,
+        right: formatDateIN(day(w.values.plannedEnd)),
+        late: day(w.values.plannedEnd) < t.today,
+      })),
+    });
+  }
+  if (alerts || maint) {
+    const openAlerts = (alerts ?? []).filter((a) => a.values.stage !== 'Closed');
+    const openMaint = (maint ?? []).filter((m) => MR_OPEN.includes(str(m.values.stage)));
+    const stopped = openMaint.filter((m) => m.values.machineStopped === true).length;
+    metrics.push({
+      key: 'quality',
+      label: 'Quality & maintenance',
+      value: String(openAlerts.length + openMaint.length),
+      sub: stopped ? `${stopped} machine${stopped > 1 ? 's' : ''} stopped` : `${plural(openAlerts.length, 'quality alert')} · ${openMaint.length} repairs`,
+      alert: stopped > 0 || openAlerts.some((a) => a.values.severity === 'Critical'),
+      href: alerts ? `${base}/QualityAlert` : `${base}/MaintenanceRequest`,
+    });
+  }
+
+  // Dispatch workload: open sales orders by delivery week, late ones first.
+  let trend: HomeTrend | null = null;
+  if (sos) {
+    const open = sos.filter((s) => SO_OPEN.includes(str(s.values.status)));
+    const weekStart = (offset: number) => dateFromToday(cu.org.timezone, offset * 7);
+    const points: HomeTrend['points'] = [{ label: 'Late', actual: open.filter((s) => day(s.values.expectedDelivery) && day(s.values.expectedDelivery) < t.today).length, forecast: null }];
+    for (let w = 0; w < 6; w++) {
+      const from = weekStart(w);
+      const to = weekStart(w + 1);
+      points.push({ label: w === 0 ? 'Next 7 days' : `Wk of ${formatDateIN(from).replace(/ \d{4}$/, '')}`, actual: null, forecast: open.filter((s) => day(s.values.expectedDelivery) >= from && day(s.values.expectedDelivery) < to).length });
+    }
+    trend = { title: 'Orders to dispatch, by week', note: 'Open sales orders by expected delivery date.', kind: 'count', points };
+  }
+  return { summary: 'Stock, orders, production and quality at a glance.', metrics, trend, lists };
+}
+
+/* ------------------------------------------------------------------ */
+/* Marketing                                                           */
+/* ------------------------------------------------------------------ */
+
+export async function marketingHome(cu: CU, base: string): Promise<AppHomeData> {
+  const t = ctx(cu);
+  const [enquiries, emails, campaigns, journeys, posts, sms, wa] = await Promise.all([
+    all(cu, 'Enquiry'),
+    all(cu, 'EmailCampaign'),
+    all(cu, 'Campaign'),
+    all(cu, 'MarketingJourney'),
+    all(cu, 'SocialPost'),
+    all(cu, 'SmsCampaign'),
+    all(cu, 'WhatsappCampaign'),
+  ]);
+  const metrics: HomeMetric[] = [];
+  const lists: HomeList[] = [];
+  let trend: HomeTrend | null = null;
+
+  if (enquiries) {
+    const created = (e: RecordView) => day(e.values.createdAt);
+    const inMonth = (m: string) => enquiries.filter((e) => monthOf(created(e)) === m).length;
+    const now = inMonth(t.month);
+    const dayNo = Number(t.today.slice(8, 10));
+    const projected = Math.round((now / dayNo) * daysInMonth(t.month));
+    metrics.push({ key: 'enq', label: 'New enquiries this month', value: String(now), sub: `On track for ${projected}${vs(projected, inMonth(shiftMonth(t.month, -1))) ? ` · ${vs(projected, inMonth(shiftMonth(t.month, -1)))}` : ''}`, href: `${base}/Enquiry` });
+    const recent = enquiries.filter((e) => created(e) >= t.ago90);
+    const converted = recent.filter((e) => e.values.isConverted === true || e.values.status === 'Converted').length;
+    metrics.push({ key: 'conv', label: 'Enquiry to customer, 90 days', value: recent.length ? `${Math.round((converted / recent.length) * 100)}%` : '—', sub: `${converted} of ${recent.length} converted`, href: `${base}/Enquiry` });
+
+    // Monthly enquiries; this month splits into so far + the rest at the current pace; next month at the 3-month average.
+    const points = [];
+    for (let i = -5; i <= 1; i++) {
+      const m = shiftMonth(t.month, i);
+      if (i < 0) points.push({ label: monthLabel(m), actual: inMonth(m), forecast: null });
+      else if (i === 0) points.push({ label: monthLabel(m), actual: now, forecast: Math.max(0, projected - now) });
+      else points.push({ label: monthLabel(m), actual: null, forecast: Math.round((inMonth(shiftMonth(t.month, -1)) + inMonth(shiftMonth(t.month, -2)) + inMonth(shiftMonth(t.month, -3))) / 3) });
+    }
+    trend = { title: 'New enquiries and forecast', note: 'This month at the current pace; next month at the average of the last three.', kind: 'count', points };
+
+    const bySource = new Map<string, number>();
+    for (const e of enquiries.filter((x) => monthOf(created(x)) === t.month)) bySource.set(str(e.values.source) || 'Not set', (bySource.get(str(e.values.source) || 'Not set') ?? 0) + 1);
+    lists.push({
+      key: 'sources',
+      title: 'Where enquiries come from this month',
+      icon: 'trend',
+      href: `${base}/Enquiry`,
+      empty: 'No enquiries yet this month.',
+      rows: [...bySource]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([source, n]) => ({ id: source, href: `${base}/Enquiry`, name: source, right: `${n} · ${Math.round((n / Math.max(1, now)) * 100)}%` })),
+    });
+  }
+  if (emails) {
+    const sent = emails.filter((e) => e.values.status === 'Sent' && day(e.values.scheduledAt) >= t.ago30);
+    const s = sent.reduce((a, e) => a + num(e.values.sentCount), 0);
+    const delivered = sent.reduce((a, e) => a + num(e.values.deliveredCount), 0) || s;
+    const opened = sent.reduce((a, e) => a + num(e.values.openedCount), 0);
+    const clicked = sent.reduce((a, e) => a + num(e.values.clickedCount), 0);
+    metrics.push({
+      key: 'email',
+      label: 'Emails sent, 30 days',
+      value: s.toLocaleString('en-IN'),
+      sub: delivered ? `${Math.round((opened / delivered) * 100)}% opened · ${Math.round((clicked / delivered) * 1000) / 10}% clicked` : 'No campaigns sent',
+      href: `${base}/mailings`,
+    });
+  }
+  if (campaigns) {
+    const active = campaigns.filter((c) => c.values.status === 'Active');
+    const budget = active.reduce((a, c) => a + num(c.values.budget), 0);
+    const spent = active.reduce((a, c) => a + num(c.values.actualCost), 0);
+    metrics.push({ key: 'camp', label: 'Active campaigns', value: String(active.length), sub: budget ? `${formatINRShort(spent)} of ${formatINRShort(budget)} spent` : `${formatINRShort(spent)} spent`, alert: budget > 0 && spent > budget, href: `${base}/Campaign` });
+    const recent = campaigns.filter((c) => ['Active', 'Completed'].includes(str(c.values.status)) && (!day(c.values.startDate) || day(c.values.startDate) >= t.ago90));
+    const cost = recent.reduce((a, c) => a + num(c.values.actualCost), 0);
+    const got = recent.reduce((a, c) => a + num(c.values.enquiryCount), 0);
+    if (got) metrics.push({ key: 'cpe', label: 'Cost per enquiry, 90 days', value: formatINRShort(cost / got), sub: `${got} enquiries from campaigns`, href: `${base}/Campaign` });
+    lists.push({
+      key: 'best',
+      title: 'Campaigns bringing in enquiries',
+      icon: 'trend',
+      href: `${base}/Campaign`,
+      empty: 'No campaigns with enquiries yet.',
+      rows: top(
+        campaigns.filter((c) => num(c.values.enquiryCount) > 0),
+        6,
+        (c) => num(c.values.enquiryCount),
+      ).map((c) => ({ id: c.id, href: `${base}/Campaign/${c.id}`, name: str(c.values.name), detail: `${num(c.values.convertedCount)} converted · ${str(c.values.status)}`, right: plural(num(c.values.enquiryCount), 'enquiry', 'enquiries') })),
+    });
+  }
+  if (journeys) {
+    const active = journeys.filter((j) => j.values.status === 'Active');
+    metrics.push({ key: 'journeys', label: 'Journeys running', value: String(active.length), sub: `${active.reduce((a, j) => a + num(j.values.enrolled), 0).toLocaleString('en-IN')} enrolled · ${active.reduce((a, j) => a + num(j.values.converted), 0)} converted`, href: `${base}/MarketingJourney` });
+  }
+  // Everything scheduled to go out, soonest first.
+  const queued = [
+    ...(emails ?? []).map((r) => ({ r, api: 'EmailCampaign', kind: 'Email', name: str(r.values.subject) || str(r.values.name) })),
+    ...(sms ?? []).map((r) => ({ r, api: 'SmsCampaign', kind: 'SMS', name: str(r.values.name) })),
+    ...(wa ?? []).map((r) => ({ r, api: 'WhatsappCampaign', kind: 'WhatsApp', name: str(r.values.name) })),
+    ...(posts ?? []).map((r) => ({ r, api: 'SocialPost', kind: 'Social post', name: str(r.values.name) })),
+  ]
+    .filter((x) => x.r.values.status === 'Scheduled')
+    .sort((a, b) => str(a.r.values.scheduledAt).localeCompare(str(b.r.values.scheduledAt)));
+  if (emails || posts || sms || wa)
+    lists.push({
+      key: 'queue',
+      title: 'Going out next',
+      icon: 'send',
+      empty: 'Nothing scheduled.',
+      total: queued.length,
+      rows: queued.slice(0, 6).map((x) => ({ id: x.r.id, href: `${base}/${x.api}/${x.r.id}`, name: x.name || '(untitled)', detail: x.kind, right: x.r.values.scheduledAt ? formatDateIN(day(x.r.values.scheduledAt)) : '' })),
+    });
+  return { summary: 'Enquiries, campaigns and what goes out next.', metrics, trend, lists };
+}
+
+/* ------------------------------------------------------------------ */
+/* People                                                              */
+/* ------------------------------------------------------------------ */
+
+const ON_ROLL = ['Active', 'On Probation', 'On Notice'];
+const IN_PIPELINE = ['New', 'Screening', 'Interview', 'Technical Round', 'HR Round', 'Offer Made'];
+
+export async function peopleHome(cu: CU, base: string): Promise<AppHomeData> {
+  const t = ctx(cu);
+  const [emps, leave, runs, jobs, applicants, claims] = await Promise.all([all(cu, 'Employee'), all(cu, 'LeaveRequest'), all(cu, 'PayrollRun'), all(cu, 'JobOpening'), all(cu, 'Applicant'), all(cu, 'ExpenseClaim')]);
+  const metrics: HomeMetric[] = [];
+  const lists: HomeList[] = [];
+  let trend: HomeTrend | null = null;
+
+  if (emps) {
+    const onRoll = emps.filter((e) => ON_ROLL.includes(str(e.values.status)));
+    const joined = emps.filter((e) => monthOf(day(e.values.dateOfJoining)) === t.month).length;
+    const left = emps.filter((e) => monthOf(day(e.values.lastWorkingDay)) === t.month && !ON_ROLL.includes(str(e.values.status))).length;
+    metrics.push({ key: 'head', label: 'Headcount', value: String(onRoll.length), sub: `+${joined} joined · −${left} left this month`, href: `${base}/hr` });
+
+    // On the rolls at each month end: joined by then and not gone by then. Ahead: notice periods ending and accepted offers joining.
+    const onRollAt = (d: string) => emps.filter((e) => day(e.values.dateOfJoining) && day(e.values.dateOfJoining) <= d && (!day(e.values.lastWorkingDay) || day(e.values.lastWorkingDay) > d) && (ON_ROLL.includes(str(e.values.status)) || day(e.values.lastWorkingDay))).length;
+    const joining = (applicants ?? []).filter((a) => ['Offer Made', 'Hired'].includes(str(a.values.stage)) && !a.values.employee && day(a.values.joiningDate) > t.today);
+    const points = [];
+    for (let i = -5; i <= 2; i++) {
+      const m = shiftMonth(t.month, i);
+      if (i <= 0) points.push({ label: monthLabel(m), actual: i === 0 ? onRoll.length : onRollAt(lastDay(m)), forecast: null });
+      else {
+        const end = lastDay(m);
+        const leaving = onRoll.filter((e) => day(e.values.lastWorkingDay) && day(e.values.lastWorkingDay) <= end).length;
+        points.push({ label: monthLabel(m), actual: null, forecast: onRoll.length - leaving + joining.filter((a) => day(a.values.joiningDate) <= end).length });
+      }
+    }
+    trend = { title: 'Headcount and outlook', note: 'Outlook: notice periods ending and accepted offers by joining date.', kind: 'count', points };
+
+    // Coming up: joinings, last days, birthdays and work anniversaries in the next two weeks.
+    const in14 = dateFromToday(cu.org.timezone, 14);
+    const next = (mmdd: string) => {
+      const y = Number(t.today.slice(0, 4));
+      const d = `${y}-${mmdd}`;
+      return d >= t.today ? d : `${y + 1}-${mmdd}`;
+    };
+    const events: (HomeRow & { at: string })[] = [];
+    for (const e of onRoll) {
+      const name = str(e.values.name);
+      const href = `${base}/Employee/${e.id}`;
+      const lwd = day(e.values.lastWorkingDay);
+      if (lwd && lwd >= t.today && lwd <= in14) events.push({ id: `${e.id}-l`, href, name, detail: 'Last working day', right: formatDateIN(lwd), at: lwd });
+      const doj = day(e.values.dateOfJoining);
+      if (doj && doj >= t.today && doj <= in14) events.push({ id: `${e.id}-j`, href, name, detail: 'Joins', right: formatDateIN(doj), at: doj });
+      else if (doj && doj < t.today) {
+        const a = next(doj.slice(5));
+        const years = Number(a.slice(0, 4)) - Number(doj.slice(0, 4));
+        if (a <= in14 && years > 0) events.push({ id: `${e.id}-a`, href, name, detail: `${plural(years, 'year')} with you`, right: formatDateIN(a), at: a });
+      }
+      const dob = day(e.values.dateOfBirth);
+      if (dob) {
+        const b = next(dob.slice(5));
+        if (b <= in14) events.push({ id: `${e.id}-b`, href, name, detail: 'Birthday', right: formatDateIN(b), at: b });
+      }
+    }
+    for (const a of joining.filter((x) => day(x.values.joiningDate) <= in14)) events.push({ id: `${a.id}-n`, href: `${base}/Applicant/${a.id}`, name: str(a.values.name), detail: 'New joiner', right: formatDateIN(day(a.values.joiningDate)), at: day(a.values.joiningDate) });
+    lists.push({ key: 'soon', title: 'Coming up in two weeks', icon: 'calendar', empty: 'No joinings, last days, birthdays or anniversaries.', total: events.length, rows: events.sort((a, b) => a.at.localeCompare(b.at)).slice(0, 8).map(({ at: _a, ...r }) => (void _a, r)) });
+  }
+  if (leave) {
+    const out = leave.filter((l) => l.values.status === 'Approved' && day(l.values.fromDate) <= t.today && day(l.values.toDate) >= t.today);
+    const pending = leave.filter((l) => l.values.status === 'Submitted');
+    metrics.push({ key: 'out', label: 'Out today', value: String(out.length), sub: out.length ? out.slice(0, 2).map((l) => l.refNames.employee).filter(Boolean).join(', ') + (out.length > 2 ? '…' : '') : 'Everyone is in', href: `${base}/timeoff` });
+    metrics.push({ key: 'leave', label: 'Leave to approve', value: String(pending.length), sub: `${pending.reduce((a, l) => a + num(l.values.days), 0)} days requested`, alert: pending.some((l) => day(l.values.fromDate) <= t.in7), href: `${base}/timeoff` });
+    const week = leave.filter((l) => l.values.status === 'Approved' && day(l.values.toDate) >= t.today && day(l.values.fromDate) <= t.in7).sort((a, b) => day(a.values.fromDate).localeCompare(day(b.values.fromDate)));
+    lists.push({
+      key: 'away',
+      title: 'Away this week',
+      icon: 'users',
+      href: `${base}/timeoff`,
+      empty: 'Nobody is on leave this week.',
+      total: week.length,
+      rows: week.slice(0, 6).map((l) => ({ id: l.id, href: `${base}/LeaveRequest/${l.id}`, name: l.refNames.employee ?? str(l.values.name), detail: l.refNames.leaveType ?? '', right: day(l.values.fromDate) === day(l.values.toDate) ? formatDateIN(day(l.values.fromDate)) : `${formatDateIN(day(l.values.fromDate))} – ${formatDateIN(day(l.values.toDate))}` })),
+    });
+  }
+  if (runs) {
+    const paid = runs.filter((r) => ['Approved', 'Paid'].includes(str(r.values.status))).sort((a, b) => day(b.values.periodEnd).localeCompare(day(a.values.periodEnd)))[0];
+    const next = runs.filter((r) => ['Draft', 'Processing'].includes(str(r.values.status))).sort((a, b) => day(a.values.payDate).localeCompare(day(b.values.payDate)))[0];
+    metrics.push({
+      key: 'payroll',
+      label: 'Last payroll (net)',
+      value: paid ? formatINRShort(num(paid.values.totalNet)) : '—',
+      sub: next?.values.payDate ? `Next pay day ${formatDateIN(day(next.values.payDate))}` : paid ? `${plural(num(paid.values.payslipCount), 'payslip')}` : 'No payroll run yet',
+      href: `${base}/payroll`,
+    });
+  }
+  if (jobs) {
+    const open = jobs.filter((j) => j.values.status === 'Open');
+    const inPipe = (applicants ?? []).filter((a) => IN_PIPELINE.includes(str(a.values.stage)));
+    metrics.push({ key: 'hiring', label: 'Open positions', value: String(open.reduce((a, j) => a + Math.max(1, num(j.values.openings)), 0)), sub: `${plural(inPipe.length, 'candidate')} in the pipeline`, href: `${base}/JobOpening` });
+  }
+  if (claims || leave) {
+    const waiting = [
+      ...(leave ?? []).filter((l) => l.values.status === 'Submitted').map((l) => ({ id: l.id, href: `${base}/LeaveRequest/${l.id}`, name: l.refNames.employee ?? str(l.values.name), detail: `Leave · ${num(l.values.days)} day${num(l.values.days) === 1 ? '' : 's'} from ${formatDateIN(day(l.values.fromDate))}`, when: day(l.values.fromDate) })),
+      ...(claims ?? []).filter((c) => c.values.status === 'Submitted').map((c) => ({ id: c.id, href: `${base}/ExpenseClaim/${c.id}`, name: c.refNames.employee ?? str(c.values.name), detail: `Expense claim · ${formatINRShort(num(c.values.totalAmount))}`, when: day(c.values.submittedOn) })),
+    ].sort((a, b) => a.when.localeCompare(b.when));
+    if (claims) {
+      const sub = claims.filter((c) => c.values.status === 'Submitted');
+      metrics.push({ key: 'claims', label: 'Claims to approve', value: String(sub.length), sub: formatINRShort(sub.reduce((a, c) => a + num(c.values.totalAmount), 0)), href: `${base}/ExpenseClaim` });
+    }
+    lists.push({ key: 'approve', title: 'Waiting for approval', icon: 'check', empty: 'Nothing waiting. Well done!', total: waiting.length, rows: waiting.slice(0, 6).map(({ when: _w, ...r }) => (void _w, r)) });
+  }
+  return { summary: 'Your team, time off, payroll and hiring at a glance.', metrics, trend, lists };
+}
+
+export async function appHome(cu: CU, app: string, base: string): Promise<AppHomeData | null> {
+  if (app === 'finance') return financeHome(cu, base);
+  if (app === 'operations') return operationsHome(cu, base);
+  if (app === 'marketing') return marketingHome(cu, base);
+  if (app === 'people') return peopleHome(cu, base);
+  return null;
+}

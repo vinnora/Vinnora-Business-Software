@@ -78,8 +78,11 @@ async function Mailings({ params, searchParams }: PageProps<'/app/[app]/mailings
   );
 }
 
+/** The moment n days before this request (outside the component: reading the clock is not render work). */
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
+
 async function Overview({ orgId, appHref, base, credits, lastRun }: { orgId: string; appHref: string; base: string; credits: number; lastRun?: string }) {
-  const since = new Date(Date.now() - 30 * 86400_000);
+  const since = daysAgo(30);
   const [e, s, w, res] = await Promise.all([deliveryBy(orgId, 'EmailCampaign', since), deliveryBy(orgId, 'SmsCampaign', since), deliveryBy(orgId, 'WhatsappCampaign', since), campaignOutcomes(orgId)]);
   const email = sumDelivery(e.values());
   const sms = sumDelivery(s.values());

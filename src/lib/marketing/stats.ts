@@ -37,9 +37,11 @@ export async function deliveryBy(orgId: string, object: CampaignObject, since?: 
   const db = await getDb();
   const f = FIELD[object];
   const st = sql`${records.data}->>'status'`;
+  // Inlined, not a bind parameter: Postgres must see the same expression in SELECT and GROUP BY (f is one of FIELD's constants).
+  const byCampaign = sql`${records.data}->>${sql.raw(`'${f}'`)}`;
   const rows = await db
     .select({
-      c: sql<string>`${records.data}->>${f}`,
+      c: sql<string>`${byCampaign}`,
       total: sql<number>`count(*)::int`,
       sent: sql<number>`count(*) filter (where ${st} not in ('Queued', 'Failed', 'Cancelled', 'Excluded'))::int`,
       bounced: sql<number>`count(*) filter (where ${st} = 'Bounced' or ${records.data} ? 'bouncedAt')::int`,
@@ -61,7 +63,7 @@ export async function deliveryBy(orgId: string, object: CampaignObject, since?: 
         since ? gte(records.createdAt, since) : undefined,
       ),
     )
-    .groupBy(sql`${records.data}->>${f}`);
+    .groupBy(byCampaign);
   return new Map(rows.map((r) => [r.c, { total: r.total, sent: r.sent, delivered: Math.max(0, r.sent - r.bounced), opened: r.opened, clicked: r.clicked, replied: r.replied, bounced: r.bounced, failed: r.failed, queued: r.queued }]));
 }
 

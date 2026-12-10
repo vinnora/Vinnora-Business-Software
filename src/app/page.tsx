@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { ElementIcon } from '@/components/icons';
 import { UserMenu } from '@/components/user-menu';
 import { APP_CATALOG, isAppKey } from '@/lib/app-catalog';
-import { canOpenApp, requireUser } from '@/lib/auth/current';
+import { billingLocked, canOpenApp, requireUser } from '@/lib/auth/current';
 import { elementOf } from '@/lib/elements';
 import { listApps } from '@/lib/metadata/queries';
 
@@ -21,6 +21,7 @@ export default function Home() {
 
 async function Launcher() {
   const cu = await requireUser();
+  if (billingLocked(cu)) redirect('/profile/plan/checkout');
   const visible = (await listApps(cu.org.id)).filter((a) => canOpenApp(cu, a.apiName));
   if (visible.length === 1) redirect(`/app/${visible[0].apiName}`);
 

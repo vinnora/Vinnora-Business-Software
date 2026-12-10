@@ -328,7 +328,10 @@ export function SignupForm({
                   {q.termSaving > 0 ? `, saving ${rupees(q.termSaving)} against monthly billing` : ''}.
                 </p>
               )}
-              <p className="mt-1 text-muted">After creating your workspace you will sign in with {google ? 'Google' : 'your email and password'}.</p>
+              <p className="mt-1 text-muted">
+                After creating your workspace you will sign in with {google ? 'Google' : 'your email and password'}
+                {q.total > 0 ? ', then pay securely by UPI, card or net banking to open your apps' : ''}.
+              </p>
             </div>
           </section>
         )}

@@ -9,12 +9,14 @@ import { UserMenu } from '@/components/user-menu';
 import { MobileTabs } from '@/components/mobile/mobile-tabs';
 import { SaveNotices } from '@/components/records/save-notices';
 import { AppSwitcher } from '@/components/shell/app-switcher';
-import { AppTabs } from '@/components/shell/app-tabs';
+import { AppTabs, type Tab } from '@/components/shell/app-tabs';
+import { viewPairs } from '@/lib/shell/view-pairs';
 import { GlobalSearch } from '@/components/shell/global-search';
 import { ReminderBell } from '@/components/shell/reminder-bell';
 import { SandboxBadge } from '@/components/shell/sandbox-badge';
 import { HeaderTimer } from '@/components/service/service-ui';
-import { canOpenApp, hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { billingLocked, canOpenApp, hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { BillingNotice } from '@/components/billing/billing-notice';
 import { dueReminders } from '@/lib/crm/reminders';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { objectAccess } from '@/lib/data/access';
@@ -73,7 +75,8 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
     });
   }
   if (!app || !(cu.profile?.appAccess || []).includes(app.apiName)) notFound();
-  // Apps the workspace does not subscribe to: the Plan page, to add them.
+  // A plan that isn't paid: the checkout. Apps the workspace does not subscribe to: the Plan page, to add them.
+  if (billingLocked(cu)) redirect('/profile/plan/checkout');
   if (!canOpenApp(cu, app.apiName)) redirect(`/profile/plan?add=${app.apiName}`);
   const [objs, allApps] = await Promise.all([listObjects(cu.org.id), listApps(cu.org.id)]);
   const switcher = allApps.filter((a) => canOpenApp(cu, a.apiName)).map((a) => ({ apiName: a.apiName, label: a.label, element: a.element, description: a.description ?? '' }));
@@ -112,6 +115,15 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
       return { key, label: o.pluralLabel, href: `/app/${app.apiName}/${o.apiName}`, icon: o.icon };
     })
     .filter((t): t is NonNullable<typeof t> => Boolean(t));
+
+  // A summary page and its record list share one tab, which opens the summary; the switch in their headers moves between them.
+  const pairs = (await viewPairs(cu, app.apiName)).filter((p) => tabs.some((t) => t.href === p.overview));
+  for (const t of tabs) {
+    const p = pairs.find((x) => x.overview === t.href);
+    if (p) (t as Tab).also = [p.list];
+  }
+  const merged = new Set(pairs.map((p) => p.list));
+  const navTabs = tabs.filter((t) => !merged.has(t.href));
 
   const canSetup = hasSystemPermission(cu, 'viewSetup') || hasSystemPermission(cu, 'customizeApplication');
   const reminders = objectAccess(cu, 'FollowUp').read ? await dueReminders(cu) : null;
@@ -153,9 +165,10 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
             </div>
           </div>
         </header>
-        <AppTabs tabs={tabs} editHref={hasSystemPermission(cu, 'customizeApplication') ? `/setup/navigation?app=${app.apiName}` : undefined} />
+        <AppTabs tabs={navTabs} editHref={hasSystemPermission(cu, 'customizeApplication') ? `/setup/navigation?app=${app.apiName}` : undefined} />
       </div>
       <main className={`px-4 pt-5 sm:px-6 md:pb-5 ${app.apiName === CRM_APP ? 'pb-24' : 'pb-5'}`}>
+        <BillingNotice subscription={cu.org.subscription} isAdmin={hasSystemPermission(cu, 'customizeApplication')} />
         <Suspense>
           <SaveNotices />
         </Suspense>

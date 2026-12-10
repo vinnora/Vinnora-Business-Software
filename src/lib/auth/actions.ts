@@ -83,7 +83,8 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
         pan: d.gstin ? d.gstin.slice(2, 12) : null,
         stateCode,
         industry,
-        subscription: { plan, apps, months, pricePerMonth: q.perMonth, startedAt: new Date().toISOString() },
+        // A paid plan opens once paid: the first sign-in goes to the checkout (src/lib/billing.ts).
+        subscription: { plan, apps, months, pricePerMonth: q.perMonth, startedAt: new Date().toISOString(), ...(q.total > 0 ? { status: 'pending' as const } : {}) },
       })
       .returning({ id: orgs.id });
     const { adminProfileId } = await seedWorkspace(tx as never, org.id, industry);

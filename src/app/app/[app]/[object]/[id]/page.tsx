@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Fragment, Suspense } from 'react';
-import { ArrowRightLeft, ExternalLink, FileCode2, FileDown, LayoutPanelTop, Pencil, Plus } from 'lucide-react';
+import { ArrowRightLeft, Eye, EyeOff, ExternalLink, FileCode2, FileDown, LayoutPanelTop, Pencil, Plus } from 'lucide-react';
+import { setRelatedListHidden } from '@/lib/prefs/actions';
 import { EmailDocumentButton } from '@/components/finance/email-document-button';
 import { ObjectIcon } from '@/components/icons';
 import { DeleteRecordButton } from '@/components/records/delete-button';
@@ -29,7 +30,7 @@ import { portalPath, sharePath, siteOrigin } from '@/lib/crm/share-link';
 import { financeOf } from '@/lib/finance/settings';
 import { whatsappFor } from '@/lib/crm/whatsapp-templates';
 import { getHistory } from '@/lib/data/history';
-import { columnFields, detailSections, displayField, fallbackLayout, inlineEditable } from '@/lib/data/layout-view';
+import { columnFields, detailSections, displayField, fallbackLayout, inlineEditable, rowMajor } from '@/lib/data/layout-view';
 import { getRecord, listRecords, RecordError } from '@/lib/data/records';
 import { describeObject, objectLayout } from '@/lib/metadata/describe';
 import { getApp } from '@/lib/metadata/queries';
@@ -66,6 +67,8 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   const { record } = found;
   const layout = (await objectLayout(cu.org.id, obj.id)) || fallbackLayout(obj);
   const sections = detailSections(cu, obj, layout);
+  // Related lists this user chose to hide on records of this object.
+  const hiddenLists = cu.user.preferences?.hiddenRelatedLists?.[obj.apiName] ?? [];
   const highlights = columnFields(cu, obj, layout.highlights || []);
   const appHref = `/app/${app}`;
   const self = `${appHref}/${obj.apiName}/${record.id}`;
@@ -255,39 +258,38 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
           {/* Widgets the admin placed on the page (Edit page → Widgets), in their order. */}
           {widgets.filter((w) => w.column === 'top').map(renderWidget)}
 
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             {/* Details */}
             <div className="space-y-4">
               {sections.map((s) => (
                 <section key={s.id} className="card">
                   <h2 className="border-b border-line px-5 py-2.5 text-sm font-semibold">{s.label}</h2>
-                  <div className={`grid gap-x-8 px-5 py-3 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
-                    {s.fields.map((col, i) => (
-                      <dl key={i}>
-                        {col.map((f) => (
-                          <div key={f.apiName} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2 last:border-0">
-                            <dt className="text-xs text-muted">{f.label}</dt>
-                            <dd className="min-w-0 break-words text-sm">
-                              <FieldValue field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
+                  <dl className={`grid gap-x-8 px-5 py-3 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+                    {rowMajor(s.fields).map((f) => (
+                      <div key={f.apiName} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2">
+                        <dt className="text-xs text-muted">{f.label}</dt>
+                        <dd className="min-w-0 break-words text-sm">
+                          <FieldValue field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
+                        </dd>
+                      </div>
                     ))}
-                  </div>
+                  </dl>
                 </section>
               ))}
               {widgets.filter((w) => w.column === 'main').map(renderWidget)}
             </div>
 
-            {/* Side widgets and related lists */}
-            <div className="space-y-4">
+            {/* Side widgets and related lists: stay in view on the right; each user hides the lists they don't need. */}
+            <div className="space-y-4 lg:sticky lg:top-[calc(var(--shell-h,0px)+1.25rem)] lg:max-h-[calc(100vh-var(--shell-h,0px)-2.5rem)] lg:overflow-y-auto lg:pb-2 [scrollbar-width:thin]">
               {widgets.filter((w) => w.column === 'side').map(renderWidget)}
-              {layout.relatedLists.map((rl) => (
-                <Suspense key={`${rl.object}.${rl.field}`} fallback={<div className="card h-32 animate-pulse" />}>
-                  <RelatedList appHref={appHref} parentId={record.id} childApi={rl.object} field={rl.field} columns={rl.columns} returnTo={self} />
-                </Suspense>
-              ))}
+              {layout.relatedLists
+                .filter((rl) => !hiddenLists.includes(`${rl.object}.${rl.field}`))
+                .map((rl) => (
+                  <Suspense key={`${rl.object}.${rl.field}`} fallback={<div className="card h-32 animate-pulse" />}>
+                    <RelatedList appHref={appHref} parentId={record.id} parentApi={obj.apiName} childApi={rl.object} field={rl.field} columns={rl.columns} returnTo={self} />
+                  </Suspense>
+                ))}
+              <HiddenLists parentApi={obj.apiName} lists={layout.relatedLists.filter((rl) => hiddenLists.includes(`${rl.object}.${rl.field}`))} returnTo={self} />
             </div>
           </div>
         </>
@@ -364,7 +366,7 @@ async function Activity({ appHref, objectApi, recordId, canEdit }: { appHref: st
   );
 }
 
-async function RelatedList({ appHref, parentId, childApi, field, columns, returnTo }: { appHref: string; parentId: string; childApi: string; field: string; columns: string[]; returnTo: string }) {
+async function RelatedList({ appHref, parentId, parentApi, childApi, field, columns, returnTo }: { appHref: string; parentId: string; parentApi: string; childApi: string; field: string; columns: string[]; returnTo: string }) {
   const cu = await requireUser();
   const [child, app] = await Promise.all([describeObject(cu.org.id, childApi), getApp(cu.org.id, appHref.split('/')[2] ?? '')]);
   if (!child || !child.byApi[field] || !objectAccess(cu, childApi).read) return null;
@@ -401,11 +403,18 @@ async function RelatedList({ appHref, parentId, childApi, field, columns, return
         <h2 className="text-sm font-semibold">
           {title} <span className="font-normal text-muted">({total})</span>
         </h2>
-        {objectAccess(cu, childApi).create && (
-          <Link href={`${childBase}/new?${field}=${parentId}&returnTo=${encodeURIComponent(returnTo)}`} className="btn-ghost ml-auto !px-2 !py-1 text-xs">
-            <Plus className="h-3.5 w-3.5" /> New
-          </Link>
-        )}
+        <div className="ml-auto flex items-center gap-1">
+          {objectAccess(cu, childApi).create && (
+            <Link href={`${childBase}/new?${field}=${parentId}&returnTo=${encodeURIComponent(returnTo)}`} className="btn-ghost !px-2 !py-1 text-xs">
+              <Plus className="h-3.5 w-3.5" /> New
+            </Link>
+          )}
+          <form action={setRelatedListHidden.bind(null, parentApi, `${childApi}.${field}`, true, returnTo)}>
+            <button className="grid h-7 w-7 place-items-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700" title={`Hide ${title} on every record like this (only for you)`} aria-label={`Hide ${title}`}>
+              <EyeOff className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        </div>
       </div>
       {records.length === 0 ? (
         <p className="px-4 py-4 text-sm text-muted">None yet.</p>
@@ -434,6 +443,34 @@ async function RelatedList({ appHref, parentId, childApi, field, columns, return
           View all
         </Link>
       )}
+    </section>
+  );
+}
+
+/** The related lists this user hid on this kind of record, each with a button to show it again. */
+async function HiddenLists({ parentApi, lists, returnTo }: { parentApi: string; lists: { object: string; field: string }[]; returnTo: string }) {
+  if (!lists.length) return null;
+  const cu = await requireUser();
+  const named = await Promise.all(
+    lists.map(async (rl) => {
+      const child = await describeObject(cu.org.id, rl.object);
+      return { key: `${rl.object}.${rl.field}`, label: child?.byApi[rl.field]?.settings.relationshipLabel || child?.pluralLabel || rl.object };
+    }),
+  );
+  return (
+    <section className="rounded-xl border border-dashed border-line px-4 py-3">
+      <h2 className="text-xs font-medium text-muted">Hidden by you ({named.length})</h2>
+      <ul className="mt-2 flex flex-wrap gap-1.5">
+        {named.map((n) => (
+          <li key={n.key}>
+            <form action={setRelatedListHidden.bind(null, parentApi, n.key, false, returnTo)}>
+              <button className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2.5 py-1 text-xs text-gray-700 hover:border-gray-400" title={`Show ${n.label} again`}>
+                <Eye className="h-3.5 w-3.5" /> {n.label}
+              </button>
+            </form>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

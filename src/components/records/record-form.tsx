@@ -157,21 +157,18 @@ export function RecordForm({
       {sections.map((s) => (
         <section key={s.id} className="card overflow-hidden">
           <h2 className="border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark">{s.label}</h2>
-          <div className={`grid gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
-            {s.fields.map((col, ci) => (
-              <div key={ci} className="space-y-4">
-                {col.map((f) => (
-                  <FieldInput
-                    key={f.apiName}
-                    field={f}
-                    value={current[f.apiName]}
-                    refName={refNames[f.apiName]}
-                    error={errors[f.apiName]}
-                    controllingValue={f.settings.controllingField ? (live[f.settings.controllingField] ?? String(current[f.settings.controllingField] ?? '')) : undefined}
-                    onChangeValue={(v) => setLive((l) => ({ ...l, [f.apiName]: v }))}
-                  />
-                ))}
-              </div>
+          {/* Row by row across the columns, so fields side by side line up and no column leaves a gap. */}
+          <div className={`grid items-start gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+            {rowMajor(s.fields).map((f) => (
+              <FieldInput
+                key={f.apiName}
+                field={f}
+                value={current[f.apiName]}
+                refName={refNames[f.apiName]}
+                error={errors[f.apiName]}
+                controllingValue={f.settings.controllingField ? (live[f.settings.controllingField] ?? String(current[f.settings.controllingField] ?? '')) : undefined}
+                onChangeValue={(v) => setLive((l) => ({ ...l, [f.apiName]: v }))}
+              />
             ))}
           </div>
         </section>
@@ -192,6 +189,14 @@ export function RecordForm({
       </div>
     </form>
   );
+}
+
+/** A section's fields row by row across its columns (same as rowMajor in lib/data/layout-view). */
+function rowMajor<T>(cols: T[][]): T[] {
+  const out: T[] = [];
+  const rows = Math.max(0, ...cols.map((c) => c.length));
+  for (let r = 0; r < rows; r++) for (const c of cols) if (c[r] !== undefined) out.push(c[r]);
+  return out;
 }
 
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '';

@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { and, desc, eq } from 'drizzle-orm';
 import { ApiKeysPanel, WebhooksPanel } from '@/components/setup/integrations';
+import { ServerServices } from '@/components/setup/server-services';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apiKeys, users, webhooks } from '@/lib/db/schema';
@@ -40,6 +41,7 @@ async function Integrations() {
         <h1 className="text-2xl font-semibold">API &amp; Webhooks</h1>
         <p className="text-sm text-muted">Connect accounting software, online stores, helpdesks or automation tools such as Zapier and Make. Data flows in through the API and out through webhooks.</p>
       </div>
+      <ServerServices />
       <ApiKeysPanel
         base={base}
         keys={keys.map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, user: k.user, createdAt: k.createdAt.toISOString(), lastUsedAt: k.lastUsedAt?.toISOString() ?? null, revoked: Boolean(k.revokedAt) }))}

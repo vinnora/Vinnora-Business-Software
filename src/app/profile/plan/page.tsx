@@ -7,7 +7,9 @@ import { industryOf } from '@/lib/industries';
 import { planUsage } from '@/lib/plan-limits';
 import { ElementIcon } from '@/components/icons';
 import { APP_CATALOG, APP_KEYS, isAppKey } from '@/lib/app-catalog';
-import { appRate, appsLabel, nextPlan, priceLabel, quote, rupees, subscribedApps, UPGRADE_URL, yearlySaving } from '@/lib/pricing';
+import Link from 'next/link';
+import { billingState, checkoutHref, formatDay } from '@/lib/billing';
+import { appRate, appsLabel, isPlanKey, nextPlan, PLANS, priceLabel, quote, rupees, subscribedApps, UPGRADE_URL, yearlySaving } from '@/lib/pricing';
 
 export default function PlanPage(props: PageProps<'/profile/plan'>) {
   return (
@@ -70,19 +72,27 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
   // Workspaces created before plans are treated as yearly.
   const months = sub?.months ?? 12;
   const q = quote({ apps, plan: plan.key, months: months === 1 ? 1 : 12 });
-  const renews = sub?.startedAt && q.perMonth > 0 ? addMonths(sub.startedAt, months) : null;
+  const billing = billingState(sub);
+  // Paid online: the end of the paid term. Older paid workspaces: the anniversary of the start.
+  const renews = billing.kind === 'active' || billing.kind === 'due' ? formatDay(billing.paidUntil) : billing.kind === 'legacy' && sub?.startedAt && q.perMonth > 0 ? addMonths(sub.startedAt, months) : null;
+  const sp = await searchParams;
   const up = nextPlan(plan.key);
   const upQuote = up ? quote({ apps, plan: up.key, months: 12 }) : null;
   const fire = ELEMENTS.fire;
   const nearLimit =
     (plan.limits.contacts !== null && usage.contacts >= plan.limits.contacts * 0.8) || (plan.limits.quotesPerMonth !== null && usage.quotesThisMonth >= plan.limits.quotesPerMonth * 0.8);
   // ?add=finance: someone opened an app the workspace doesn't have.
-  const wanted = (await searchParams).add;
+  const wanted = sp.add;
   const add = isAppKey(wanted) && !apps.includes(wanted) ? wanted : null;
   const priced = plan.key === 'starter' ? 'growth' : plan.key;
 
   return (
     <div className="space-y-8">
+      {sp.paid && (
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900" role="status">
+          Thank you. Your payment went through and your plan is updated{renews ? ` until ${renews}` : ''}.
+        </p>
+      )}
       {add && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           <strong>{APP_CATALOG[add].name}</strong> ({APP_CATALOG[add].subtitle}) is not part of your plan yet. {isAdmin ? 'Add it below.' : 'Ask your administrator to add it.'}
@@ -99,9 +109,15 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
           {appsLabel(apps)}
           {q.perMonth > 0 ? ` · ${rupees(q.perMonth)} a month for the company · ${billedLabel(months)}` : ' · Free forever'}
           {q.combo ? ` · ${q.combo.name} combo price` : ''}
-          {renews ? ` · Renews ${renews}` : ''}
+          {renews ? ` · ${billing.kind === 'due' ? 'Ended' : billing.kind === 'legacy' ? 'Renews' : 'Paid until'} ${renews}` : ''}
           {industry ? ` · Set up for ${industry.label}` : ''}
         </p>
+
+        {isAdmin && (billing.kind === 'active' || billing.kind === 'due') && (
+          <Link href="/profile/plan/checkout" className="btn-secondary mt-3">
+            Renew or change plan
+          </Link>
+        )}
 
         <dl className="mt-5 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
           <Meter label="Users" used={usage.users} limit={plan.limits.users} />
@@ -145,9 +161,9 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
                     </p>
                     <p className="text-xs text-muted">or {rupees(appRate(k, priced).monthly)} a month billed monthly</p>
                     {isAdmin && (
-                      <a href={`${UPGRADE_URL}?${new URLSearchParams({ apps: [...apps, k].join(','), plan: priced })}`} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm font-medium hover:underline" style={{ color: e.primary }}>
+                      <Link href={checkoutHref({ plan: priced, apps: [...apps, k], months: 12 })} className="mt-2 inline-flex items-center gap-1 text-sm font-medium hover:underline" style={{ color: e.primary }}>
                         Add {a.name} <ArrowUpRight className="h-4 w-4" />
-                      </a>
+                      </Link>
                     )}
                   </div>
                 )}
@@ -179,13 +195,13 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
               <div className="text-xs text-muted">a month, billed yearly</div>
               <div className="mt-1 text-xs text-muted">save {rupees(yearlySaving(apps, up.key))} a year against monthly billing</div>
               {isAdmin ? (
-                <a href={`${UPGRADE_URL}?${new URLSearchParams({ apps: apps.join(','), plan: up.key })}`} target="_blank" rel="noopener noreferrer" className="btn-primary mt-4 justify-center !bg-slate-900">
+                <Link href={checkoutHref({ plan: up.key, apps, months: 12 })} className="btn-primary mt-4 justify-center !bg-slate-900">
                   Upgrade to {up.name} <ArrowUpRight className="h-4 w-4" />
-                </a>
+                </Link>
               ) : (
                 <p className="mt-4 text-xs text-muted">Ask your administrator to upgrade.</p>
               )}
-              <p className="mt-2 text-center text-xs text-muted">Our team sets it up for you · prices exclude GST</p>
+              <p className="mt-2 text-center text-xs text-muted">Pay online, switch straight away · prices exclude GST</p>
             </div>
           </div>
         </section>
@@ -200,6 +216,38 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
           </a>
         </section>
       )}
+
+      {isAdmin && sub?.payments?.length ? (
+        <section>
+          <h2 className="text-lg font-semibold">Payments</h2>
+          <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-white">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-left text-xs text-muted">
+                <tr>
+                  <th className="px-4 py-2 font-medium">Paid on</th>
+                  <th className="px-4 py-2 font-medium">For</th>
+                  <th className="px-4 py-2 font-medium">Until</th>
+                  <th className="px-4 py-2 text-right font-medium">Amount (with GST)</th>
+                  <th className="px-4 py-2 font-medium">Payment ID</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...sub.payments].reverse().map((p) => (
+                  <tr key={p.paymentId} className="border-t border-line">
+                    <td className="px-4 py-2">{formatDay(new Date(p.paidAt))}</td>
+                    <td className="px-4 py-2">
+                      {isPlanKey(p.plan) ? PLANS[p.plan].name : p.plan} · {appsLabel(p.apps.filter(isAppKey))} · {p.months === 12 ? 'yearly' : 'monthly'}
+                    </td>
+                    <td className="px-4 py-2">{formatDay(new Date(p.periodEnd))}</td>
+                    <td className="px-4 py-2 text-right">{rupees(p.amount)}</td>
+                    <td className="px-4 py-2 font-mono text-xs text-muted">{p.paymentId}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <IndustryForm initial={cu.org.industry ?? ''} readOnly={!isAdmin} />
     </div>

@@ -120,6 +120,31 @@ export const APP_PAGES: Record<StdAppName, string[]> = {
 };
 export const COMMON_PAGES = ['home', 'reports'];
 
+/**
+ * Pages that summarise one object's records. The app shows one tab for the pair: it opens the summary,
+ * and a switch above both views moves between "Overview" and the list. Reports and tools that aren't a
+ * summary of one list (Forecast, Sales Analysis, Call Queue, Scan Bills, Statements) keep their own tabs.
+ */
+export const PAGE_RECORDS: Record<string, string> = {
+  helpdesk: 'Ticket',
+  livechat: 'ChatConversation',
+  booking: 'Appointment',
+  projects: 'Project',
+  timesheets: 'Timesheet',
+  planning: 'Shift',
+  inventory: 'StockMove',
+  manufacturing: 'WorkOrder',
+  shopfloor: 'MfgOperation',
+  mailings: 'EmailCampaign',
+  audience: 'MailingList',
+  social: 'SocialPost',
+  whatsapp: 'WhatsappCampaign',
+  hr: 'Employee',
+  timeoff: 'LeaveRequest',
+  payroll: 'PayrollRun',
+  expenses: 'Expense',
+};
+
 /** Labels of the pages, for the navigation editor. */
 export const PAGE_LABELS: Record<string, string> = {
   home: 'Home',
