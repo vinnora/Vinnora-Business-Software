@@ -18,7 +18,11 @@ export const ACTIONS: { type: ActionType; label: string; description: string }[]
   { type: 'updateField', label: 'Update a Field', description: 'Set a value on this or a linked record' },
   { type: 'followUp', label: 'Create Follow-up', description: 'Add a to-do with a due date' },
   { type: 'assignOwner', label: 'Assign Owner', description: 'Hand the record to a team member' },
+  { type: 'draftInvoice', label: 'Create Draft Invoice', description: 'Bill this order, delivery or the hours worked' },
 ];
+
+/** Objects "Create Draft Invoice" works on. */
+export const DRAFT_INVOICE_SOURCES = ['SalesOrder', 'StockMove', 'Timesheet', 'Project', 'ExpenseClaim', 'Expense'];
 
 export const ACTION_LABEL = Object.fromEntries(ACTIONS.map((a) => [a.type, a.label])) as Record<ActionType, string>;
 
@@ -62,6 +66,8 @@ export function defaultAction(type: ActionType, d: { emailOptions: Option[]; pho
       return { type, subject: `Follow up on {{name}}`, dueInDays: 1, assignTo: 'owner', priority: 'Normal' };
     case 'assignOwner':
       return { type, userId: '' };
+    case 'draftInvoice':
+      return { type, issue: false };
   }
 }
 
@@ -82,5 +88,7 @@ export function summarizeAction(a: AutomationAction, labelOf: (path: string) => 
       return `Follow-up “${a.subject}” due in ${a.dueInDays} day${a.dueInDays === 1 ? '' : 's'}`;
     case 'assignOwner':
       return 'Assign a new owner';
+    case 'draftInvoice':
+      return a.issue ? 'Create and issue an invoice' : 'Create a draft invoice';
   }
 }

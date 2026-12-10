@@ -44,6 +44,14 @@ async function Integrations() {
         base={base}
         keys={keys.map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, user: k.user, createdAt: k.createdAt.toISOString(), lastUsedAt: k.lastUsedAt?.toISOString() ?? null, revoked: Boolean(k.revokedAt) }))}
       />
+      <section className="card space-y-2 p-5 text-sm">
+        <h2 className="font-semibold">Connect AI assistants (MCP)</h2>
+        <p className="text-muted">
+          AI tools that support the Model Context Protocol, such as Claude, can read and update your records. Add a custom connector with this address and an API key from above as a
+          bearer token. The assistant acts as the key’s user: it sees and changes only what that user can, and it can’t delete records.
+        </p>
+        <code className="block rounded-lg border border-line bg-gray-50 px-3 py-2 font-mono text-[13px]">{base.replace(/\/api\/v1$/, '/api/mcp')}</code>
+      </section>
       <WebhooksPanel
         objects={objs.map((o) => ({ apiName: o.apiName, label: o.pluralLabel }))}
         hooks={hooks.map((w) => ({ id: w.id, name: w.name, url: w.url, objects: w.objects, events: w.events, isActive: w.isActive, lastStatus: w.lastStatus, lastDeliveredAt: w.lastDeliveredAt?.toISOString() ?? null }))}

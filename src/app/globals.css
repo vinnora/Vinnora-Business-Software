@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /*
- * Vinnora design tokens. Each cloud sets --el-* (see src/lib/elements.ts); components use these so
- * the same screens take on the Fire, Water, Air, Earth or Sky colours.
+ * Vinnora design tokens. Each app sets --el-* (see src/lib/elements.ts); components use these so
+ * the same screens take on each app's element colours.
  */
 :root {
   --el-primary: #334155;

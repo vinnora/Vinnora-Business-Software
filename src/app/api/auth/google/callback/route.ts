@@ -1,0 +1,49 @@
+/**
+ * Google sends the browser back here. A known email signs in; a new one goes on to sign-up, where the
+ * business details are still asked for.
+ */
+import { timingSafeEqual } from 'node:crypto';
+import { NextResponse, type NextRequest } from 'next/server';
+import { GOOGLE_STATE_COOKIE, googleConfigured, googleProfile, googleRedirectUri, rememberGoogleSignup } from '@/lib/auth/google';
+import { safeNext, startSession, userByEmail } from '@/lib/auth/sign-in';
+
+function sameNonce(a: string, b: string) {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+}
+
+export async function GET(req: NextRequest) {
+  const back = (error: string) => {
+    const res = NextResponse.redirect(new URL(`/login?error=${error}`, req.url));
+    res.cookies.delete({ name: GOOGLE_STATE_COOKIE, path: '/api/auth/google' });
+    return res;
+  };
+  if (!googleConfigured()) return back('google-off');
+  const sp = req.nextUrl.searchParams;
+  let state: { nonce?: string; next?: string } = {};
+  try {
+    state = JSON.parse(req.cookies.get(GOOGLE_STATE_COOKIE)?.value ?? '{}');
+  } catch {
+    state = {};
+  }
+  if (sp.get('error')) return back('google-cancelled');
+  const code = sp.get('code');
+  if (!code || !state.nonce || !sameNonce(state.nonce, sp.get('state') ?? '')) return back('google-failed');
+
+  const profile = await googleProfile(code, await googleRedirectUri()).catch(() => null);
+  if (!profile) return back('google-failed');
+
+  const user = await userByEmail(profile.email);
+  if (user) {
+    const problem = await startSession(user);
+    if (problem) return back(problem.includes('network') ? 'network' : 'inactive');
+    const res = NextResponse.redirect(new URL(safeNext(state.next), req.url));
+    res.cookies.delete({ name: GOOGLE_STATE_COOKIE, path: '/api/auth/google' });
+    return res;
+  }
+  await rememberGoogleSignup(profile);
+  const res = NextResponse.redirect(new URL('/signup?google=1', req.url));
+  res.cookies.delete({ name: GOOGLE_STATE_COOKIE, path: '/api/auth/google' });
+  return res;
+}

@@ -285,3 +285,127 @@ export async function deleteSampleData(): Promise<SettingsResult> {
     return { ok: true, message: n ? `Removed ${n} sample records.` : 'There was no sample data to remove.' };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Sales: loyalty, website tracking, live chat, predicted win chance   */
+/* ------------------------------------------------------------------ */
+
+export interface SalesSettingsInput {
+  loyalty: boolean;
+  rupeesPerPoint: number;
+  pointValue: number;
+  tracking: boolean;
+  geoLookup: boolean;
+  chat: boolean;
+  greeting: string;
+  offlineMessage: string;
+  rules: { keywords: string; reply: string }[];
+  countries: string;
+  pages: string;
+  predictive: boolean;
+  portalCoupons: boolean;
+  portalQuantities: boolean;
+  payOnAccept: boolean;
+}
+
+const list = (s: string) =>
+  s
+    .split(/[,\n]/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, 50);
+
+export async function saveSalesSettings(input: SalesSettingsInput): Promise<SettingsResult> {
+  return guard(async () => {
+    const cu = await requireAdmin();
+    const perPoint = Number(input.rupeesPerPoint);
+    const value = Number(input.pointValue);
+    if (input.loyalty && (!(perPoint > 0) || !(value > 0))) return { ok: false, error: 'Loyalty: enter the rupees per point and what a point is worth' };
+    const rules = input.rules
+      .map((r) => ({ keywords: r.keywords.trim().slice(0, 300), reply: r.reply.trim().slice(0, 1000) }))
+      .filter((r) => r.keywords && r.reply)
+      .slice(0, 30);
+    await patchSettings(cu.org.id, (s) => ({
+      ...s,
+      sales: {
+        ...s.sales,
+        loyalty: { enabled: Boolean(input.loyalty), rupeesPerPoint: perPoint > 0 ? perPoint : 100, pointValue: value > 0 ? value : 1 },
+        tracking: { enabled: Boolean(input.tracking), geoLookup: Boolean(input.geoLookup) },
+        chat: {
+          enabled: Boolean(input.chat),
+          greeting: input.greeting.trim().slice(0, 500) || 'Hi! How can we help you?',
+          offlineMessage: input.offlineMessage.trim().slice(0, 500) || 'Thanks, our team will reply soon.',
+          rules,
+          countries: list(input.countries),
+          pages: list(input.pages),
+        },
+        predictive: { enabled: Boolean(input.predictive) },
+        portal: { coupons: Boolean(input.portalCoupons), editQuantities: Boolean(input.portalQuantities), payOnAccept: Boolean(input.payOnAccept) },
+      },
+    }));
+    revalidatePath('/setup/sales');
+    return { ok: true, message: 'Sales settings saved.' };
+  });
+}
+
+export interface InventorySettingsInput {
+  perpetual: boolean;
+  autoReplenish: boolean;
+  expiryAlertDays: number;
+}
+
+/** Inventory: perpetual valuation (from today), automatic reordering, expiry alert days. */
+export async function saveInventorySettings(input: InventorySettingsInput): Promise<SettingsResult> {
+  return guard(async () => {
+    const cu = await requireAdmin();
+    const days = Math.round(Number(input.expiryAlertDays));
+    const today = new Date().toISOString().slice(0, 10);
+    await patchSettings(cu.org.id, (s) => {
+      const was = s.inventory ?? {};
+      const perpetual = Boolean(input.perpetual);
+      return {
+        ...s,
+        inventory: {
+          ...was,
+          perpetual,
+          // Switching on posts movements from today; earlier ones are already in the books as purchases.
+          perpetualFrom: perpetual ? (was.perpetual ? was.perpetualFrom || today : today) : was.perpetualFrom,
+          autoReplenish: Boolean(input.autoReplenish),
+          expiryAlertDays: days > 0 && days <= 365 ? days : undefined,
+        },
+      };
+    });
+    revalidatePath('/setup/inventory');
+    return { ok: true, message: 'Inventory settings saved.' };
+  });
+}
+
+export interface HrSettingsInput {
+  employeeEditing: boolean;
+  ptState: string;
+  payDay: number;
+  kiosk: boolean;
+  careers: boolean;
+}
+
+/** People: what employees may change themselves, the professional-tax state, pay day, kiosk and careers page. */
+export async function saveHrSettings(input: HrSettingsInput): Promise<SettingsResult> {
+  return guard(async () => {
+    const cu = await requireAdmin();
+    const { PT_STATES } = await import('@/lib/hr/payroll');
+    const day = Math.round(Number(input.payDay));
+    await patchSettings(cu.org.id, (s) => ({
+      ...s,
+      hr: {
+        ...(s.hr ?? {}),
+        employeeEditing: Boolean(input.employeeEditing),
+        ptState: PT_STATES.includes(input.ptState) ? input.ptState : undefined,
+        payDay: day >= 1 && day <= 31 ? day : undefined,
+        kiosk: Boolean(input.kiosk),
+        careers: Boolean(input.careers),
+      },
+    }));
+    revalidatePath('/setup/people');
+    return { ok: true, message: 'People settings saved.' };
+  });
+}

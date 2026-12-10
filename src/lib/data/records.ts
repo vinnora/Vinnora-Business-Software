@@ -20,6 +20,7 @@ import { coerceValue, FieldValueError, formatAutoNumber, isBlank } from './value
 import { afterDelete, afterSave, beforeSave, type SaveChannel } from '@/lib/crm/hooks';
 import { isManagedField } from '@/lib/crm/scoring';
 import { planLimitReason } from '@/lib/plan-limits';
+import { financeOf } from '@/lib/finance/settings';
 
 type CU = NonNullable<CurrentUser>;
 type Row = typeof records.$inferSelect;
@@ -65,6 +66,12 @@ export interface SaveOptions {
   channel?: SaveChannel;
   /** Sample data: don't run automations (emails, WhatsApp) or send webhooks. */
   quiet?: boolean;
+  /**
+   * Internal (people rules): whose access the save is checked against, when the caller has already
+   * decided this person may make the change (a manager approving their team's time off). Rules,
+   * history and "last changed by" still see the real person.
+   */
+  accessAs?: CU;
 }
 
 /** A record as pages see it: flat values (system columns + data), calculated fields and display names. */
@@ -280,11 +287,18 @@ async function requireObject(cu: CU, apiName: string) {
   return obj;
 }
 
-/** Sharing filter: private objects show only the user's own records unless they can view all. */
-function visibilityFilter(cu: CU, obj: ObjectDef): SQL | undefined {
+/**
+ * Sharing filter for Private objects: the user's own records, those of the roles below theirs, those
+ * opened to them by sharing rules and those shared with them by hand (see src/lib/auth/sharing.ts).
+ */
+export function visibilityFilter(cu: CU, obj: ObjectDef): SQL | undefined {
   const a = objectAccess(cu, obj.apiName);
   if (a.viewAll || obj.defaultSharing !== 'private') return undefined;
-  return eq(records.ownerId, cu.user.id);
+  const s = cu.sharing;
+  const owners = [cu.user.id, ...(s?.below ?? []), ...(s?.ruleOwners[obj.apiName]?.keys() ?? [])];
+  const shared = [...(s?.manual.keys() ?? [])];
+  const byOwner = owners.length === 1 ? eq(records.ownerId, cu.user.id) : inArray(records.ownerId, owners);
+  return shared.length ? or(byOwner, inArray(records.id, shared)) : byOwner;
 }
 
 function conditionSql(obj: ObjectDef, c: FilterCondition, cu: CU): SQL | undefined {
@@ -428,6 +442,11 @@ export async function searchRecords(cu: CU, apiName: string, q: string, limit = 
 /* Write                                                               */
 /* ------------------------------------------------------------------ */
 
+/** Documents numbered on confirmation rather than on creation (see FinanceSettings.numberOnConfirm). */
+const DEFERRED_NUMBERING = ['Invoice', 'CreditNote'];
+/** Fields a line copies from its product; their defaults wait until the rules have run. */
+const PRODUCT_SUPPLIED = ['gstRate', 'hsnCode', 'unit'] as const;
+
 async function nextAutoNumber(objectId: string, field: FieldDef | null): Promise<number> {
   const db = await getDb();
   if (!field) {
@@ -487,10 +506,11 @@ async function runValidationRules(cu: CU, obj: ObjectDef, values: Record<string,
 export async function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions = {}) {
   const obj = await requireObject(cu, apiName);
   const db = await getDb();
-  const oa = objectAccess(cu, apiName);
+  const gate = opts.accessAs && opts.accessAs.org.id === cu.org.id ? opts.accessAs : cu;
+  const oa = objectAccess(gate, apiName);
   let existing: Row | null = null;
   if (id) {
-    const found = await getRecord(cu, apiName, id);
+    const found = await getRecord(gate, apiName, id);
     existing = found.row;
     if (!found.record.access.edit) throw new RecordError(`You can't edit this ${obj.label.toLowerCase()}`, 403);
   } else if (!oa.create) {
@@ -508,7 +528,7 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
   for (const f of obj.fields) {
     if (!(f.apiName in input)) continue;
     if (isComputed(f.type) || (f.isSystem && f.apiName !== 'name' && f.apiName !== 'ownerId')) continue;
-    if (!fieldAccess(cu, apiName, f.apiName).edit || isManagedField(apiName, f.apiName)) continue;
+    if (!fieldAccess(gate, apiName, f.apiName).edit || isManagedField(apiName, f.apiName)) continue;
     // A dropdown value that has since been switched off stays valid on records that already have it.
     if (f.type === 'picklist' && before && !isBlank(before[f.apiName]) && String(input[f.apiName] ?? '') === String(before[f.apiName])) continue;
     try {
@@ -522,17 +542,24 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     }
   }
 
-  // Defaults on create.
-  if (!existing) {
+  // Defaults on create. On a line with a product, the fields the product supplies (GST rate, HSN,
+  // unit) are defaulted only after the rules have had the chance to copy them from the product.
+  const fromProduct: readonly string[] = !existing && obj.byApi.product && !isBlank(next.product) ? PRODUCT_SUPPLIED : [];
+  const applyDefaults = (only?: readonly string[]) => {
     for (const f of obj.fields) {
       if (f.isSystem || isComputed(f.type) || !isBlank(next[f.apiName])) continue;
+      if (only ? !only.includes(f.apiName) : fromProduct.includes(f.apiName)) continue;
       const def = f.settings.defaultValue ?? f.settings.values?.find((v) => v.isDefault)?.value;
       if (def !== undefined && def !== null && def !== '') next[f.apiName] = f.type === 'multipicklist' ? [def] : def;
       else if (f.type === 'checkbox') next[f.apiName] = false;
     }
+  };
+  if (!existing) {
+    applyDefaults();
     if (isBlank(next.ownerId)) next.ownerId = cu.user.id;
   }
   await beforeSave(cu, obj, existing?.id ?? null, next, !existing, opts.channel ?? 'app', fieldErrors, before);
+  if (fromProduct.length) applyDefaults(fromProduct);
 
   // Record type: chosen on create; it narrows dropdown values.
   let recordTypeId: string | null = existing?.recordTypeId ?? null;
@@ -545,13 +572,32 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     if (!rt) throw new RecordError('Choose a valid record type');
     recordTypeId = rt.id;
   }
+  let rtValues: Record<string, string[]> = {};
   if (recordTypeId) {
     const [rt] = await db.select({ pv: recordTypes.picklistValues }).from(recordTypes).where(eq(recordTypes.id, recordTypeId)).limit(1);
+    rtValues = rt?.pv || {};
     for (const [api, allowed] of Object.entries(rt?.pv || {})) {
       const v = next[api];
       if (isBlank(v) || (before && JSON.stringify(before[api]) === JSON.stringify(v))) continue;
       const bad = (Array.isArray(v) ? v : [v]).map(String).filter((x) => !allowed.includes(x));
       if (bad.length && obj.byApi[api]) fieldErrors[api] ||= `${obj.byApi[api].label}: "${bad.join(', ')}" is not available for this record type`;
+    }
+  }
+
+  // A required dropdown left blank on a new record takes its first value (within the record type
+  // and the controlling dropdown's value). Controlling dropdowns are filled before dependent ones.
+  if (!existing) {
+    const picks = obj.fields.filter((f) => f.type === 'picklist' && f.required && !f.isSystem);
+    for (const dependent of [false, true]) {
+      for (const f of picks) {
+        if (Boolean(f.settings.controllingField) !== dependent || !isBlank(next[f.apiName]) || !fieldAccess(gate, apiName, f.apiName).edit) continue;
+        let opts = (f.settings.values || []).filter((v) => v.isActive !== false).map((v) => v.value);
+        if (rtValues[f.apiName]) opts = opts.filter((v) => rtValues[f.apiName].includes(v));
+        const ctl = f.settings.controllingField;
+        const allowed = ctl && f.settings.dependencies ? f.settings.dependencies[String(next[ctl] ?? '')] : undefined;
+        if (allowed) opts = opts.filter((v) => allowed.includes(v));
+        if (opts[0]) next[f.apiName] = opts[0];
+      }
     }
   }
 
@@ -610,7 +656,19 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
 
   // Name: auto number on create, otherwise the submitted name.
   let name = String(next.name ?? '');
-  if (!existing && obj.nameFieldType === 'autonumber') name = formatAutoNumber(obj.autoNumberFormat || '{0000}', await nextAutoNumber(obj.id, null));
+  // Invoices and credit notes take their number when confirmed (when the setting is on), so drafts that
+  // are thrown away leave no gaps in the legal sequence. Drafts carry a temporary "Draft-" name.
+  const confirmNumbered = obj.nameFieldType === 'autonumber' && DEFERRED_NUMBERING.includes(obj.apiName) && financeOf(cu.org.settings).numberOnConfirm;
+  const isDraftNow = next.status === 'Draft' || next.status === 'Cancelled';
+  if (!existing && obj.nameFieldType === 'autonumber') {
+    name = confirmNumbered && isDraftNow
+      ? `Draft-${Date.now().toString(36).slice(-5).toUpperCase()}${Math.random().toString(36).slice(2, 4).toUpperCase()}`
+      : formatAutoNumber(obj.autoNumberFormat || '{0000}', await nextAutoNumber(obj.id, null));
+  } else if (existing && confirmNumbered && existing.name.startsWith('Draft-') && !isDraftNow) {
+    name = formatAutoNumber(obj.autoNumberFormat || '{0000}', await nextAutoNumber(obj.id, null));
+  } else if (existing && obj.nameFieldType === 'autonumber') {
+    name = existing.name;
+  }
   if (!existing) {
     for (const f of obj.fields.filter((x) => x.type === 'autonumber' && !x.isSystem)) {
       next[f.apiName] = formatAutoNumber(f.settings.displayFormat || '{0000}', await nextAutoNumber(obj.id, f));
@@ -641,7 +699,7 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
   // cycle that the production bundle resolves in the wrong order.
   const { runAutomations } = await import('@/lib/automation/engine');
   if (!opts.quiet) await runAutomations(cu, obj, savedId, saved, before);
-  await afterSave(cu, obj, savedId, saved, !existing, opts.quiet);
+  await afterSave(cu, obj, savedId, saved, !existing, opts.quiet, before);
   // Success alert rules: ids of the messages to show on the next page.
   const notices = (await matchingAlertRules(cu, obj, 'success', saved, before)).map((r) => r.id);
   return { id: savedId, notices };

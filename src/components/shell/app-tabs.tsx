@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { Plus } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
 
 export interface Tab {
@@ -11,8 +12,11 @@ export interface Tab {
   icon: string;
 }
 
-/** Cloud navigation bar; the current tab is underlined in the element colour. */
-export function AppTabs({ tabs }: { tabs: Tab[] }) {
+/**
+ * Cloud navigation bar; the current tab is underlined in the element colour. `editHref` (admins): the
+ * app's Navigation settings, where more of its objects can be added as tabs.
+ */
+export function AppTabs({ tabs, editHref }: { tabs: Tab[]; editHref?: string }) {
   const pathname = usePathname();
   const home = tabs.find((t) => t.key === 'home')?.href;
   const isActive = (t: Tab) => (t.href === home ? pathname === home : pathname === t.href || pathname.startsWith(`${t.href}/`));
@@ -36,6 +40,13 @@ export function AppTabs({ tabs }: { tabs: Tab[] }) {
             </li>
           );
         })}
+        {editHref && (
+          <li className="ml-auto">
+            <Link href={editHref} className="flex items-center gap-1 whitespace-nowrap px-3 py-3 text-xs text-gray-500 hover:text-el" title="Add or remove this app's objects and pages">
+              <Plus className="h-3.5 w-3.5" /> Objects
+            </Link>
+          </li>
+        )}
       </ul>
     </nav>
   );

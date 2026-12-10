@@ -8,7 +8,7 @@ import { getDb } from '@/lib/db';
 import { users } from '@/lib/db/schema';
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
-import type { Option } from './catalog';
+import { DRAFT_INVOICE_SOURCES, type Option } from './catalog';
 
 export interface SimpleField {
   apiName: string;
@@ -38,6 +38,8 @@ export interface AutomationFormData {
   users: { id: string; name: string }[];
   followUpPriorities: string[];
   hasFollowUp: boolean;
+  /** Create Draft Invoice is offered (sales orders, deliveries, timesheets, projects). */
+  canDraftInvoice: boolean;
 }
 
 const HIDDEN = new Set(['encrypted', 'geolocation', 'richtext']);
@@ -109,5 +111,6 @@ export async function automationFormData(orgId: string, obj: ObjectDef): Promise
     users: people,
     followUpPriorities: priorities.length ? priorities : ['High', 'Normal', 'Low'],
     hasFollowUp: Boolean(followUp),
+    canDraftInvoice: DRAFT_INVOICE_SOURCES.includes(obj.apiName),
   };
 }

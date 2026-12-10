@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Suspense } from 'react';
-import { ArrowRightLeft, FileDown, LayoutPanelTop, Pencil, Plus } from 'lucide-react';
+import { Fragment, Suspense } from 'react';
+import { ArrowRightLeft, ExternalLink, FileCode2, FileDown, LayoutPanelTop, Pencil, Plus } from 'lucide-react';
+import { EmailDocumentButton } from '@/components/finance/email-document-button';
 import { ObjectIcon } from '@/components/icons';
 import { DeleteRecordButton } from '@/components/records/delete-button';
 import { ProformaButton } from '@/components/records/proforma-button';
@@ -9,19 +10,33 @@ import { FieldValue } from '@/components/records/field-value';
 import { RecordActivity } from '@/components/records/record-activity';
 import { StageTracker } from '@/components/records/stage-tracker';
 import { WhatsAppMenu } from '@/components/records/whatsapp-menu';
+import { SalesButtons, SalesPanels } from '@/components/sales/record-extras';
+import { InventoryButtons, InventoryPanels } from '@/components/inventory/record-extras';
+import { MfgButtons, MfgPanels } from '@/components/manufacturing/record-extras';
+import { PurchaseButtons, PurchasePanels } from '@/components/purchase/record-extras';
+import { HrButtons, HrPanels } from '@/components/hr/record-extras';
+import { MarketingButtons, MarketingPanels } from '@/components/marketing/record-extras';
+import { ServiceButtons, ServicePanels } from '@/components/service/record-extras';
 import { LayoutEditor } from '@/components/setup/layout-editor';
+import { activeDocTemplate, DOC_TEMPLATE_APP, hasDocTemplates } from '@/lib/templates/documents';
+import { ShareButton } from '@/components/records/share-button';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
-import { fieldAccess, objectAccess } from '@/lib/data/access';
+import { fieldAccess, objectAccess, shareLevel } from '@/lib/data/access';
 import { listComments, listFiles } from '@/lib/data/collab';
 import { isPrintable } from '@/lib/crm/documents';
 import { getTimeline } from '@/lib/crm/timeline';
-import { sharePath, siteOrigin } from '@/lib/crm/share-link';
+import { portalPath, sharePath, siteOrigin } from '@/lib/crm/share-link';
+import { financeOf } from '@/lib/finance/settings';
 import { whatsappFor } from '@/lib/crm/whatsapp-templates';
 import { getHistory } from '@/lib/data/history';
 import { columnFields, detailSections, displayField, fallbackLayout, inlineEditable } from '@/lib/data/layout-view';
 import { getRecord, listRecords, RecordError } from '@/lib/data/records';
 import { describeObject, objectLayout } from '@/lib/metadata/describe';
-import { layoutFields, relatedOptions } from '@/lib/setup/layout-data';
+import { getApp } from '@/lib/metadata/queries';
+import { objectInApp } from '@/lib/app-scope';
+import { layoutFields, linkOptions, relatedOptions } from '@/lib/setup/layout-data';
+import { widgetsOf } from '@/lib/layout-widgets';
+import type { LayoutWidget } from '@/lib/db/schema';
 
 export default function RecordPage(props: PageProps<'/app/[app]/[object]/[id]'>) {
   return (
@@ -59,6 +74,67 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   const canCustomize = hasSystemPermission(cu, 'customizeApplication');
   const editingLayout = canCustomize && sp.edit === 'layout';
   const stageField = STAGE_FIELDS.map((s) => obj.byApi[s]).find((f) => f?.type === 'picklist' && f.settings.values?.length);
+  const widgets = widgetsOf(layout);
+  const renderWidget = (w: LayoutWidget): React.ReactNode => {
+    switch (w.type) {
+      case 'appPanels':
+        return (
+          <Fragment key={w.id}>
+            <Suspense fallback={null}>
+              <SalesPanels cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            </Suspense>
+            <Suspense fallback={null}>
+              <InventoryPanels cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <MfgPanels cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <PurchasePanels cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <HrPanels cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <MarketingPanels cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <ServicePanels cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            </Suspense>
+          </Fragment>
+        );
+      case 'path':
+        return stageField ? (
+          <StageTracker
+            key={w.id}
+            steps={(stageField.settings.values || []).filter((v) => v.isActive !== false).map((v) => v.value)}
+            current={String(record.values[stageField.apiName] ?? '')}
+            lostValues={CLOSED_LOST}
+            label={stageField.label}
+            edit={
+              // A converted enquiry's status belongs to the conversion; Converted itself goes through the convert screen.
+              record.access.edit && inlineEditable(cu, obj, stageField) && !(obj.apiName === 'Enquiry' && record.values.isConverted === true)
+                ? { object: obj.apiName, id: record.id, field: stageField.apiName, links: obj.apiName === 'Enquiry' ? { Converted: `${self}/convert` } : undefined }
+                : undefined
+            }
+          />
+        ) : null;
+      case 'activity':
+        return (
+          <Suspense key={w.id} fallback={<div className="card h-40 animate-pulse" />}>
+            <Activity appHref={appHref} objectApi={obj.apiName} recordId={record.id} canEdit={record.access.edit} />
+          </Suspense>
+        );
+      case 'relatedRecord': {
+        const f = obj.byApi[w.field];
+        const target = f?.settings.referenceTo;
+        const id = record.values[w.field];
+        if (!f || !target || !fieldAccess(cu, obj.apiName, w.field).read) return null;
+        return (
+          <Suspense key={w.id} fallback={<div className="card h-32 animate-pulse" />}>
+            <LinkedRecordCard appHref={appHref} title={w.title || f.label} objectApi={target} id={typeof id === 'string' ? id : ''} fields={w.fields} />
+          </Suspense>
+        );
+      }
+      case 'text':
+        return (
+          <section key={w.id} className="card">
+            {w.title && <h2 className="border-b border-line px-4 py-2.5 text-sm font-semibold">{w.title}</h2>}
+            <p className="whitespace-pre-line px-4 py-3 text-sm text-gray-700">{w.body}</p>
+          </section>
+        );
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -74,11 +150,57 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
           </div>
           <div className="flex flex-wrap gap-2">
             {wa && <WhatsAppMenu target={wa} />}
+            <SalesButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            <InventoryButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            <MfgButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            <PurchaseButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            <HrButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            <MarketingButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+            <ServiceButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
             {obj.apiName === 'Quotation' && objectAccess(cu, 'Invoice').create && <ProformaButton appHref={appHref} quotationId={record.id} />}
+            {obj.apiName === 'Customer' && financeOf(cu.org.settings).portal.enabled && (
+              <a href={portalPath(record.id)} target="_blank" rel="noreferrer" className="btn-secondary" title="The customer's own page: quotations, orders and invoices with pay links. Copy the address to share it.">
+                <ExternalLink className="h-4 w-4" /> Portal
+              </a>
+            )}
+            {obj.apiName === 'Invoice' && Number(record.values.balanceDue) > 0 && record.values.status !== 'Draft' && record.values.status !== 'Cancelled' && (
+              <a href={`${sharePath('Invoice', record.id)}/pay`} target="_blank" rel="noreferrer" className="btn-secondary" title="The page where the customer pays with any UPI app. Copy the address to share it.">
+                <ExternalLink className="h-4 w-4" /> Pay link
+              </a>
+            )}
+            {(obj.apiName === 'PaymentBatch' || (obj.apiName === 'VendorPayment' && record.values.mode === 'Cheque')) && (
+              <Link href={`${appHref}/cheques?${obj.apiName === 'PaymentBatch' ? 'batch' : 'ids'}=${record.id}`} className="btn-secondary">
+                <FileDown className="h-4 w-4" /> {obj.apiName === 'PaymentBatch' ? 'Print cheques' : 'Print cheque'}
+              </Link>
+            )}
             {isPrintable(obj.apiName) && (
-              <Link href={`/print/${obj.apiName}/${record.id}?app=${app}`} className="btn-secondary">
+              <Link href={`/print/${obj.apiName}/${record.id}?app=${app}`} className="btn-secondary" title={`Prints with the ${activeDocTemplate(cu.org.settings, obj.apiName)?.name ?? 'standard'} template`}>
                 <FileDown className="h-4 w-4" /> PDF
               </Link>
+            )}
+            {hasDocTemplates(obj.apiName) && (
+              // The template every document of this kind prints with, chosen org-wide in Settings.
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-xs text-gray-600" title="The active template, used for every print, PDF and customer link">
+                Template: <b className="font-medium text-gray-800">{activeDocTemplate(cu.org.settings, obj.apiName)?.name ?? 'Standard'}</b>
+                {canCustomize && DOC_TEMPLATE_APP[obj.apiName] === app && (
+                  <Link href={`/setup/objects/${obj.apiName}/templates?app=${app}`} className="text-el hover:underline">
+                    Change
+                  </Link>
+                )}
+              </span>
+            )}
+            {isPrintable(obj.apiName) && !(obj.apiName === 'Invoice' && (record.values.status === 'Draft' || record.values.status === 'Cancelled')) && (
+              <EmailDocumentButton object={obj.apiName} id={record.id} appHref={appHref} label={obj.label} />
+            )}
+            {obj.apiName === 'Invoice' && record.values.status !== 'Draft' && record.values.status !== 'Cancelled' && record.values.invoiceType !== 'Proforma' && (
+              <>
+                <a href={`/api/einvoice/${record.id}?format=gst`} className="btn-secondary" title="GST e-invoice JSON (INV-01 v1.1) to upload to the Invoice Registration Portal">
+                  <FileCode2 className="h-4 w-4" /> e-Invoice
+                </a>
+                <a href={`/api/einvoice/${record.id}?format=ubl`} className="btn-secondary" title="UBL XML (Peppol BIS Billing 3.0) for customers abroad">
+                  <FileCode2 className="h-4 w-4" /> UBL
+                </a>
+              </>
             )}
             {obj.apiName === 'Enquiry' && record.access.edit && record.values.isConverted !== true && (
               <Link href={`${self}/convert`} className="btn-primary">
@@ -91,6 +213,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
               </Link>
             )}
             {record.access.delete && <DeleteRecordButton app={app} object={obj.apiName} id={record.id} label={obj.label} />}
+            {(shareLevel(cu, obj, { id: record.id, ownerId: String(record.values.ownerId ?? '') || null }) === 'owner' || objectAccess(cu, obj.apiName).modifyAll) && <ShareButton object={obj.apiName} id={record.id} label={obj.label} />}
             {canCustomize && !editingLayout && (
               <Link href={`${self}?edit=layout`} className="btn-secondary" title={`Arrange the fields on every ${obj.label.toLowerCase()} page`}>
                 <LayoutPanelTop className="h-4 w-4" /> Edit page
@@ -120,6 +243,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
           initial={layout}
           fields={layoutFields(obj)}
           related={await relatedOptions(cu, obj)}
+          links={await linkOptions(cu, obj)}
           previews={Object.fromEntries(
             obj.fields
               .filter((f) => f.isSystem || fieldAccess(cu, obj.apiName, f.apiName).read)
@@ -128,20 +252,8 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
         />
       ) : (
         <>
-          {stageField && (
-            <StageTracker
-              steps={(stageField.settings.values || []).filter((v) => v.isActive !== false).map((v) => v.value)}
-              current={String(record.values[stageField.apiName] ?? '')}
-              lostValues={CLOSED_LOST}
-              label={stageField.label}
-              edit={
-                // A converted enquiry's status belongs to the conversion; Converted itself goes through the convert screen.
-                record.access.edit && inlineEditable(cu, obj, stageField) && !(obj.apiName === 'Enquiry' && record.values.isConverted === true)
-                  ? { object: obj.apiName, id: record.id, field: stageField.apiName, links: obj.apiName === 'Enquiry' ? { Converted: `${self}/convert` } : undefined }
-                  : undefined
-              }
-            />
-          )}
+          {/* Widgets the admin placed on the page (Edit page → Widgets), in their order. */}
+          {widgets.filter((w) => w.column === 'top').map(renderWidget)}
 
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             {/* Details */}
@@ -165,13 +277,12 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                   </div>
                 </section>
               ))}
+              {widgets.filter((w) => w.column === 'main').map(renderWidget)}
             </div>
 
-            {/* Activity and related lists */}
+            {/* Side widgets and related lists */}
             <div className="space-y-4">
-              <Suspense fallback={<div className="card h-40 animate-pulse" />}>
-                <Activity appHref={appHref} objectApi={obj.apiName} recordId={record.id} canEdit={record.access.edit} />
-              </Suspense>
+              {widgets.filter((w) => w.column === 'side').map(renderWidget)}
               {layout.relatedLists.map((rl) => (
                 <Suspense key={`${rl.object}.${rl.field}`} fallback={<div className="card h-32 animate-pulse" />}>
                   <RelatedList appHref={appHref} parentId={record.id} childApi={rl.object} field={rl.field} columns={rl.columns} returnTo={self} />
@@ -182,6 +293,47 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
         </>
       )}
     </div>
+  );
+}
+
+/** A card of the record a Link field points to, with the chosen fields and a link to open it. */
+async function LinkedRecordCard({ appHref, title, objectApi, id, fields }: { appHref: string; title: string; objectApi: string; id: string; fields: string[] }) {
+  const cu = await requireUser();
+  const target = await describeObject(cu.org.id, objectApi);
+  if (!target) return null;
+  const head = (
+    <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+      <ObjectIcon name={target.icon} className="h-4 w-4 text-el" />
+      <h2 className="text-sm font-semibold">{title}</h2>
+    </div>
+  );
+  if (!id) return <section className="card">{head}<p className="px-4 py-3 text-sm text-muted">Not set.</p></section>;
+  let rec;
+  try {
+    rec = (await getRecord(cu, objectApi, id)).record;
+  } catch {
+    return <section className="card">{head}<p className="px-4 py-3 text-sm text-muted">You don&apos;t have access to this {target.label.toLowerCase()}.</p></section>;
+  }
+  const cols = columnFields(cu, target, fields.length ? fields : (target.fields.filter((f) => !f.isSystem).slice(0, 4).map((f) => f.apiName)));
+  return (
+    <section className="card">
+      {head}
+      <div className="px-4 py-2">
+        <Link href={`${appHref}/${objectApi}/${rec.id}`} className="font-medium text-el hover:underline">
+          {String(rec.values.name || '(no name)')}
+        </Link>
+        <dl className="mt-1">
+          {cols.filter((f) => f.apiName !== 'name').map((f) => (
+            <div key={f.apiName} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-1.5 last:border-0">
+              <dt className="text-xs text-muted">{f.label}</dt>
+              <dd className="min-w-0 break-words text-sm">
+                <FieldValue field={displayField(f)} value={rec.values[f.apiName]} refName={rec.refNames[f.apiName]} appHref={appHref} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
   );
 }
 
@@ -214,8 +366,10 @@ async function Activity({ appHref, objectApi, recordId, canEdit }: { appHref: st
 
 async function RelatedList({ appHref, parentId, childApi, field, columns, returnTo }: { appHref: string; parentId: string; childApi: string; field: string; columns: string[]; returnTo: string }) {
   const cu = await requireUser();
-  const child = await describeObject(cu.org.id, childApi);
+  const [child, app] = await Promise.all([describeObject(cu.org.id, childApi), getApp(cu.org.id, appHref.split('/')[2] ?? '')]);
   if (!child || !child.byApi[field] || !objectAccess(cu, childApi).read) return null;
+  // Records of objects this app doesn't show stay in the app that does (see app-scope).
+  if (app && !objectInApp(app, child)) return null;
   const { records, total } = await listRecords(cu, childApi, {
     parentField: field,
     parentId,

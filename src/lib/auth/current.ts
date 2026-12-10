@@ -1,17 +1,28 @@
 /** The signed-in user with their workspace and profile. Server-only. */
 import { cache } from 'react';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/lib/db';
 import { orgs, profiles, users } from '@/lib/db/schema';
+import { ensureStandardApps } from '@/lib/metadata/upgrade';
+import { appSubscribed } from '@/lib/pricing';
 import { readSession } from './session';
+import { clientIp, DEFAULT_SESSION_HOURS, EMPTY_SHARING, ipAllowed, loadSharing } from './sharing';
 
 export type CurrentUser = Awaited<ReturnType<typeof loadCurrentUser>>;
 
 async function loadCurrentUser() {
   const session = await readSession();
   if (!session) return null;
-  return userContext(session.userId, session.orgId);
+  const cu = await userContext(session.userId, session.orgId);
+  if (!cu) return null;
+  // Settings → Security: session length and the addresses users may work from.
+  const policy = cu.org.settings?.security;
+  const hours = policy?.sessionHours ?? DEFAULT_SESSION_HOURS;
+  if (session.issuedAt && Date.now() / 1000 - session.issuedAt > hours * 3600) return null;
+  if (policy?.allowedIps?.length && !ipAllowed(clientIp(await headers()), policy.allowedIps)) return null;
+  return cu;
 }
 
 /**
@@ -21,6 +32,8 @@ async function loadCurrentUser() {
 export async function userContext(userId: string, orgId: string) {
   const session = { userId, orgId };
   const db = await getDb();
+  // Workspaces created before an app was added get it now, before their profile is read.
+  await ensureStandardApps(orgId);
   const rows = await db
     .select({ user: users, org: orgs, profile: profiles })
     .from(users)
@@ -32,7 +45,9 @@ export async function userContext(userId: string, orgId: string) {
   if (!row || !row.user.isActive) return null;
   const { passwordHash: _omit, ...user } = row.user;
   void _omit;
-  return { user, org: row.org, profile: row.profile };
+  // Whose records the user reaches beyond their own (role hierarchy, sharing rules, manual shares).
+  const sharing = row.profile?.systemPermissions?.viewAllData && row.profile?.systemPermissions?.modifyAllData ? EMPTY_SHARING : await loadSharing(db, orgId, userId, row.user.roleId, row.org.settings?.security);
+  return { user, org: row.org, profile: row.profile, sharing };
 }
 
 /** Cached per request. */
@@ -54,4 +69,9 @@ export async function requireSetupAccess() {
   const cu = await requireUser();
   if (!hasSystemPermission(cu, 'viewSetup') && !hasSystemPermission(cu, 'customizeApplication')) redirect('/');
   return cu;
+}
+
+/** Whether the user may open an app: their profile gives access and the workspace subscribes to it. */
+export function canOpenApp(cu: NonNullable<CurrentUser>, apiName: string): boolean {
+  return (cu.profile?.appAccess || []).includes(apiName) && appSubscribed(cu.org.subscription, apiName);
 }

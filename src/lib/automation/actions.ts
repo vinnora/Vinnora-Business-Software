@@ -100,6 +100,10 @@ function cleanAction(a: AutomationAction, n: number, d: AutomationFormData): Aut
       if (!userIds.has(a.userId)) err('choose the new owner');
       return { type: 'assignOwner', userId: a.userId };
     }
+    case 'draftInvoice': {
+      if (!d.canDraftInvoice) err(`invoices can't be made from ${d.objectLabel.toLowerCase()} records`);
+      return { type: 'draftInvoice', issue: Boolean(a.issue) };
+    }
     default:
       return err('unknown action');
   }

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { QuoteTermsForm } from '@/components/setup/quote-terms-form';
+import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { defaultTermsFor, quoteTermsOf } from '@/lib/crm/quote-terms';
 
@@ -14,6 +15,8 @@ export default function QuoteTermsPage() {
 
 async function QuoteTerms() {
   const cu = await requireSetupAccess();
+  const elsewhere = await settingOutsideApp(cu, '/setup/quote-terms');
+  if (elsewhere) return elsewhere;
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
   const t = quoteTermsOf(cu.org.settings?.quoteTerms, cu.org.city, cu.org.settings?.businessType);
   return (

@@ -23,13 +23,27 @@ export function objectAccess(cu: CU, objectApiName: string): Access {
   return a;
 }
 
-/** Sharing: may this user see / change a particular record? */
-export function recordAccess(cu: CU, obj: ObjectDef, rec: { ownerId: string | null }) {
+/**
+ * The access a user has to one record through sharing, before profile permissions: as owner (or a
+ * manager above the owner in the role hierarchy), from the object's organisation-wide default, from
+ * sharing rules, and from manual shares. 'none' when only View All / Modify All could open it.
+ */
+export function shareLevel(cu: CU, obj: Pick<ObjectDef, 'apiName' | 'defaultSharing'>, rec: { id?: string; ownerId: string | null }): 'owner' | 'edit' | 'read' | 'none' {
+  const s = cu.sharing;
+  if (rec.ownerId === cu.user.id || (rec.ownerId && s?.below.has(rec.ownerId))) return 'owner';
+  const levels = [obj.defaultSharing === 'readwrite' ? 'edit' : obj.defaultSharing === 'read' ? 'read' : undefined, rec.ownerId ? s?.ruleOwners[obj.apiName]?.get(rec.ownerId) : undefined, rec.id ? s?.manual.get(rec.id) : undefined];
+  return levels.includes('edit') ? 'edit' : levels.includes('read') ? 'read' : 'none';
+}
+
+/** Sharing: may this user see / change / delete a particular record? */
+export function recordAccess(cu: CU, obj: ObjectDef, rec: { id?: string; ownerId: string | null }) {
   const a = objectAccess(cu, obj.apiName);
-  const isOwner = rec.ownerId === cu.user.id;
-  const canSee = a.read && (a.viewAll || isOwner || obj.defaultSharing !== 'private');
-  const canChange = (op: 'edit' | 'delete') => a[op] && (a.modifyAll || isOwner || obj.defaultSharing === 'readwrite');
-  return { read: canSee, edit: canSee && canChange('edit'), delete: canSee && canChange('delete') };
+  const level = shareLevel(cu, obj, rec);
+  const canSee = a.read && (a.viewAll || level !== 'none');
+  const canEdit = a.edit && (a.modifyAll || level === 'owner' || level === 'edit');
+  // Deleting stays with the owner (and managers above them), unless the object is Public Read/Write.
+  const canDelete = a.delete && (a.modifyAll || level === 'owner' || obj.defaultSharing === 'readwrite');
+  return { read: canSee, edit: canSee && canEdit, delete: canSee && canDelete };
 }
 
 /** Field-level security (overrides stored on the profile). System and computed fields are never editable. */

@@ -3,11 +3,13 @@ import { Suspense } from 'react';
 import { Plus } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
 import { ObjectFilter } from '@/components/setup/object-filter';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { canOpenApp, requireSetupAccess } from '@/lib/auth/current';
+import { currentSetupApp } from '@/lib/setup/current-app';
 import { getDb } from '@/lib/db';
 import { fields } from '@/lib/db/schema';
 import { elementOf } from '@/lib/elements';
-import { listObjects } from '@/lib/metadata/queries';
+import { isStdApp, objectSettingsInApp } from '@/lib/app-scope';
+import { listApps, listObjects } from '@/lib/metadata/queries';
 import { eq, sql } from 'drizzle-orm';
 
 export default function ObjectManagerPage(props: PageProps<'/setup/objects'>) {
@@ -22,7 +24,13 @@ async function ObjectManager({ searchParams }: PageProps<'/setup/objects'>) {
   const sp = await searchParams;
   const q = typeof sp.q === 'string' ? sp.q.trim().toLowerCase() : '';
   const cu = await requireSetupAccess();
-  const objs = await listObjects(cu.org.id);
+  const [objs, appRows] = await Promise.all([listObjects(cu.org.id), listApps(cu.org.id)]);
+  // Apps the user may open (for the Apps column), and the one they are working in: Object Manager
+  // lists only that app's objects (its own, the common ones and those its records connect to).
+  const stdApps = appRows.filter((a) => isStdApp(a.apiName) && canOpenApp(cu, a.apiName));
+  const current = await currentSetupApp(cu);
+  const app = appRows.find((a) => a.apiName === current?.apiName);
+  const appsOf = (o: (typeof objs)[number]) => stdApps.filter((a) => objectSettingsInApp(a, o));
   const db = await getDb();
   const counts = await db
     .select({ objectId: fields.objectId, custom: sql<number>`count(*) filter (where ${fields.isCustom})::int`, total: sql<number>`count(*)::int` })
@@ -30,14 +38,14 @@ async function ObjectManager({ searchParams }: PageProps<'/setup/objects'>) {
     .where(eq(fields.orgId, cu.org.id))
     .groupBy(fields.objectId);
   const byObj = new Map(counts.map((c) => [c.objectId, c]));
-  const rows = objs.filter((o) => !q || `${o.label} ${o.pluralLabel} ${o.apiName} ${elementOf(o.element).cloud}`.toLowerCase().includes(q));
+  const rows = objs.filter((o) => (!app || objectSettingsInApp(app, o)) && (!q || `${o.label} ${o.pluralLabel} ${o.apiName} ${appsOf(o).map((a) => a.label).join(' ')}`.toLowerCase().includes(q)));
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Object Manager</h1>
-          <p className="text-sm text-muted">Every object can be customised, including the standard ones.</p>
+          <p className="text-sm text-muted">{app ? `The objects of ${app.label}: its own, the ones every app shares and the ones its records connect to.` : 'Every object can be customised, including the standard ones.'}</p>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <ObjectFilter defaultValue={q} />
@@ -52,7 +60,7 @@ async function ObjectManager({ searchParams }: PageProps<'/setup/objects'>) {
             <tr>
               <th className="px-4 py-2.5">Label</th>
               <th className="px-4 py-2.5">API Name</th>
-              <th className="px-4 py-2.5">Cloud</th>
+              <th className="px-4 py-2.5">Apps</th>
               <th className="px-4 py-2.5">Type</th>
               <th className="px-4 py-2.5 text-right">Fields</th>
               <th className="px-4 py-2.5">Sharing</th>
@@ -73,7 +81,10 @@ async function ObjectManager({ searchParams }: PageProps<'/setup/objects'>) {
                     </Link>
                   </td>
                   <td className="px-4 py-2 font-mono text-xs text-gray-600">{o.apiName}</td>
-                  <td className="px-4 py-2 text-gray-600">{o.element === 'core' ? (o.isCustom ? '—' : 'All clouds') : el.cloud}</td>
+                  <td className="px-4 py-2 text-gray-600">{(() => {
+                    const in_ = appsOf(o);
+                    return in_.length === stdApps.length ? 'All apps' : in_.map((a) => a.label).join(', ') || '—';
+                  })()}</td>
                   <td className="px-4 py-2">
                     <span className={`rounded px-2 py-0.5 text-xs ${o.isCustom ? 'bg-violet-50 text-violet-700' : 'bg-gray-100 text-gray-700'}`}>{o.isCustom ? 'Custom' : 'Standard'}</span>
                   </td>

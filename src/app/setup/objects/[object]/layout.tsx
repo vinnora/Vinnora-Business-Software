@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ObjectIcon } from '@/components/icons';
+import { objectOutsideApp } from '@/components/setup/app-gate';
 import { ObjectBackLink, ObjectTabs } from '@/components/setup/object-subnav';
 import { requireSetupAccess } from '@/lib/auth/current';
 import { elementOf } from '@/lib/elements';
@@ -23,6 +24,15 @@ async function Frame({ children, params }: { children: React.ReactNode; params: 
   if (!obj) notFound();
   const el = elementOf(obj.element);
   const base = `/setup/objects/${obj.apiName}`;
+  // Only objects of the app being set up; another app's objects are changed from that app.
+  const elsewhere = await objectOutsideApp(cu, obj, base);
+  if (elsewhere)
+    return (
+      <div className="space-y-4">
+        <ObjectBackLink base={base} />
+        {elsewhere}
+      </div>
+    );
   return (
     <div className="space-y-4">
       <div className="space-y-3">

@@ -48,7 +48,8 @@ export async function convertToProforma(appHref: string, quotationId: string): P
     const { id } = await saveRecord(cu, 'Invoice', null, header);
 
     const lines = await listAllRecords(cu, 'QuotationLine', { parentField: 'quotation', parentId: quotationId, sortField: 'name', sortDir: 'asc' }, 500);
-    for (const l of lines.records) {
+    // Optional extras the customer has not added stay off the proforma.
+    for (const l of lines.records.filter((r) => r.values.isOptional !== true)) {
       const data: Record<string, unknown> = { invoice: id };
       for (const k of LINE_FIELDS) if (l.values[k] !== null && l.values[k] !== undefined && l.values[k] !== '') data[k] = l.values[k];
       await saveRecord(cu, 'InvoiceLine', null, data);

@@ -5,6 +5,9 @@ import { ChevronLeft } from 'lucide-react';
 import { PrintButton } from '@/components/print/print-button';
 import type { CurrentUser } from '@/lib/auth/current';
 import { PRINTABLE } from '@/lib/crm/documents';
+import { sharePath } from '@/lib/crm/share-link';
+import { activeDocTemplate } from '@/lib/templates/documents';
+import { financeOf, FONT_STACKS, QR_PIXELS, UPI_APP_NAMES, upiLink } from '@/lib/finance/settings';
 import { getRecord, listAllRecords, RecordError, type RecordView } from '@/lib/data/records';
 import { amountInWords, formatDateIN, formatINR, formatNumberIN, STATES } from '@/lib/india';
 
@@ -38,18 +41,27 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
   }
   const v = record.values;
 
-  // Customer: GSTIN and a fallback address when the document has none.
+  // Customer (or vendor): GSTIN and a fallback address when the document has none.
+  const party = doc.party ?? { field: 'customer', object: 'Customer', label: 'Bill to' };
   let customer: RecordView | null = null;
-  if (typeof v.customer === 'string') {
+  if (typeof v[party.field] === 'string') {
     try {
-      customer = (await getRecord(cu, 'Customer', v.customer)).record;
+      customer = (await getRecord(cu, party.object, String(v[party.field]))).record;
     } catch {
       customer = null;
     }
   }
   const cv = customer?.values ?? {};
-  const billTo = addressLines(v, 'billing').length ? addressLines(v, 'billing') : addressLines(cv, 'billing');
-  const shipTo = addressLines(v, 'shipping');
+  const billTo = addressLines(v, 'billing').length ? addressLines(v, 'billing') : addressLines(cv, 'billing').length ? addressLines(cv, 'billing') : addressLines(cv, 'address');
+  let shipTo = addressLines(v, 'shipping');
+  if (object === 'PurchaseOrder' && typeof v.deliverTo === 'string') {
+    try {
+      const w = (await getRecord(cu, 'Warehouse', v.deliverTo)).record;
+      shipTo = [str(w.values.name), ...addressLines(w.values, 'address')];
+    } catch {
+      // not readable: left out
+    }
+  }
   const customerGstin = str(v.customerGstin) || str(cv.gstin);
 
   let lines: RecordView[] = [];
@@ -58,6 +70,12 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
   } catch (e) {
     if (!(e instanceof RecordError)) throw e;
   }
+  // Optional extras on a quotation are listed apart and left out of the total.
+  const optional = lines.filter((l) => l.values.isOptional === true);
+  lines = lines.filter((l) => l.values.isOptional !== true);
+  // Discounts can be printed, or folded into the rate.
+  const showDisc = v.showDiscount !== false;
+  const rateOf = (lv: Record<string, unknown>) => (showDisc || !num(lv.quantity) ? lv.unitPrice : num(lv.taxableValue) / num(lv.quantity));
 
   const org = cu.org;
   const orgState = STATES.find((s) => s.code === org.stateCode);
@@ -67,11 +85,34 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
   const title = doc.title(v);
   const facts = doc.facts.filter(([f]) => str(v[f]));
   const pay = org.settings?.payment ?? {};
-  const due = object === 'Invoice' ? (num(v.balanceDue) > 0 ? num(v.balanceDue) : 0) : 0;
-  const upi = pay.upiId
-    ? `upi://pay?${new URLSearchParams({ pa: pay.upiId, pn: pay.payeeName || org.legalName || org.name, ...(due ? { am: due.toFixed(2) } : {}), cu: 'INR', tn: str(v.name).slice(0, 50) })}`
+  const fin = financeOf(org.settings);
+  // The document's active template (Settings → object → Templates), else the standard Finance look.
+  const saved = activeDocTemplate(org.settings, object);
+  const tpl = saved ? { ...fin.template, style: saved.style, accent: saved.accent, font: saved.font, logoUrl: saved.logoUrl, footer: saved.footer, signatory: saved.signatory } : fin.template;
+  const sender = saved?.sender ?? {};
+  const rcpt = { showContact: true, showGstin: true, showShipTo: true, ...(saved?.recipient ?? {}) };
+  const sellerName = str(sender.name) || org.legalName || org.name;
+  const sellerGstin = str(sender.gstin) || org.gstin;
+  const qrSet = fin.paymentQr;
+  const accent = tpl.accent;
+  const compact = tpl.style === 'compact';
+  const modern = tpl.style === 'modern';
+  // Amount to pay: the balance on an invoice, the order / quotation total for an advance.
+  const due = object === 'Invoice' ? Math.max(0, num(v.balanceDue)) : grand;
+  const upiId = qrSet.upiId || pay.upiId;
+  const showQr = Boolean(upiId) && qrSet.enabled && qrSet.on.includes(object) && !(object === 'Invoice' && due <= 0);
+  const upi = showQr && upiId
+    ? upiLink({
+        upiId,
+        payee: qrSet.payeeName || pay.payeeName || org.legalName || org.name,
+        amount: qrSet.includeAmount ? due : undefined,
+        note: (qrSet.note || '{number}').replace('{number}', str(v.name)),
+        reference: str(v.name),
+      })
     : null;
   const qr = upi ? await QRCode.toString(upi, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }) : null;
+  const qrPx = QR_PIXELS[qrSet.size];
+  const payHref = object === 'Invoice' && qrSet.payLink && due > 0 ? `${sharePath('Invoice', record.id)}/pay` : null;
   const hasBank = Boolean(pay.accountNumber && pay.ifsc);
 
   return (
@@ -93,18 +134,35 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
         </div>
       </div>
 
-      <article className="mx-auto my-6 w-full max-w-[210mm] bg-white p-8 text-[12px] leading-snug text-gray-900 shadow-sm print:my-0 print:max-w-none print:p-0 print:shadow-none">
+      <article
+        className={`mx-auto my-6 w-full max-w-[210mm] bg-white ${compact ? 'p-6 text-[11px]' : 'p-8 text-[12px]'} leading-snug text-gray-900 shadow-sm print:my-0 print:max-w-none print:p-0 print:shadow-none`}
+        style={{ fontFamily: FONT_STACKS[tpl.font ?? 'sans'] }}
+      >
         {/* Seller and document */}
-        <header className="flex items-start gap-6 border-b-2 border-gray-900 pb-4">
+        <header
+          className={`flex items-start gap-6 ${modern ? '-mx-8 -mt-8 mb-1 p-8 pb-5 text-white print:mx-0 print:mt-0 print:px-4 [&_.text-gray-700]:text-white/85' : 'border-b-2 pb-4'}`}
+          style={modern ? { background: accent, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' } : { borderColor: accent }}
+        >
+          {tpl.logoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element -- an external logo of any size, printed as is
+            <img src={tpl.logoUrl} alt="" className="h-14 max-w-[140px] shrink-0 object-contain" />
+          )}
           <div className="min-w-0 flex-1">
-            <h1 className="text-lg font-bold">{org.legalName || org.name}</h1>
-            {org.address && <p className="whitespace-pre-line text-gray-700">{org.address}</p>}
-            {(org.city || org.pincode) && <p className="text-gray-700">{[org.city, org.pincode].filter(Boolean).join(' - ')}</p>}
+            <h1 className="text-lg font-bold">{sellerName}</h1>
+            {str(sender.address) ? (
+              <p className="whitespace-pre-line text-gray-700">{str(sender.address)}</p>
+            ) : (
+              <>
+                {org.address && <p className="whitespace-pre-line text-gray-700">{org.address}</p>}
+                {(org.city || org.pincode) && <p className="text-gray-700">{[org.city, org.pincode].filter(Boolean).join(' - ')}</p>}
+              </>
+            )}
+            {(str(sender.phone) || str(sender.email)) && <p className="text-gray-700">{[str(sender.phone), str(sender.email)].filter(Boolean).join(' · ')}</p>}
             {orgState && <p className="text-gray-700">State: {orgState.name} (Code {orgState.code})</p>}
             <p className="mt-1">
-              {org.gstin && (
+              {sellerGstin && (
                 <span className="mr-4">
-                  <b>GSTIN:</b> <span className="font-mono">{org.gstin}</span>
+                  <b>GSTIN:</b> <span className="font-mono">{sellerGstin}</span>
                 </span>
               )}
               {org.pan && (
@@ -115,7 +173,9 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
             </p>
           </div>
           <div className="shrink-0 text-right">
-            <p className="text-xl font-bold uppercase tracking-wide">{title}</p>
+            <p className="text-xl font-bold uppercase tracking-wide" style={modern ? undefined : { color: accent }}>
+              {title}
+            </p>
             <p className="mt-1 font-semibold">{str(v.name)}</p>
             <dl className="mt-1 space-y-0.5">
               {facts.map(([f, label]) => (
@@ -126,29 +186,35 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
               ))}
             </dl>
           </div>
+          {qr && qrSet.position === 'header' && (
+            <div className="shrink-0 rounded bg-white p-1.5 text-center text-gray-700">
+              <div className="[&_svg]:h-full [&_svg]:w-full" style={{ width: qrPx * 0.8, height: qrPx * 0.8 }} dangerouslySetInnerHTML={{ __html: qr }} />
+              <p className="mt-0.5 max-w-[110px] text-[9px] leading-tight">{qrSet.caption || 'Scan to pay by UPI'}</p>
+            </div>
+          )}
         </header>
 
         {/* Customer */}
         <section className="grid grid-cols-2 gap-6 border-b border-gray-300 py-3">
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">Bill to</p>
-            <p className="font-semibold">{record.refNames.customer || str(cv.name) || '—'}</p>
-            {record.refNames.contact && <p>Attn: {record.refNames.contact}</p>}
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{rcpt.label || party.label}</p>
+            <p className="font-semibold">{record.refNames[party.field] || str(cv.name) || '—'}</p>
+            {rcpt.showContact && record.refNames.contact && <p>Attn: {record.refNames.contact}</p>}
             {billTo.map((l) => (
               <p key={l} className="whitespace-pre-line text-gray-700">
                 {l}
               </p>
             ))}
-            {customerGstin && (
+            {rcpt.showGstin && customerGstin && (
               <p className="mt-1">
                 <b>GSTIN:</b> <span className="font-mono">{customerGstin}</span>
               </p>
             )}
           </div>
           <div>
-            {shipTo.length > 0 && (
+            {rcpt.showShipTo && shipTo.length > 0 && (
               <>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">Ship to</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{object === 'PurchaseOrder' ? 'Deliver to' : 'Ship to'}</p>
                 {shipTo.map((l) => (
                   <p key={l} className="whitespace-pre-line text-gray-700">
                     {l}
@@ -179,7 +245,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
               <th className="py-1.5 pr-2">HSN/SAC</th>
               <th className="py-1.5 pr-2 text-right">Qty</th>
               <th className="py-1.5 pr-2 text-right">Rate</th>
-              <th className="py-1.5 pr-2 text-right">Disc.</th>
+              {showDisc && <th className="py-1.5 pr-2 text-right">Disc.</th>}
               <th className="py-1.5 pr-2 text-right">Taxable</th>
               <th className="py-1.5 pr-2 text-right">GST</th>
               <th className="py-1.5 text-right">Amount</th>
@@ -188,7 +254,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
           <tbody>
             {lines.length === 0 && (
               <tr>
-                <td colSpan={9} className="py-4 text-center text-gray-500">
+                <td colSpan={showDisc ? 9 : 8} className="py-4 text-center text-gray-500">
                   No line items.
                 </td>
               </tr>
@@ -206,8 +272,8 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
                   <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
                     {formatNumberIN(lv.quantity, Number.isInteger(num(lv.quantity)) ? 0 : 2)} {str(lv.unit)}
                   </td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{formatINR(lv.unitPrice, { symbol: false })}</td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{num(lv.discount) ? `${formatNumberIN(lv.discount, 2)}%` : '—'}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums">{formatINR(rateOf(lv), { symbol: false })}</td>
+                  {showDisc && <td className="py-1.5 pr-2 text-right tabular-nums">{num(lv.discount) ? `${formatNumberIN(lv.discount, 2)}%` : '—'}</td>}
                   <td className="py-1.5 pr-2 text-right tabular-nums">{formatINR(lv.taxableValue, { symbol: false })}</td>
                   <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
                     {str(lv.gstRate)}%<span className="block text-gray-600">{formatINR(lv.taxAmount, { symbol: false })}</span>
@@ -218,6 +284,28 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
             })}
           </tbody>
         </table>
+
+        {optional.length > 0 && (
+          <section className="mt-3 break-inside-avoid">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">Optional extras (not included in the total)</p>
+            <table className="mt-1 w-full border-collapse">
+              <tbody>
+                {optional.map((l) => (
+                  <tr key={l.id} className="border-b border-gray-200 align-top">
+                    <td className="py-1 pr-2">
+                      <span className="font-medium">{l.refNames.product || str(l.values.name)}</span>
+                      {str(l.values.description) && <span className="block text-gray-600">{str(l.values.description)}</span>}
+                    </td>
+                    <td className="whitespace-nowrap py-1 pr-2 text-right tabular-nums">
+                      {formatNumberIN(l.values.quantity, Number.isInteger(num(l.values.quantity)) ? 0 : 2)} {str(l.values.unit)}
+                    </td>
+                    <td className="py-1 text-right tabular-nums">{formatINR(l.values.lineTotal, { symbol: false })} incl. GST</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
 
         {/* Totals */}
         <section className="mt-3 flex items-start gap-6 break-inside-avoid">
@@ -237,13 +325,15 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
                 <TotalRow label="IGST" value={v.igst} />
               )}
               {num(v.shippingCharges) > 0 && <TotalRow label="Freight / other charges" value={v.shippingCharges} />}
-              <tr className="border-t-2 border-gray-900 text-[13px] font-bold">
+              <tr className="border-t-2 text-[13px] font-bold" style={{ borderColor: accent, color: accent === '#111827' ? undefined : accent }}>
                 <td className="py-1.5">Grand total</td>
                 <td className="py-1.5 text-right">{formatINR(grand)}</td>
               </tr>
-              {object === 'Invoice' && num(v.amountReceived) > 0 && (
+              {object === 'Invoice' && (num(v.amountReceived) > 0 || num(v.creditNotes) > 0 || num(v.tdsDeducted) > 0) && (
                 <>
-                  <TotalRow label="Received" value={v.amountReceived} />
+                  {num(v.amountReceived) > 0 && <TotalRow label="Received" value={v.amountReceived} />}
+                  {num(v.tdsDeducted) > 0 && <TotalRow label="TDS deducted" value={v.tdsDeducted} />}
+                  {num(v.creditNotes) > 0 && <TotalRow label="Credit notes" value={v.creditNotes} />}
                   <tr className="font-semibold">
                     <td className="py-0.5">Balance due</td>
                     <td className="py-0.5 text-right">{formatINR(v.balanceDue)}</td>
@@ -255,6 +345,12 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
         </section>
 
         {/* Terms */}
+        {str(v.vendorMessage) && <p className="mt-3 whitespace-pre-line rounded border border-gray-200 p-2 text-gray-800">{str(v.vendorMessage)}</p>}
+        {str(v.terms) && object === 'PurchaseOrder' && (
+          <p className="mt-2 whitespace-pre-line text-gray-700">
+            <b>Terms:</b> {str(v.terms)}
+          </p>
+        )}
         {(str(v.paymentTerms) || str(v.deliveryTerms) || str(v.termsAndConditions) || str(v.notes)) && (
           <section className="mt-5 break-inside-avoid border-t border-gray-300 pt-3">
             {(str(v.paymentTerms) || str(v.deliveryTerms)) && (
@@ -282,19 +378,19 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
         )}
 
         {/* Pay */}
-        {(qr || hasBank) && (
+        {((qr && qrSet.position === 'payment') || hasBank || payHref) && (
           <section className="mt-5 flex break-inside-avoid items-start gap-5 rounded border border-gray-300 p-3">
-            {qr && upi && (
+            {qr && qrSet.position === 'payment' && (
               <div className="shrink-0 text-center">
-                <div className="h-24 w-24 [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: qr }} />
-                <p className="mt-1 text-[10px] text-gray-600">Scan to pay by UPI</p>
+                <div className="mx-auto [&_svg]:h-full [&_svg]:w-full" style={{ width: qrPx, height: qrPx }} dangerouslySetInnerHTML={{ __html: qr }} />
+                <p className="mt-1 max-w-[140px] text-[10px] text-gray-600">{qrSet.caption || 'Scan to pay by UPI'}</p>
               </div>
             )}
             <div className="min-w-0 flex-1">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{object === 'Invoice' ? 'Payment details' : 'For advance payment'}</p>
-              {pay.upiId && (
+              {upiId && (
                 <p>
-                  <b>UPI:</b> {pay.upiId}
+                  <b>UPI:</b> {upiId}
                   {due > 0 && <span className="text-gray-600"> · {formatINR(due)} due</span>}
                 </p>
               )}
@@ -311,6 +407,15 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
                   {(pay.bankName || pay.branch) && <p className="text-gray-700">{[pay.bankName, pay.branch].filter(Boolean).join(', ')}</p>}
                 </>
               )}
+              {qr && qrSet.showApps && <p className="text-[10px] text-gray-600">Pay with {UPI_APP_NAMES.join(', ')}.</p>}
+              {payHref && (
+                <p className="mt-1">
+                  <b>Pay online:</b>{' '}
+                  <a href={payHref} className="underline" style={{ color: accent }}>
+                    {payHref.length > 60 ? 'open the payment page' : payHref}
+                  </a>
+                </p>
+              )}
               <p className="mt-1 text-[10px] text-gray-500">Please mention {str(v.name)} as the payment reference.</p>
             </div>
           </section>
@@ -318,11 +423,14 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
 
         {/* Signature */}
         <footer className="mt-10 flex break-inside-avoid items-end justify-between gap-6">
-          <p className="text-[10px] text-gray-500">{object === 'Invoice' ? 'This is a computer-generated invoice.' : 'This is a computer-generated document.'}</p>
+          <div className="text-[10px] text-gray-500">
+            {tpl.footer && <p className="mb-1 whitespace-pre-line text-gray-700">{tpl.footer}</p>}
+            <p>{object === 'Invoice' ? 'This is a computer-generated invoice.' : 'This is a computer-generated document.'}</p>
+          </div>
           <div className="text-right">
-            <p>For {org.legalName || org.name}</p>
+            <p>For {sellerName}</p>
             <div className="h-12" />
-            <p className="border-t border-gray-400 pt-1 text-gray-700">Authorised Signatory</p>
+            <p className="border-t border-gray-400 pt-1 text-gray-700">{tpl.signatory || 'Authorised Signatory'}</p>
           </div>
         </footer>
       </article>

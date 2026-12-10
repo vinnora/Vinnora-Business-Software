@@ -3,10 +3,11 @@ import { Suspense } from 'react';
 import { and, desc, eq, ilike, inArray } from 'drizzle-orm';
 import { ObjectIcon } from '@/components/icons';
 import { requireUser } from '@/lib/auth/current';
-import { objectAccess } from '@/lib/data/access';
+import { objectInApp } from '@/lib/app-scope';
+import { objectAccess, shareLevel } from '@/lib/data/access';
 import { getDb } from '@/lib/db';
 import { records } from '@/lib/db/schema';
-import { listObjects } from '@/lib/metadata/queries';
+import { getApp, listObjects } from '@/lib/metadata/queries';
 
 export default function SearchPage(props: PageProps<'/app/[app]/search'>) {
   return (
@@ -20,7 +21,9 @@ async function Results({ params, searchParams }: PageProps<'/app/[app]/search'>)
   const { app } = await params;
   const q = String((await searchParams).q || '').trim().slice(0, 100);
   const cu = await requireUser();
-  const objs = (await listObjects(cu.org.id)).filter((o) => o.allowSearch && objectAccess(cu, o.apiName).read);
+  // Only the objects this app shows (see app-scope).
+  const appRow = await getApp(cu.org.id, app);
+  const objs = (await listObjects(cu.org.id)).filter((o) => o.allowSearch && objectAccess(cu, o.apiName).read && (!appRow || objectInApp(appRow, o)));
   const byId = new Map(objs.map((o) => [o.id, o]));
   const db = await getDb();
   const rows =
@@ -35,7 +38,7 @@ async function Results({ params, searchParams }: PageProps<'/app/[app]/search'>)
   // Respect private sharing.
   const visible = rows.filter((r) => {
     const o = byId.get(r.objectId)!;
-    return o.defaultSharing !== 'private' || objectAccess(cu, o.apiName).viewAll || r.ownerId === cu.user.id;
+    return objectAccess(cu, o.apiName).viewAll || shareLevel(cu, o, r) !== 'none';
   });
   const groups = new Map<string, typeof visible>();
   for (const r of visible) groups.set(r.objectId, [...(groups.get(r.objectId) || []), r]);

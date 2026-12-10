@@ -1,0 +1,29 @@
+/**
+ * Runs the marketing runner for every workspace (queued messages, scheduled campaigns, journeys,
+ * social streams), for servers where nobody keeps the app open. Call it every few minutes with
+ * "Authorization: Bearer <CRON_SECRET>".
+ */
+import { timingSafeEqual } from 'node:crypto';
+import { NextResponse, type NextRequest } from 'next/server';
+import { getDb } from '@/lib/db';
+import { orgs } from '@/lib/db/schema';
+import { runMarketingIfDue } from '@/lib/marketing/runner';
+import { runServiceIfDue } from '@/lib/service/runner';
+
+export async function GET(req: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  const got = Buffer.from(req.headers.get('authorization') ?? '');
+  const want = Buffer.from(`Bearer ${secret}`);
+  if (!secret || got.length !== want.length || !timingSafeEqual(got, want)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const db = await getDb();
+  const all = await db.select({ id: orgs.id }).from(orgs);
+  const out: Record<string, string[]> = {};
+  for (const o of all) {
+    const log = [
+      ...((await runMarketingIfDue(o.id, req.nextUrl.origin).catch((e) => [`error: ${(e as Error).message}`])) ?? []),
+      ...(await runServiceIfDue(o.id).catch((e) => [`service error: ${(e as Error).message}`])),
+    ];
+    if (log.length) out[o.id] = log;
+  }
+  return NextResponse.json({ ok: true, ran: all.length, log: out });
+}

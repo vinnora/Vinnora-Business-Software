@@ -1,6 +1,6 @@
 /** Data for the in-place page layout editor. Server-only. */
 import type { CurrentUser } from '@/lib/auth/current';
-import type { LayoutField, RelatedOption } from '@/components/setup/layout-editor';
+import type { LayoutField, LinkOption, RelatedOption } from '@/components/setup/layout-editor';
 import { describeObject, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed } from '@/lib/metadata/field-types';
 import { listObjects } from '@/lib/metadata/queries';
@@ -32,6 +32,18 @@ export async function relatedOptions(cu: NonNullable<CurrentUser>, obj: ObjectDe
         });
       }
     }
+  }
+  return out;
+}
+
+/** Link fields of this object with the fields of the records they point to, for linked-record widgets. */
+export async function linkOptions(cu: NonNullable<CurrentUser>, obj: ObjectDef): Promise<LinkOption[]> {
+  const out: LinkOption[] = [];
+  for (const f of obj.fields) {
+    if ((f.type !== 'lookup' && f.type !== 'masterdetail') || !f.settings.referenceTo) continue;
+    const target = await describeObject(cu.org.id, f.settings.referenceTo);
+    if (!target) continue;
+    out.push({ field: f.apiName, label: `${f.label} (${target.label})`, fields: target.fields.filter((x) => !['createdById', 'updatedById'].includes(x.apiName)).map((x) => ({ apiName: x.apiName, label: x.label })) });
   }
   return out;
 }

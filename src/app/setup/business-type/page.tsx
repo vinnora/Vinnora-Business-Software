@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { BusinessTypeForm } from '@/components/setup/business-type-form';
+import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 
 export default function BusinessTypePage() {
@@ -13,6 +14,8 @@ export default function BusinessTypePage() {
 
 async function BusinessType() {
   const cu = await requireSetupAccess();
+  const elsewhere = await settingOutsideApp(cu, '/setup/business-type');
+  if (elsewhere) return elsewhere;
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
   return (
     <div className="mx-auto max-w-4xl space-y-4">

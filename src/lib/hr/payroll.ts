@@ -1,0 +1,717 @@
+/**
+ * Payroll: payslips computed from the contracts running in the period (raises mid-month are split by
+ * day), the working schedule, holidays, approved leave and attendance (worked days lines), the salary
+ * structure and its rules, pending inputs, expense claims paid with the salary and company-car
+ * perquisites; Indian statutory deductions (PF, ESI, professional tax, TDS under the new regime);
+ * checks before paying; pay runs for a group; the payroll journal entries, the bank file and payment;
+ * offboarding settlements; and gross-to-net simulation for offers. Server-only.
+ */
+import { compile, evaluate, type Value } from '@/lib/formula/engine';
+import { ACCOUNT } from '@/lib/finance/chart';
+import { decryptValue } from '@/lib/data/crypto';
+import { describeObject } from '@/lib/metadata/describe';
+import { adminContext, isId, isoDay, num, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { eqData } from '@/lib/inventory/stock';
+import { INPUT_TYPES } from '@/lib/metadata/hr-objects';
+import { eachDay, employees, holidayDays, hrSave, isCurrent, publicHoliday, scheduleOf, weekday, type Schedule, type Values } from './common';
+import { balances, leaveType } from './leave';
+
+type Result = { ok: true; message: string; id?: string } | { ok: false; error: string };
+
+/* ------------------------------------------------------------------ */
+/* Indian statutory amounts                                            */
+/* ------------------------------------------------------------------ */
+
+/** Professional tax a month by state slab (gross monthly pay); states not listed have none here. */
+export const PT_STATES = ['Karnataka', 'Maharashtra', 'Telangana', 'Andhra Pradesh', 'West Bengal', 'Gujarat'];
+export function professionalTax(state: string, gross: number, month: number): number {
+  switch (state) {
+    case 'Karnataka':
+      return gross >= 25000 ? 200 : 0;
+    case 'Maharashtra':
+      return gross <= 7500 ? 0 : gross <= 10000 ? 175 : month === 2 ? 300 : 200;
+    case 'Telangana':
+    case 'Andhra Pradesh':
+      return gross <= 15000 ? 0 : gross <= 20000 ? 150 : 200;
+    case 'West Bengal':
+      return gross <= 10000 ? 0 : gross <= 15000 ? 110 : gross <= 25000 ? 130 : gross <= 40000 ? 150 : 200;
+    case 'Gujarat':
+      return gross >= 12000 ? 200 : 0;
+    default:
+      return 0;
+  }
+}
+
+/** Yearly income tax under the new regime (FY 2025-26 onwards) on taxable income after the standard deduction; with the 87A rebate and 4% cess. */
+export function incomeTax(taxable: number): number {
+  if (taxable <= 1200000) return 0;
+  const slabs: [number, number][] = [
+    [400000, 0],
+    [800000, 0.05],
+    [1200000, 0.1],
+    [1600000, 0.15],
+    [2000000, 0.2],
+    [2400000, 0.25],
+    [Infinity, 0.3],
+  ];
+  let tax = 0;
+  let low = 0;
+  for (const [high, rate] of slabs) {
+    if (taxable > low) tax += (Math.min(taxable, high) - low) * rate;
+    low = high;
+  }
+  // Marginal relief just above ₹12 lakh: tax never more than the income above it.
+  tax = Math.min(tax, taxable - 1200000);
+  return Math.round(tax * 1.04);
+}
+export const STANDARD_DEDUCTION = 75000;
+
+export const pfOf = (basic: number) => Math.round(Math.min(basic, 15000) * 0.12);
+export const esiOf = (gross: number, rate: number) => (gross <= 21000 ? Math.ceil(gross * rate) : 0);
+/** Taxable car perquisite a month (Rule 3): ₹1,800, or ₹2,400 above 1.6 litres, plus ₹900 with a chauffeur. */
+export const carPerquisite = (v: RawRecord) => (v.data.personalUse === false ? 0 : (num(v.data.engineCc) > 1600 ? 2400 : 1800) + (v.data.chauffeur === true ? 900 : 0));
+
+/* ------------------------------------------------------------------ */
+/* Contracts and structures                                            */
+/* ------------------------------------------------------------------ */
+
+const PAYING = ['Running', 'Expired'];
+export async function contractsOf(orgId: string, employeeId: string) {
+  return (await rawRecords(orgId, 'EmployeeContract', eqData('employee', employeeId), 500)).filter((c) => c.data.isTemplate !== true).sort((a, b) => str(a.data.startDate).localeCompare(str(b.data.startDate)));
+}
+export async function contractsIn(orgId: string, employeeId: string, from: string, to: string) {
+  return (await contractsOf(orgId, employeeId)).filter((c) => PAYING.includes(str(c.data.status)) && str(c.data.startDate) <= to && (!str(c.data.endDate) || str(c.data.endDate) >= from));
+}
+const onDay = (list: RawRecord[], day: string) => [...list].reverse().find((c) => str(c.data.startDate) <= day && (!str(c.data.endDate) || str(c.data.endDate) >= day)) ?? null;
+
+export async function structureOf(orgId: string, id: unknown) {
+  const s = isId(id) ? await rawRecord(orgId, 'SalaryStructure', id) : null;
+  const rules = s ? (await rawRecords(orgId, 'SalaryRule', eqData('structure', s.id), 500)).filter((r) => r.data.isActive !== false).sort((a, b) => num(a.data.sequence) - num(b.data.sequence)) : [];
+  return { structure: s, rules };
+}
+const pctOf = (s: RawRecord | null, key: string, def: number) => (s && s.data[key] !== undefined && s.data[key] !== null && s.data[key] !== '' ? num(s.data[key]) : def) / 100;
+const on = (s: RawRecord | null, key: string) => s?.data[key] !== false;
+
+/* ------------------------------------------------------------------ */
+/* Computing a payslip                                                 */
+/* ------------------------------------------------------------------ */
+
+interface Line {
+  name: string;
+  code: string;
+  category: string;
+  amount: number;
+  quantity?: number;
+  rate?: number;
+  rule?: string;
+  basis?: string;
+}
+interface Entry {
+  code: string;
+  name: string;
+  days: number;
+  hours: number;
+  amount: number;
+  contract: string | null;
+}
+
+export async function periodOf(orgId: string, slip: RawRecord) {
+  const run = isId(slip.data.payrollRun) ? await rawRecord(orgId, 'PayrollRun', slip.data.payrollRun) : null;
+  return { run, from: str(run?.data.periodStart), to: str(run?.data.periodEnd) };
+}
+
+async function workEntryTypes(orgId: string) {
+  const out = new Map<string, RawRecord>();
+  for (const t of await rawRecords(orgId, 'WorkEntryType', undefined, 200)) out.set(str(t.data.code), t);
+  return out;
+}
+
+function evalFormula(src: string, vars: Record<string, number>): number {
+  const v: Value = evaluate(compile(src), { get: (n) => vars[n] ?? vars[n.toLowerCase()] ?? 0 });
+  return typeof v === 'boolean' ? (v ? 1 : 0) : num(v);
+}
+
+export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
+  const orgId = cu.org.id;
+  const slip = await rawRecord(orgId, 'Payslip', slipId);
+  if (!slip) return { ok: false, error: 'Payslip not found' };
+  if (!['Draft', ''].includes(str(slip.data.status))) return { ok: false, error: `${slip.name} is ${str(slip.data.status)}: only draft payslips are recomputed` };
+  const { from, to } = await periodOf(orgId, slip);
+  if (!from || !to) return { ok: false, error: 'The payslip is not in a payroll run with a period' };
+  const emp = await rawRecord(orgId, 'Employee', slip.data.employee);
+  if (!emp) return { ok: false, error: 'The payslip has no employee' };
+
+  let contracts = await contractsIn(orgId, emp.id, from, to);
+  const checks: string[] = [];
+  if (!contracts.length) {
+    if (!(num(emp.data.ctc) > 0)) return { ok: false, error: `${emp.name} has no running contract in this period (and no annual CTC to fall back on)` };
+    // Before contracts were kept: the CTC on the employee, for the whole period.
+    contracts = [{ id: '', name: 'Employee CTC', ownerId: null, data: { wage: Math.round(num(emp.data.ctc) / 12), startDate: str(emp.data.dateOfJoining) || from, endDate: str(emp.data.lastWorkingDay) || null } }];
+    checks.push('No contract: paid from the annual CTC on the employee');
+  }
+  const last = contracts[contracts.length - 1];
+  const { structure, rules } = await structureOf(orgId, last.data.salaryStructure);
+  const base = await scheduleOf(orgId, emp);
+  const schedules = new Map<string, Schedule>();
+  for (const c of contracts) schedules.set(c.id, await scheduleOf(orgId, emp, c.id ? c : null));
+  const hol = await holidayDays(orgId, from, to);
+  const join = str(emp.data.dateOfJoining);
+  const leave = str(emp.data.lastWorkingDay);
+
+  const reqs = (await rawRecords(orgId, 'LeaveRequest', eqData('employee', emp.id), 2000)).filter((r) => r.data.status === 'Approved' && str(r.data.fromDate) <= to && (str(r.data.toDate) || str(r.data.fromDate)) >= from);
+  const types = new Map<string, RawRecord | null>();
+  for (const r of reqs) if (!types.has(str(r.data.leaveType))) types.set(str(r.data.leaveType), await leaveType(orgId, r.data.leaveType));
+  const att = (await rawRecords(orgId, 'Attendance', eqData('employee', emp.id), 3000)).filter((a) => str(a.data.checkIn).slice(0, 10) >= from && str(a.data.checkIn).slice(0, 10) <= to);
+  const attByDay = new Map<string, RawRecord[]>();
+  for (const a of att) attByDay.set(str(a.data.checkIn).slice(0, 10), [...(attByDay.get(str(a.data.checkIn).slice(0, 10)) ?? []), a]);
+
+  // Day by day: worked, paid leave, unpaid leave, holiday, home working; per contract.
+  let workingDays = 0;
+  const per = new Map<string, { worked: number; paidLeave: number; unpaidLeave: number; holiday: number; home: number }>();
+  const leaveDays = new Map<string, number>();
+  let overtime = 0;
+  const conflicts: string[] = [];
+  for (const d of eachDay(from, to)) {
+    const c = (!join || d >= join) && (!leave || d <= leave) ? onDay(contracts, d) : null;
+    const s = c ? schedules.get(c.id)! : base;
+    const hours = s.hours[weekday(d)];
+    const worked = (attByDay.get(d) ?? []).reduce((x, a) => x + num(a.data.workedHours), 0);
+    if (c && !s.flexible && worked > 0) overtime += Math.max(0, worked - hours);
+    if (!(hours > 0)) continue;
+    workingDays++;
+    if (!c) continue;
+    const bucket = per.get(c.id) ?? { worked: 0, paidLeave: 0, unpaidLeave: 0, holiday: 0, home: 0 };
+    per.set(c.id, bucket);
+    if (publicHoliday(hol, d, emp.data.department)) {
+      bucket.holiday++;
+      continue;
+    }
+    const r = reqs.find((x) => str(x.data.fromDate) <= d && (str(x.data.toDate) || str(x.data.fromDate)) >= d);
+    let away = 0;
+    if (r) {
+      const t = types.get(str(r.data.leaveType)) ?? null;
+      away = r.data.halfDay === true ? 0.5 : str(t?.data.requestUnit) === 'Hours' ? Math.min(1, num(r.data.hours) / (s.hoursPerDay || 8)) : 1;
+      if (t?.data.isPaid === false) bucket.unpaidLeave += away;
+      else bucket.paidLeave += away;
+      const key = `${t?.name ?? 'Leave'}|${t?.data.isPaid === false ? 'unpaid' : 'paid'}|${str(t?.data.workEntryType)}`;
+      leaveDays.set(key, (leaveDays.get(key) ?? 0) + away);
+      if (away >= 1 && worked > 0) conflicts.push(`Attendance on ${d}, a day of approved leave`);
+    }
+    bucket.worked += 1 - away;
+    if ((attByDay.get(d) ?? []).some((a) => a.data.mode === 'Home')) bucket.home += 1 - away;
+  }
+  overtime = round2(overtime);
+
+  // Pay for the days, contract by contract.
+  let wage = 0;
+  let paidDays = 0;
+  let homeDays = 0;
+  const entries: Entry[] = [];
+  const wet = await workEntryTypes(orgId);
+  for (const c of contracts) {
+    const b = per.get(c.id);
+    if (!b) continue;
+    const paid = b.worked + b.paidLeave + b.holiday;
+    paidDays += paid;
+    homeDays += b.home;
+    const dayRate = workingDays ? num(c.data.wage) / workingDays : 0;
+    wage += dayRate * paid;
+    const cid = c.id || null;
+    const add = (code: string, name: string, days: number, payPct = 100) => days > 0 && entries.push({ code, name: wet.get(code)?.name ?? name, days: round2(days), hours: round2(days * (schedules.get(c.id)?.hoursPerDay ?? 8)), amount: round2(days * dayRate * (payPct / 100)), contract: cid });
+    add('WORK100', 'Attendance', b.worked - b.home);
+    add('WFH', 'Home Working', b.home);
+    add('HOLIDAY', 'Public Holiday', b.holiday);
+  }
+  for (const [key, days] of leaveDays) {
+    const [name, kind, wt] = key.split('|');
+    const t = isId(wt) ? await rawRecord(orgId, 'WorkEntryType', wt) : null;
+    entries.push({ code: str(t?.data.code) || (kind === 'unpaid' ? 'LEAVE_UNPAID' : 'LEAVE_PAID'), name: t?.name ?? name, days: round2(days), hours: 0, amount: 0, contract: last.id || null });
+  }
+  wage = round2(wage);
+  paidDays = round2(paidDays);
+  const ratio = workingDays ? paidDays / workingDays : 0;
+
+  // The structure: basic and HRA out of the wage, then the rules.
+  const basic = round2(wage * pctOf(structure, 'basicPct', 50));
+  const hra = round2(basic * pctOf(structure, 'hraPct', 40));
+  const lines: Line[] = [];
+  const vars: Record<string, number> = { wage, basic, hra, paidDays, workingDays, overtimeHours: overtime, homeDays, gross: wage };
+  let partOfWage = 0;
+  let extra = 0;
+  let deductions = 0;
+  let reimbursements = 0;
+  let perquisites = 0;
+  const hourly = workingDays ? num(last.data.wage) / workingDays / (base.hoursPerDay || 8) : 0;
+  let otPaid = false;
+  for (const r of rules) {
+    try {
+      if (str(r.data.condition) && !evalFormula(str(r.data.condition), vars)) continue;
+      const amt = num(r.data.amount);
+      const type = str(r.data.amountType) || 'Fixed Amount';
+      let value =
+        type === '% of Wage' ? (wage * amt) / 100
+        : type === '% of Basic' ? (basic * amt) / 100
+        : type === '% of Gross' ? ((wage + extra) * amt) / 100
+        : type === 'Per Paid Day' ? amt * paidDays
+        : type === 'Per Overtime Hour' ? amt * overtime
+        : type === 'Formula' ? evalFormula(str(r.data.formula), vars)
+        : r.data.partOfWage === true ? amt * ratio : amt;
+      value = round2(value);
+      if (type === 'Per Overtime Hour') otPaid = true;
+      vars[str(r.data.code).toLowerCase()] = value;
+      if (!value) continue;
+      const cat = str(r.data.category) || 'Earning';
+      if (cat === 'Earning') {
+        if (r.data.partOfWage === true) partOfWage += value;
+        else extra += value;
+        vars.gross = wage + extra;
+      } else if (cat === 'Deduction') deductions += value;
+      else if (cat === 'Reimbursement') reimbursements += value;
+      else if (cat.startsWith('Perquisite')) perquisites += value;
+      if (r.data.showOnPayslip !== false || cat === 'Employer Contribution') lines.push({ name: r.name, code: str(r.data.code), category: cat, amount: value, rule: r.id, basis: type === 'Formula' ? str(r.data.formula) : `${type}${amt ? ` ${amt}` : ''}` });
+    } catch (e) {
+      checks.push(`Rule ${r.name} could not be worked out: ${e instanceof Error ? e.message : 'error'}`);
+    }
+  }
+  // Overtime at the structure's rate, unless a rule pays it.
+  if (overtime > 0 && !otPaid) {
+    const rate = num(structure?.data.overtimeRate) || 2;
+    const value = round2(overtime * hourly * rate);
+    extra += value;
+    lines.push({ name: 'Overtime', code: 'OT', category: 'Earning', amount: value, quantity: overtime, rate: round2(hourly * rate), basis: `${overtime} h × ${rate} × hourly wage` });
+    entries.push({ code: 'OT', name: wet.get('OT')?.name ?? 'Overtime', days: 0, hours: overtime, amount: value, contract: last.id || null });
+  }
+  // Benefits on the contract.
+  const benefit = (name: string, code: string, value: number, basis: string) => {
+    value = round2(value);
+    if (value > 0) {
+      extra += value;
+      lines.push({ name, code, category: 'Earning', amount: value, basis });
+    }
+  };
+  benefit('Meal Allowance', 'MEAL', num(last.data.mealAllowance) * ratio, 'Contract, for the days paid');
+  benefit('Mobile & Internet', 'MOBILE', num(last.data.mobileAllowance), 'Contract');
+  benefit('Home-office Allowance', 'HOME_OFFICE', num(last.data.homeOfficeAllowance) * homeDays, `${homeDays} day(s) worked from home`);
+  const special = round2(Math.max(0, wage - basic - hra - partOfWage));
+
+  // Inputs waiting for a payslip.
+  const inputs = (await rawRecords(orgId, 'PayslipInput', eqData('employee', emp.id), 1000)).filter(
+    (i) => (i.data.status === 'Pending' || !str(i.data.status)) && (!isId(i.data.payslip) || i.data.payslip === slip.id) && (!str(i.data.forMonth) || str(i.data.forMonth) <= to),
+  );
+  for (const i of inputs) {
+    const t = INPUT_TYPES.find(([x]) => x === i.data.inputType);
+    const cat = str(i.data.category) || t?.[2] || 'Earning';
+    const value = round2(num(i.data.amount));
+    if (cat === 'Deduction') deductions += value;
+    else if (cat === 'Reimbursement') reimbursements += value;
+    else extra += value;
+    lines.push({ name: str(i.data.inputType) || 'Input', code: str(i.data.code) || t?.[1] || 'INPUT', category: cat, amount: value, basis: `${i.name}${str(i.data.description) ? `: ${str(i.data.description)}` : ''}` });
+    if (i.data.payslip !== slip.id) await hrSave(cu, 'PayslipInput', i.id, { payslip: slip.id });
+  }
+  // Expense claims paid with the salary.
+  const claims = (await rawRecords(orgId, 'ExpenseClaim', eqData('employee', emp.id), 500)).filter((c) => c.data.status === 'Approved' && c.data.reimburseVia === 'Next Payslip' && (!isId(c.data.payslip) || c.data.payslip === slip.id));
+  const claimObj = await describeObject(orgId, 'ExpenseClaim');
+  const { calculatedValues } = await import('@/lib/data/records');
+  for (const c of claims) {
+    const v = claimObj ? await calculatedValues(cu, claimObj, c.id, c.data) : c.data;
+    const value = round2(num(v.toReimburse));
+    if (!(value > 0)) continue;
+    reimbursements += value;
+    lines.push({ name: `Expense claim ${c.name}`, code: 'EXPENSES', category: 'Reimbursement', amount: value, basis: 'Approved expense claim, reimbursed with the salary' });
+    if (c.data.payslip !== slip.id) await hrSave(cu, 'ExpenseClaim', c.id, { payslip: slip.id });
+  }
+  // Company car: a perquisite, taxed but not paid.
+  for (const veh of (await rawRecords(orgId, 'Vehicle', eqData('driver', emp.id), 20)).filter((x) => !['Sold'].includes(str(x.data.status)))) {
+    const value = carPerquisite(veh);
+    if (!value) continue;
+    perquisites += value;
+    lines.push({ name: `Company car ${veh.name}`, code: 'CAR', category: 'Perquisite (not paid)', amount: value, basis: 'Rule 3: ₹1,800 a month (₹2,400 above 1.6 litres) + ₹900 with a chauffeur' });
+  }
+
+  // Statutory deductions.
+  const gross = round2(wage + extra);
+  const noPf = !on(structure, 'applyPf');
+  const noEsi = !on(structure, 'applyEsi');
+  const pf = noPf ? 0 : pfOf(basic);
+  const esi = noEsi ? 0 : esiOf(gross, 0.0075);
+  const state = str(cu.org.settings?.hr?.ptState);
+  const pt = on(structure, 'applyPt') && state ? professionalTax(state, gross, Number(from.slice(5, 7))) : 0;
+  let tds = 0;
+  if (on(structure, 'applyTds')) {
+    const yearly = (num(last.data.wage) + (gross - wage)) * 12 + perquisites * 12;
+    tds = Math.round(incomeTax(Math.max(0, yearly - STANDARD_DEDUCTION)) / 12);
+  }
+  deductions = round2(deductions);
+  reimbursements = round2(reimbursements);
+  const net = round2(gross - pf - esi - pt - tds - deductions + reimbursements);
+
+  lines.unshift(
+    { name: 'Basic + DA', code: 'BASIC', category: 'Earning', amount: basic, basis: `${Math.round(pctOf(structure, 'basicPct', 50) * 100)}% of the wage earned` },
+    { name: 'House Rent Allowance', code: 'HRA', category: 'Earning', amount: hra, basis: `${Math.round(pctOf(structure, 'hraPct', 40) * 100)}% of basic` },
+    { name: 'Special Allowance', code: 'SPECIAL', category: 'Earning', amount: special, basis: 'Rest of the wage' },
+  );
+  const stat: Line[] = [
+    { name: 'Provident Fund (Employee 12%)', code: 'PF', category: 'Deduction', amount: pf, basis: '12% of basic up to ₹15,000' },
+    { name: 'ESI (Employee 0.75%)', code: 'ESI', category: 'Deduction', amount: esi, basis: 'Gross up to ₹21,000' },
+    { name: 'Professional Tax', code: 'PT', category: 'Deduction', amount: pt, basis: state ? `${state} slab` : 'No state set in People settings' },
+    { name: 'Income Tax (TDS)', code: 'TDS', category: 'Deduction', amount: tds, basis: 'New regime, projected yearly pay less ₹75,000' },
+    { name: 'Provident Fund (Employer 12%)', code: 'PF_ER', category: 'Employer Contribution', amount: pf, basis: '12% of basic up to ₹15,000' },
+    { name: 'ESI (Employer 3.25%)', code: 'ESI_ER', category: 'Employer Contribution', amount: noEsi ? 0 : esiOf(gross, 0.0325), basis: 'Gross up to ₹21,000' },
+  ];
+  lines.push(...stat.filter((l) => l.amount));
+
+  // Checks before paying.
+  if (!str(decryptValue(emp.data.bankAccount)) || !str(emp.data.ifsc)) checks.push('No salary bank account or IFSC: can’t be paid by bank transfer');
+  if (tds > 0 && !str(emp.data.pan)) checks.push('No PAN: TDS must be at 20% (section 206AA)');
+  if (pf > 0 && !str(emp.data.uan)) checks.push('No UAN for PF');
+  if (net <= 0) checks.push('Net pay is zero or below');
+  if (!(paidDays > 0)) checks.push('No paid days in the period');
+  const minW = num(structure?.data.minWage);
+  const maxW = num(structure?.data.maxWage);
+  if ((minW && num(last.data.wage) < minW) || (maxW && num(last.data.wage) > maxW)) checks.push(`Wage ₹${num(last.data.wage)} is outside the structure’s range`);
+  const earlier = (await rawRecords(orgId, 'Payslip', eqData('employee', emp.id), 200)).filter((p) => p.id !== slip.id && ['Approved', 'Paid'].includes(str(p.data.status)));
+  if (earlier.length) {
+    const obj = await describeObject(orgId, 'Payslip');
+    const withRun = await Promise.all(earlier.map(async (p) => ({ p, from: (await periodOf(orgId, p)).from })));
+    const prev = withRun.filter((x) => x.from < from).sort((a, b) => b.from.localeCompare(a.from));
+    if (prev.length && obj) {
+      const pv = await calculatedValues(cu, obj, prev[0].p.id, prev[0].p.data);
+      const was = num(pv.netPay);
+      if (was > 0 && Math.abs(net - was) / was > 0.25) checks.push(`Net pay ${net > was ? 'up' : 'down'} ${Math.round((Math.abs(net - was) / was) * 100)}% on last month (₹${was})`);
+      const ot = prev.slice(0, 3).map((x) => num(x.p.data.overtimeHours));
+      const avg = ot.reduce((s, x) => s + x, 0) / ot.length;
+      if (overtime > 40 || (avg > 0 && overtime > avg * 2 && overtime - avg > 8)) checks.push(`Overtime ${overtime} h (usually ${round2(avg)} h)`);
+    }
+  } else if (overtime > 40) checks.push(`Overtime ${overtime} h this month`);
+  for (const c of contracts) if (str(c.data.endDate) && str(c.data.endDate) >= from && str(c.data.endDate) <= to && !leave) checks.push(`Contract ${c.name} ends on ${str(c.data.endDate)}: renew it or end the employment`);
+  checks.push(...conflicts.slice(0, 5));
+
+  await hrSave(cu, 'Payslip', slip.id, {
+    workingDays,
+    paidDays,
+    basic,
+    hra,
+    specialAllowance: special,
+    otherEarnings: round2(gross - basic - hra - special),
+    professionalTax: pt,
+    tds,
+    otherDeductions: deductions,
+    reimbursements,
+    perquisites: round2(perquisites),
+    noPf,
+    noEsi,
+    overtimeHours: overtime,
+    contract: last.id || undefined,
+    salaryStructure: structure?.id,
+    computedAt: new Date().toISOString(),
+    outdated: false,
+    checks: checks.join('\n') || null,
+  });
+  await replaceChildren(cu, 'PayslipLine', slip.id, lines.map((l, i) => ({ name: l.name, code: l.code, category: l.category, sequence: (i + 1) * 10, amount: l.amount, quantity: l.quantity, rate: l.rate, rule: l.rule, basis: l.basis })));
+  await replaceChildren(cu, 'WorkEntryLine', slip.id, entries.map((e) => ({ name: e.name, code: e.code, workEntryType: wet.get(e.code)?.id, days: e.days, hours: e.hours, amount: e.amount, contract: e.contract ?? undefined })));
+  return { ok: true, message: `${slip.name}: ${paidDays} of ${workingDays} days paid, net ₹${net}${checks.length ? ` · ${checks.length} check(s)` : ''}` };
+}
+
+async function replaceChildren(cu: CU, object: string, slipId: string, rows: Values[]) {
+  const { getDb } = await import('@/lib/db');
+  const { records } = await import('@/lib/db/schema');
+  const { inArray } = await import('drizzle-orm');
+  const old = await rawRecords(cu.org.id, object, eqData('payslip', slipId), 1000);
+  if (old.length) await (await getDb()).update(records).set({ isDeleted: true }).where(inArray(records.id, old.map((o) => o.id)));
+  for (const r of rows) await hrSave(cu, object, null, { ...r, payslip: slipId });
+}
+
+/** Payslip values with the formulas worked out (gross, PF, ESI, net, company cost). */
+export async function slipValues(cu: CU, slip: RawRecord) {
+  const obj = await describeObject(cu.org.id, 'Payslip');
+  const { calculatedValues } = await import('@/lib/data/records');
+  return obj ? await calculatedValues(cu, obj, slip.id, slip.data) : slip.data;
+}
+
+/* ------------------------------------------------------------------ */
+/* Pay runs                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function runSlips(orgId: string, runId: string) {
+  return (await rawRecords(orgId, 'Payslip', eqData('payrollRun', runId), 5000)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Payslips for everyone in the run's group (department, job position, structure type) who has none yet, computed. */
+export async function generatePayslips(cu: CU, runId: string): Promise<Result> {
+  const orgId = cu.org.id;
+  const run = await rawRecord(orgId, 'PayrollRun', runId);
+  if (!run) return { ok: false, error: 'Payroll run not found' };
+  if (!['Draft', 'Processing', ''].includes(str(run.data.status))) return { ok: false, error: `The run is ${str(run.data.status)}` };
+  const from = str(run.data.periodStart);
+  const to = str(run.data.periodEnd);
+  if (!from || !to || to < from) return { ok: false, error: 'Set the period first' };
+  const have = new Set((await runSlips(orgId, runId)).map((p) => str(p.data.employee)));
+  let made = 0;
+  const skipped: string[] = [];
+  // A department's run takes its sub-departments too.
+  let deps: Set<unknown> | null = null;
+  if (isId(run.data.department)) {
+    const all = await rawRecords(orgId, 'Department', undefined, 5000);
+    deps = new Set([run.data.department]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const d of all)
+        if (!deps.has(d.id) && deps.has(d.data.parentDepartment)) {
+          deps.add(d.id);
+          grew = true;
+        }
+    }
+  }
+  for (const e of await employees(orgId)) {
+    if (have.has(e.id)) continue;
+    const joined = str(e.data.dateOfJoining);
+    const left = str(e.data.lastWorkingDay);
+    if ((joined && joined > to) || (left && left < from)) continue;
+    if (!isCurrent(e, from) && !(left && left >= from)) continue;
+    if (deps && !deps.has(e.data.department)) continue;
+    if (isId(run.data.jobPosition) && e.data.jobPosition !== run.data.jobPosition) continue;
+    const cs = await contractsIn(orgId, e.id, from, to);
+    if (str(run.data.structureType)) {
+      const st = cs.length ? (await structureOf(orgId, cs[cs.length - 1].data.salaryStructure)).structure : null;
+      if (str(st?.data.structureType) !== str(run.data.structureType)) continue;
+    }
+    if (!cs.length && !(num(e.data.ctc) > 0)) {
+      skipped.push(e.name);
+      continue;
+    }
+    const { id } = await hrSave(cu, 'Payslip', null, { employee: e.id, payrollRun: runId, workingDays: 0, paidDays: 0, basic: 0, status: 'Draft' });
+    const r = await computePayslip(cu, id);
+    if (!r.ok) skipped.push(`${e.name}: ${r.error}`);
+    made++;
+  }
+  if (made) await hrSave(cu, 'PayrollRun', runId, { status: 'Processing' });
+  return { ok: true, message: `${made} payslip(s) computed${skipped.length ? `; not paid (no contract or CTC): ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}` : ''}` };
+}
+
+export async function recomputeRun(cu: CU, runId: string): Promise<Result> {
+  let n = 0;
+  const errs: string[] = [];
+  for (const p of await runSlips(cu.org.id, runId)) {
+    if (p.data.status !== 'Draft') continue;
+    const r = await computePayslip(cu, p.id);
+    if (r.ok) n++;
+    else errs.push(r.error);
+  }
+  return errs.length && !n ? { ok: false, error: errs[0] } : { ok: true, message: `${n} payslip(s) recomputed${errs.length ? `; ${errs.length} could not be` : ''}` };
+}
+
+interface Totals {
+  gross: number;
+  net: number;
+  pfEmp: number;
+  pfEr: number;
+  esiEmp: number;
+  esiEr: number;
+  pt: number;
+  tds: number;
+  other: number;
+  reimb: number;
+}
+export async function runTotals(cu: CU, runId: string, statuses: string[]): Promise<{ totals: Totals; slips: { slip: RawRecord; v: Values }[] }> {
+  const t: Totals = { gross: 0, net: 0, pfEmp: 0, pfEr: 0, esiEmp: 0, esiEr: 0, pt: 0, tds: 0, other: 0, reimb: 0 };
+  const slips: { slip: RawRecord; v: Values }[] = [];
+  for (const p of await runSlips(cu.org.id, runId)) {
+    if (!statuses.includes(str(p.data.status))) continue;
+    const v = await slipValues(cu, p);
+    slips.push({ slip: p, v });
+    t.gross += num(v.gross);
+    t.net += num(v.netPay);
+    t.pfEmp += num(v.pfEmployee);
+    t.pfEr += num(v.pfEmployer);
+    t.esiEmp += num(v.esiEmployee);
+    t.esiEr += num(v.esiEmployer);
+    t.pt += num(v.professionalTax);
+    t.tds += num(v.tds);
+    t.other += num(v.otherDeductions);
+    t.reimb += num(v.reimbursements);
+  }
+  for (const k of Object.keys(t) as (keyof Totals)[]) t[k] = round2(t[k]);
+  return { totals: t, slips };
+}
+
+/** Approves the draft payslips of a run and posts the payroll journal entry. */
+export async function approveRun(cu: CU, runId: string): Promise<Result> {
+  const orgId = cu.org.id;
+  const run = await rawRecord(orgId, 'PayrollRun', runId);
+  if (!run) return { ok: false, error: 'Payroll run not found' };
+  const slips = await runSlips(orgId, runId);
+  if (!slips.length) return { ok: false, error: 'The run has no payslips' };
+  const stale = slips.filter((p) => p.data.status === 'Draft' && p.data.outdated === true);
+  if (stale.length) return { ok: false, error: `${stale.length} payslip(s) need recomputing first (leave or inputs changed): ${stale.map((p) => p.name).slice(0, 3).join(', ')}` };
+  for (const p of slips) if (p.data.status === 'Draft') await hrSave(cu, 'Payslip', p.id, { status: 'Approved' });
+  await hrSave(cu, 'PayrollRun', runId, { status: 'Approved' });
+  const { totals: t } = await runTotals(cu, runId, ['Approved', 'Paid']);
+  const { post } = await import('@/lib/finance/posting');
+  const ref = run.name;
+  const je = await post((await adminContext(orgId)) ?? cu, {
+    source: `PayrollRun:${runId}`,
+    entryDate: str(run.data.periodEnd) || isoDay(),
+    journal: 'Payroll',
+    reference: ref,
+    narration: `Payroll ${ref}`,
+    lines: [
+      { account: ACCOUNT.salaries, debit: t.gross, description: 'Gross salaries' },
+      { account: ACCOUNT.employerContributions, debit: round2(t.pfEr + t.esiEr), description: 'Employer PF and ESI' },
+      { account: ACCOUNT.employeePayable, debit: t.reimb, description: 'Expense claims paid with salaries' },
+      { account: ACCOUNT.pfPayable, credit: round2(t.pfEmp + t.pfEr) },
+      { account: ACCOUNT.esiPayable, credit: round2(t.esiEmp + t.esiEr) },
+      { account: ACCOUNT.ptPayable, credit: t.pt },
+      { account: ACCOUNT.tdsPayable, credit: t.tds },
+      { account: ACCOUNT.payrollDeductions, credit: t.other },
+      { account: ACCOUNT.salaryPayable, credit: t.net },
+    ],
+  }).catch((e) => {
+    console.error('[payroll] posting', e);
+    return null;
+  });
+  return { ok: true, message: `${slips.length} payslip(s) approved; net pay ₹${t.net}${je ? ', journal entry posted' : ' (no journal entry: load the accounting setup in Settings → Finance)'}` };
+}
+
+/** Pays an approved run: payslips paid, inputs applied, expense claims reimbursed, payment posted. */
+export async function payRun(cu: CU, runId: string, input: { paidOn?: string; reference?: string }): Promise<Result> {
+  const orgId = cu.org.id;
+  const run = await rawRecord(orgId, 'PayrollRun', runId);
+  if (!run) return { ok: false, error: 'Payroll run not found' };
+  if (run.data.status !== 'Approved') return { ok: false, error: 'Approve the run first' };
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(str(input.paidOn)) ? str(input.paidOn) : isoDay();
+  const { totals: t, slips } = await runTotals(cu, runId, ['Approved']);
+  for (const { slip } of slips) {
+    await hrSave(cu, 'Payslip', slip.id, { status: 'Paid', paidOn: day, paymentReference: str(input.reference) || undefined });
+    for (const i of await rawRecords(orgId, 'PayslipInput', eqData('payslip', slip.id), 200)) await hrSave(cu, 'PayslipInput', i.id, { status: 'Applied' });
+    for (const c of await rawRecords(orgId, 'ExpenseClaim', eqData('payslip', slip.id), 200)) await hrSave(cu, 'ExpenseClaim', c.id, { status: 'Reimbursed', reimbursedOn: day });
+  }
+  await hrSave(cu, 'PayrollRun', runId, { status: 'Paid', payDate: day });
+  const { post } = await import('@/lib/finance/posting');
+  const je = await post((await adminContext(orgId)) ?? cu, {
+    source: `PayrollRunPaid:${runId}`,
+    entryDate: day,
+    journal: 'Bank',
+    reference: run.name,
+    narration: `Salaries paid for ${run.name}${str(input.reference) ? ` (UTR ${str(input.reference)})` : ''}`,
+    lines: [
+      { account: ACCOUNT.salaryPayable, debit: t.net },
+      { account: ACCOUNT.bank, credit: t.net },
+    ],
+  }).catch(() => null);
+  return { ok: true, message: `${slips.length} payslip(s) paid, ₹${t.net}${je ? '; payment posted' : ''}` };
+}
+
+const csvCell = (v: unknown) => {
+  const s = str(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+/** The bank's bulk-payment file for an approved run: one row per payslip with the account to pay. */
+export async function bankFile(cu: CU, runId: string): Promise<{ csv: string; missing: string[]; name: string } | null> {
+  const orgId = cu.org.id;
+  const run = await rawRecord(orgId, 'PayrollRun', runId);
+  if (!run) return null;
+  const { slips } = await runTotals(cu, runId, ['Approved', 'Paid']);
+  const rows = [['Beneficiary Name', 'Account Number', 'IFSC', 'Amount', 'Payment Mode', 'Narration', 'Employee ID', 'Email'].join(',')];
+  const missing: string[] = [];
+  for (const { slip, v } of slips) {
+    const e = await rawRecord(orgId, 'Employee', slip.data.employee);
+    const acct = decryptValue(e?.data.bankAccount);
+    const ifsc = str(e?.data.ifsc).toUpperCase();
+    if (!acct || !ifsc) {
+      missing.push(e?.name ?? slip.name);
+      continue;
+    }
+    const amt = round2(num(v.netPay));
+    if (!(amt > 0)) continue;
+    rows.push([e!.name, acct, ifsc, amt.toFixed(2), amt >= 200000 ? 'RTGS' : 'NEFT', `Salary ${run.name}`, str(e!.data.employeeCode), str(e!.data.workEmail) || str(e!.data.personalEmail)].map(csvCell).join(','));
+  }
+  await hrSave(cu, 'PayrollRun', runId, { bankFileOn: new Date().toISOString() });
+  return { csv: rows.join('\r\n') + '\r\n', missing, name: `salaries-${run.name.replace(/[^\w-]+/g, '-')}.csv` };
+}
+
+/* ------------------------------------------------------------------ */
+/* Offboarding and simulations                                         */
+/* ------------------------------------------------------------------ */
+
+/** Leaving: last day, contract ended, unused encashable leave paid out on the final payslip. */
+export async function offboard(cu: CU, empId: string, input: { lastDay: string; reason: string }): Promise<Result & { encashed?: number }> {
+  const orgId = cu.org.id;
+  const emp = await rawRecord(orgId, 'Employee', empId);
+  if (!emp) return { ok: false, error: 'Employee not found' };
+  const day = str(input.lastDay);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, error: 'Enter the last working day' };
+  const reason = ['Resigned', 'Terminated'].includes(input.reason) ? input.reason : 'Resigned';
+  await hrSave(cu, 'Employee', empId, { status: day > isoDay() ? 'On Notice' : reason, lastWorkingDay: day });
+  for (const c of await contractsOf(orgId, empId)) {
+    if (!['Running', 'Draft'].includes(str(c.data.status))) continue;
+    if (str(c.data.startDate) > day) await hrSave(cu, 'EmployeeContract', c.id, { status: 'Cancelled' });
+    else if (!str(c.data.endDate) || str(c.data.endDate) > day) await hrSave(cu, 'EmployeeContract', c.id, { endDate: day });
+  }
+  // Unused encashable leave at basic ÷ 26 a day.
+  const cs = await contractsOf(orgId, empId);
+  const last = cs.filter((c) => PAYING.includes(str(c.data.status))).pop();
+  const { structure } = await structureOf(orgId, last?.data.salaryStructure);
+  const dayBasic = last ? (num(last.data.wage) * pctOf(structure, 'basicPct', 50)) / 26 : num(emp.data.ctc) / 12 / 2 / 26;
+  let encashed = 0;
+  for (const b of await balances(orgId, empId, day)) {
+    if (b.type.data.encashable !== true || !(b.left > 0)) continue;
+    const amount = round2(b.left * dayBasic);
+    encashed += amount;
+    await hrSave(cu, 'PayslipInput', null, { employee: empId, inputType: 'Leave Encashment', code: 'LEAVE_ENCASH', category: 'Earning', amount, forMonth: day, status: 'Pending', description: `${b.left} day(s) of ${b.type.name} unused at leaving` });
+  }
+  return { ok: true, message: `${emp.name} leaves on ${day}${encashed ? `; ₹${round2(encashed)} leave encashment on the final payslip` : ''}`, encashed };
+}
+
+export interface Simulation {
+  wage: number;
+  basic: number;
+  hra: number;
+  special: number;
+  benefits: number;
+  gross: number;
+  pf: number;
+  esi: number;
+  pt: number;
+  tds: number;
+  net: number;
+  pfEmployer: number;
+  esiEmployer: number;
+  perquisite: number;
+  costMonthly: number;
+  costYearly: number;
+}
+
+/** Gross to net and the cost to the company for a monthly wage, a structure and benefits. */
+export function simulate(wage: number, s: RawRecord | null, o: { meal?: number; mobile?: number; perquisite?: number; ptState?: string } = {}): Simulation {
+  const basic = round2(wage * pctOf(s, 'basicPct', 50));
+  const hra = round2(basic * pctOf(s, 'hraPct', 40));
+  const special = round2(Math.max(0, wage - basic - hra));
+  const benefits = round2(num(o.meal) + num(o.mobile));
+  const gross = round2(wage + benefits);
+  const pf = on(s, 'applyPf') ? pfOf(basic) : 0;
+  const esi = on(s, 'applyEsi') ? esiOf(gross, 0.0075) : 0;
+  const esiEr = on(s, 'applyEsi') ? esiOf(gross, 0.0325) : 0;
+  const pt = on(s, 'applyPt') && o.ptState ? professionalTax(o.ptState, gross, 4) : 0;
+  const perq = num(o.perquisite);
+  const tds = on(s, 'applyTds') ? Math.round(incomeTax(Math.max(0, (gross + perq) * 12 - STANDARD_DEDUCTION)) / 12) : 0;
+  const net = round2(gross - pf - esi - pt - tds);
+  const cost = round2(gross + pf + esiEr);
+  return { wage, basic, hra, special, benefits, gross, pf, esi, pt, tds, net, pfEmployer: pf, esiEmployer: esiEr, perquisite: perq, costMonthly: cost, costYearly: round2(cost * 12) };
+}
+
+/** The monthly wage whose yearly cost to the company is a given CTC. */
+export function wageForCtc(ctc: number, s: RawRecord | null, o: { meal?: number; mobile?: number } = {}) {
+  let lo = 0;
+  let hi = ctc / 12;
+  for (let i = 0; i < 50; i++) {
+    const mid = (lo + hi) / 2;
+    if (simulate(mid, s, o).costYearly > ctc) hi = mid;
+    else lo = mid;
+  }
+  return Math.floor(lo);
+}
+
+/** Leave requests overlapping a period, for payroll warnings. */
+export async function pendingLeaveIn(orgId: string, from: string, to: string) {
+  return (await rawRecords(orgId, 'LeaveRequest', undefined, 20000)).filter((r) => r.data.status === 'Submitted' && str(r.data.fromDate) <= to && (str(r.data.toDate) || str(r.data.fromDate)) >= from);
+}

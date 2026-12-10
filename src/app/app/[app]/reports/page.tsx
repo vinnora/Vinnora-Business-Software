@@ -3,9 +3,10 @@ import { Suspense } from 'react';
 import { BarChart3, Download, FileSpreadsheet, Lock, Plus, Search, Users } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
 import { requireUser } from '@/lib/auth/current';
+import { objectInApp } from '@/lib/app-scope';
 import { objectAccess } from '@/lib/data/access';
 import { dateFromToday, formatDateTimeIN } from '@/lib/india';
-import { listObjects } from '@/lib/metadata/queries';
+import { getApp, listObjects } from '@/lib/metadata/queries';
 import { listReportsForUser } from '@/lib/reports/engine';
 
 export default function ReportsPage(props: PageProps<'/app/[app]/reports'>) {
@@ -37,7 +38,9 @@ async function Reports({ params, searchParams }: PageProps<'/app/[app]/reports'>
   const cu = await requireUser();
   const base = `/app/${app}`;
 
-  const objs = (await listObjects(cu.org.id)).filter((o) => objectAccess(cu, o.apiName).read);
+  // Reports on the objects this app shows (see app-scope).
+  const appRow = await getApp(cu.org.id, app);
+  const objs = (await listObjects(cu.org.id)).filter((o) => objectAccess(cu, o.apiName).read && (!appRow || objectInApp(appRow, o)));
   const byId = new Map(objs.map((o) => [o.id, o]));
   const match = (s: string | null | undefined) => !q || (s || '').toLowerCase().includes(q.toLowerCase());
   const allReports = await listReportsForUser(cu);

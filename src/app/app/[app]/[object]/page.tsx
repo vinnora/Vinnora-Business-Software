@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
-import { Columns3, Copy, Plus, Search, Table2 } from 'lucide-react';
+import { Columns3, Copy, Plus, Search, Table2, TriangleAlert } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
 import { KanbanBoard } from '@/components/records/kanban-board';
 import { RecordGrid, type GridColumn } from '@/components/records/record-grid';
@@ -12,6 +12,7 @@ import { columnFields, displayField, editableField, inlineEditable } from '@/lib
 import { listAllRecords, listRecords } from '@/lib/data/records';
 import { isNumeric } from '@/lib/metadata/field-types';
 import { describeObject, getListViews, type ObjectDef } from '@/lib/metadata/describe';
+import { sequenceGaps } from '@/lib/finance/sequence';
 
 export default function ObjectListPage(props: PageProps<'/app/[app]/[object]'>) {
   return (
@@ -29,8 +30,11 @@ const PAGE_SIZES = [25, 50, 100, 200];
 const BOARD_LIMIT = 2000;
 const UNSORTABLE = ['formula', 'rollup', 'multipicklist', 'encrypted', 'geolocation'];
 
+/** Finance documents whose list has quick filters by status. */
+const STATUS_CHIPS = new Set(['Invoice', 'VendorBill', 'CreditNote', 'Payment', 'VendorPayment', 'ExpenseClaim', 'Expense', 'Deposit', 'CapturedDocument', 'SalesOrder', 'PurchaseOrder', 'Quotation']);
+
 /** Objects that move through stages, so a board (Kanban) view earns its place. Others list as a table only. */
-const BOARD_OBJECTS = new Set(['Enquiry', 'Deal', 'Ticket', 'JobCard']);
+const BOARD_OBJECTS = new Set(['Enquiry', 'Deal', 'Ticket', 'JobCard', 'WorkOrder', 'MfgOperation', 'EngineeringChange', 'QualityAlert', 'MaintenanceRequest', 'RepairOrder', 'PurchaseTender', 'PurchaseOrder', 'Applicant', 'Vehicle', 'LeaveRequest', 'Appraisal', 'Shift', 'EmployeeContract', 'ProjectTask', 'Appointment', 'Project', 'ChatConversation']);
 
 /** Dropdown fields a board can be built on; none for objects without a board. */
 const boardFields = (obj: ObjectDef) => (BOARD_OBJECTS.has(obj.apiName) ? obj.fields : []).filter((f) => f.type === 'picklist' && f.settings.values?.length);
@@ -57,6 +61,9 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
   const q = one('q') || '';
   const pickable = boardFields(obj);
   const mode = one('mode') === 'board' && pickable.length ? 'board' : 'table';
+  const statusField = STATUS_CHIPS.has(obj.apiName) && obj.byApi.status?.type === 'picklist' ? obj.byApi.status : undefined;
+  const statusValues = (statusField?.settings.values ?? []).map((x) => x.value);
+  const status = statusValues.includes(one('status') ?? '') ? one('status') : undefined;
 
   const base = `/app/${app}/${obj.apiName}`;
   const appHref = `/app/${app}`;
@@ -74,6 +81,7 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
       by: one('by'),
       sum: one('sum'),
       page: page > 1 ? String(page) : undefined,
+      status,
       ...patch,
     };
     for (const [k, v] of Object.entries(merged)) if (v !== undefined && v !== '') p.set(k, String(v));
@@ -82,7 +90,7 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
   };
   const listOpts = {
     scope: (view?.scope as 'all' | 'mine' | 'recent') || 'all',
-    filters: view?.filters || [],
+    filters: [...(view?.filters || []), ...(status ? [{ field: 'status', operator: 'equals' as const, value: status }] : [])],
     search: q,
     sortField,
     sortDir,
@@ -91,6 +99,7 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
   };
   const cols = columnFields(cu, obj, view?.columns?.length ? view.columns : ['name', 'ownerId', 'updatedAt']);
   const formatRules = view?.formatRules || [];
+  const gaps = await sequenceGaps(cu.org.id, obj);
 
   return (
     <div className="space-y-4">
@@ -119,6 +128,11 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
               </Link>
             </div>
           )}
+          {obj.apiName === 'Survey' && (
+            <Link href={`/app/${app}/surveys`} className="btn-secondary">
+              Board & ready-made surveys
+            </Link>
+          )}
           <Link href={`${base}/duplicates`} className="btn-secondary" title={`Find ${obj.pluralLabel.toLowerCase()} that look like duplicates`}>
             <Copy className="h-4 w-4" /> Find duplicates
           </Link>
@@ -128,7 +142,32 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
             </Link>
           )}
         </div>
+        {gaps && (
+          <p role="alert" className="flex w-full items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Gap in the {obj.label.toLowerCase()} number sequence: {gaps.count === 1 ? 'number' : `${gaps.count} numbers`} {gaps.missing.join(', ')}
+              {gaps.count > gaps.missing.length ? '…' : ''} {gaps.count === 1 ? 'is' : 'are'} missing. GST rules expect consecutive numbers: if a numbered document was
+              deleted, record the reason in your books, or cancel documents instead of deleting them.
+            </span>
+          </p>
+        )}
       </div>
+
+      {statusField && statusValues.length > 0 && (
+        <nav aria-label={`Filter by ${statusField.label.toLowerCase()}`} className="flex flex-wrap gap-1.5">
+          {[undefined, ...statusValues].map((s) => (
+            <Link
+              key={s ?? 'all'}
+              href={qs({ status: s, page: undefined })}
+              aria-current={status === s ? 'page' : undefined}
+              className={`rounded-full px-3 py-1 text-xs ${status === s ? 'bg-el text-white' : 'bg-white text-gray-700 ring-1 ring-line hover:bg-gray-50'}`}
+            >
+              {s ?? 'All'}
+            </Link>
+          ))}
+        </nav>
+      )}
 
       {mode === 'board' ? (
         <Board cu={cu} obj={obj} listOpts={listOpts} cols={cols} view={view} formatRules={formatRules} one={one} qs={qs} base={base} appHref={appHref} />
@@ -225,6 +264,14 @@ async function Table({
                 <Link href={`${base}/new`} className="font-medium text-el hover:underline">
                   Create the first one
                 </Link>
+                {obj.apiName === 'Survey' && (
+                  <>
+                    {' '}or{' '}
+                    <Link href={`${base.slice(0, base.lastIndexOf('/'))}/surveys`} className="font-medium text-el hover:underline">
+                      start from a ready-made survey
+                    </Link>
+                  </>
+                )}
               </>
             )}
           </>

@@ -4,7 +4,7 @@ import { ActiveSwitch } from '@/components/ui/status-toggle';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
-import { ChevronDown, ListTodo, Mail, MessageCircle, PencilLine, Plus, Trash2, UserRoundCheck, X } from 'lucide-react';
+import { ChevronDown, ListTodo, Mail, MessageCircle, PencilLine, Plus, ReceiptText, Trash2, UserRoundCheck, X } from 'lucide-react';
 import type { AutomationAction, FilterCondition } from '@/lib/db/schema';
 import { deleteAutomation, saveAutomation, type AutomationInput } from '@/lib/automation/actions';
 import {
@@ -21,7 +21,7 @@ import {
 } from '@/lib/automation/catalog';
 import type { AutomationFormData, SimpleField } from '@/lib/automation/form-data';
 
-const ICONS: Record<ActionType, typeof Mail> = { email: Mail, whatsapp: MessageCircle, updateField: PencilLine, followUp: ListTodo, assignOwner: UserRoundCheck };
+const ICONS: Record<ActionType, typeof Mail> = { email: Mail, whatsapp: MessageCircle, updateField: PencilLine, followUp: ListTodo, assignOwner: UserRoundCheck, draftInvoice: ReceiptText };
 
 type Patch<T> = (p: Partial<T>) => void;
 
@@ -156,7 +156,7 @@ export function AutomationForm({ id, initial, data }: { id: string | null; initi
           <div className={v.actions.length ? 'mt-4' : ''}>
             <div className="mb-2 text-xs font-medium text-muted">{v.actions.length ? 'Add another action' : 'Choose an action'}</div>
             <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
-              {ACTIONS.filter((t) => t.type !== 'followUp' || data.hasFollowUp).map((t) => {
+              {ACTIONS.filter((t) => (t.type !== 'followUp' || data.hasFollowUp) && (t.type !== 'draftInvoice' || data.canDraftInvoice)).map((t) => {
                 const Icon = ICONS[t.type];
                 return (
                   <button key={t.type} type="button" onClick={() => addAction(t.type)} className="rounded-lg border border-dashed border-line p-3 text-left transition hover:border-[var(--el-primary)] hover:bg-el-tint">
@@ -353,6 +353,22 @@ function ActionEditor({ a, data, onChange }: { a: AutomationAction; data: Automa
         <Labeled label="New owner">
           <UserSelect value={a.userId} onChange={(userId) => onChange({ userId })} users={data.users} />
         </Labeled>
+      );
+    case 'draftInvoice':
+      return (
+        <div className="space-y-2 text-sm">
+          <p className="text-muted">
+            {data.objectApi === 'SalesOrder'
+              ? 'An invoice with the order’s lines, addresses and customer. Each order is invoiced once.'
+              : data.objectApi === 'StockMove'
+                ? 'For deliveries: the delivered product and quantity, at the price on its sales order. Each delivery is invoiced once.'
+                : 'The billable hours not invoiced yet, at the timesheet’s or the project’s hourly rate. The timesheets are marked Invoiced.'}
+          </p>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={a.issue} onChange={(e) => onChange({ issue: e.target.checked })} />
+            Issue it straight away (otherwise it stays a draft to check)
+          </label>
+        </div>
       );
   }
 }

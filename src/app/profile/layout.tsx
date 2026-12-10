@@ -24,7 +24,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
     <>
       <header className="bg-slate-950 text-white">
         <div className="flex h-16 items-center justify-between px-6">
-          <Link href="/" className="flex items-center gap-2.5" title="Back to Vinnora CRM">
+          <Link href="/" className="flex items-center gap-2.5" title="Back to Vinnora">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/10 font-bold">V</span>
             <div>
               <div className="text-[11px] uppercase tracking-[0.25em] text-white/50">Vinnora</div>
@@ -37,7 +37,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
       <div className="flex">
         <aside className="sticky top-0 hidden h-[calc(100vh-4rem)] w-64 shrink-0 flex-col border-r border-line bg-white p-3 md:flex">
           <Link href="/" className="mb-3 inline-flex items-center gap-1 px-1 text-sm text-el hover:underline">
-            <ChevronLeft className="h-4 w-4" /> Back to Vinnora CRM
+            <ChevronLeft className="h-4 w-4" /> Back to Vinnora
           </Link>
           <div className="mb-3 flex items-center gap-2.5 rounded-lg bg-gray-50 p-2.5">
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-900 text-sm font-semibold text-white">

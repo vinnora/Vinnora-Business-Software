@@ -1,6 +1,7 @@
 'use server';
 
 import { and, eq, sql } from 'drizzle-orm';
+import { cleanWidgets } from '@/lib/layout-widgets';
 import { revalidatePath } from 'next/cache';
 import { getDb } from '@/lib/db';
 import {
@@ -509,7 +510,7 @@ export async function checkFormula(objectApi: string, formula: string): Promise<
 /* Page layouts                                                        */
 /* ------------------------------------------------------------------ */
 
-function checkLayout(obj: Awaited<ReturnType<typeof loadObject>>, def: LayoutDefinition): LayoutDefinition {
+function checkLayout(obj: Awaited<ReturnType<typeof loadObject>>, def: LayoutDefinition, linkFields: Map<string, string[]> = new Map()): LayoutDefinition {
   const seen = new Set<string>();
   const sections = (def.sections || []).slice(0, 30).map((s, i) => ({
     id: clean(s.id, 40) || `s${i}`,
@@ -523,11 +524,27 @@ function checkLayout(obj: Awaited<ReturnType<typeof loadObject>>, def: LayoutDef
   if (missingRequired.length) throw new SetupError(`Required fields must stay on the layout: ${missingRequired.map((f) => f.label).join(', ')}`);
   return {
     sections,
-    relatedLists: (def.relatedLists || []).slice(0, 30).map((r) => ({ object: clean(r.object, 60), field: clean(r.field, 60), columns: (r.columns || []).slice(0, 6).map((c) => clean(c, 60)) })),
+    // Each related list once (adding one that is already there is ignored).
+    relatedLists: (def.relatedLists || [])
+      .slice(0, 30)
+      .map((r) => ({ object: clean(r.object, 60), field: clean(r.field, 60), columns: [...new Set((r.columns || []).slice(0, 6).map((c) => clean(c, 60)))] }))
+      .filter((r, i, all) => all.findIndex((x) => x.object === r.object && x.field === r.field) === i),
     highlights: (def.highlights || []).filter((h) => obj.byApi[h]).slice(0, 6),
     readOnly: (def.readOnly || []).filter((h) => obj.byApi[h] && !obj.byApi[h].required),
     required: (def.required || []).filter((h) => obj.byApi[h]),
+    widgets: cleanWidgets(def.widgets, linkFields),
   };
+}
+
+/** Link fields of an object with the fields of the records they point to, for linked-record widgets. */
+async function linkFieldsOf(orgId: string, obj: Awaited<ReturnType<typeof loadObject>>) {
+  const out = new Map<string, string[]>();
+  for (const f of obj.fields) {
+    if ((f.type !== 'lookup' && f.type !== 'masterdetail') || !f.settings.referenceTo) continue;
+    const target = await describeObject(orgId, f.settings.referenceTo);
+    if (target) out.set(f.apiName, target.fields.map((x) => x.apiName));
+  }
+  return out;
 }
 
 /** Save the object's one page layout (creating it if the object has none). Changed in place on the record page. */
@@ -535,7 +552,7 @@ export async function saveObjectLayout(objectApi: string, def: LayoutDefinition)
   return run(async () => {
     const cu = await requireCustomize();
     const obj = await loadObject(cu.org.id, objectApi);
-    const layout = checkLayout(obj, def);
+    const layout = checkLayout(obj, def, await linkFieldsOf(cu.org.id, obj));
     const db = await getDb();
     const [row] = await db
       .update(pageLayouts)

@@ -13,7 +13,8 @@ const TIMEOUT_MS = 10_000;
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export async function sendEmail(m: { fromName: string; replyTo?: string | null; to: string[]; subject: string; text: string }): Promise<Outcome> {
+/** `fromAddress`: a sending address the caller has checked is the workspace's own (else EMAIL_FROM). */
+export async function sendEmail(m: { fromName: string; fromAddress?: string; replyTo?: string | null; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string }): Promise<Outcome> {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM;
   if (!key || !from) return { status: 'skipped', message: `Email is not set up on this server yet. Would have sent “${m.subject}” to ${m.to.join(', ')}.` };
@@ -21,8 +22,10 @@ export async function sendEmail(m: { fromName: string; replyTo?: string | null; 
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      from: `${m.fromName.replace(/["<>]/g, '')} <${from}>`,
+      from: `${m.fromName.replace(/["<>\r\n]/g, '')} <${m.fromAddress || from}>`,
       to: m.to,
+      cc: m.cc?.length ? m.cc : undefined,
+      bcc: m.bcc?.length ? m.bcc : undefined,
       reply_to: m.replyTo || undefined,
       subject: m.subject,
       text: m.text,
