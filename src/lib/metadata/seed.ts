@@ -1,15 +1,17 @@
 /** Creates a new workspace's standard metadata: profiles, apps, objects, fields, layouts, list views. */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DB } from '@/lib/db';
 import { apps, fields, layoutAssignments, listViews, objects, pageLayouts, profiles, type FieldPermission, type LayoutDefinition, type ObjectPermission } from '@/lib/db/schema';
 import { EMPLOYEE_PRIVATE_FIELDS, FIELD_ADDITIONS, HR_PRIVATE_OBJECTS } from './app-objects';
 import { FORMULA_UPDATES, PICKLIST_ADDITIONS } from './finance-objects';
+import { FLEET_PICKLIST_REMOVALS } from './fleet-objects';
 import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS } from './sales-objects';
 import { SERVICE_OPTIONAL_FIELDS } from './service-objects';
 import { INDUSTRY_PACKS, type IndustryPack } from './industry-objects';
 import {
   CRM_APP,
   FINANCE_OBJECT_NAMES,
+  FLEET_OBJECT_NAMES,
   MARKETING_OBJECT_NAMES,
   OPERATIONS_OBJECT_NAMES,
   PEOPLE_OBJECT_NAMES,
@@ -55,6 +57,8 @@ const ALL_APPS = STANDARD_APPS.map((a) => a.apiName);
 /** What every employee does for themselves: claim expenses, log hours, ask for leave. */
 const SELF_SERVICE = ['ExpenseClaim', 'Expense', 'Timesheet', 'LeaveRequest'];
 const CRM_OBJECTS = [...SHARED_OBJECTS, ...SALES_OBJECTS, ...SERVICE_OBJECTS];
+/** Vehicle objects that were part of People before Fleet became an app of its own. */
+const FLEET_MOVED = ['Vehicle', 'VehicleLog', 'FleetContract'];
 
 /** Read everything except HR-private records; create and edit `crud`; administer `full`. */
 function access(crud: string[], full: string[] = []): Record<string, ObjectPermission> {
@@ -87,8 +91,8 @@ function standardProfiles(): StdProfile[] {
     },
     {
       name: 'Standard User',
-      description: 'Works with customer, sales, service, marketing and operations records; claims expenses, logs time and applies for leave. No Settings access.',
-      objectPermissions: access([...CRM_OBJECTS, ...MARKETING_OBJECT_NAMES, ...OPERATIONS_OBJECT_NAMES]),
+      description: 'Works with customer, sales, service, marketing, operations and fleet records; claims expenses, logs time and applies for leave. No Settings access.',
+      objectPermissions: access([...CRM_OBJECTS, ...MARKETING_OBJECT_NAMES, ...OPERATIONS_OBJECT_NAMES, ...FLEET_OBJECT_NAMES]),
       fieldPermissions: HIDE_EMPLOYEE_PRIVATE,
       systemPermissions: { exportReports: true },
       appAccess: ALL_APPS,
@@ -135,10 +139,18 @@ function standardProfiles(): StdProfile[] {
     },
     {
       name: 'HR Manager',
-      description: 'People: employees, leave approvals, payroll, recruitment, appraisals and fleet, including salary details.',
-      objectPermissions: { ...access([], PEOPLE_OBJECT_NAMES), ...permsFor(['Shift', 'Timesheet', 'ExpenseClaim', 'Expense'], FULL) },
+      description: 'People: employees, leave approvals, payroll, recruitment, appraisals and company vehicles, including salary details.',
+      objectPermissions: { ...access([], PEOPLE_OBJECT_NAMES), ...permsFor(['Shift', 'Timesheet', 'ExpenseClaim', 'Expense', ...FLEET_MOVED], FULL) },
       fieldPermissions: {},
       systemPermissions: { exportReports: true, importData: true, viewEncryptedData: true },
+      appAccess: ALL_APPS,
+    },
+    {
+      name: 'Fleet Manager',
+      description: 'Fleet: vehicles, routes, crew, trips, fuel and expenses, services, tyres, workshop job cards and renewals, plus drivers, vendors and customers.',
+      objectPermissions: access(['Employee', 'Vendor', 'Customer'], FLEET_OBJECT_NAMES),
+      fieldPermissions: HIDE_EMPLOYEE_PRIVATE,
+      systemPermissions: { exportReports: true, importData: true },
       appAccess: ALL_APPS,
     },
     {
@@ -372,7 +384,7 @@ const NEW_CRM_TABS = ['ChatConversation', 'Appointment', 'Project', 'Timesheet']
 /** Most tabs an app can have. */
 export const MAX_TABS = 32;
 /** Tabs added to standard apps after they were first installed: pages, and existing objects that became tabs later (Expense in People). */
-const NEW_PAGE_TABS = ['statements', 'scan', 'expenses', 'Expense', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'myspace', 'hr', 'timeoff', 'payroll', 'mailings', 'audience', 'social', 'whatsapp'];
+const NEW_PAGE_TABS = ['fleet', 'statements', 'scan', 'expenses', 'Expense', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'myspace', 'hr', 'timeoff', 'payroll', 'mailings', 'audience', 'social', 'whatsapp'];
 
 /**
  * Brings an existing workspace up to the standard set of apps: the objects, fields and apps it does
@@ -426,6 +438,17 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
   const profs = await db.select().from(profiles).where(eq(profiles.orgId, orgId));
 
   if (missing.length) await installObjects(db, orgId, missing, profs.map((p) => p.id), STANDARD_OBJECTS);
+
+  // Vehicles, their logs and contracts were People objects: they belong to Fleet now, and so do their tabs.
+  if (missingApps.some((a) => a.apiName === 'fleet')) {
+    await db.update(objects).set({ element: 'trail' }).where(and(eq(objects.orgId, orgId), inArray(objects.apiName, FLEET_MOVED), eq(objects.element, 'horizon')));
+    const people = appRows.find((a) => a.apiName === 'people');
+    const nav = people?.navItems.filter((k) => !FLEET_MOVED.includes(k));
+    if (people && nav && nav.length !== people.navItems.length) {
+      await db.update(apps).set({ navItems: nav }).where(eq(apps.id, people.id));
+      people.navItems = nav;
+    }
+  }
 
   // Fields other apps add to objects the workspace already had (Ticket → Support Team…).
   for (const [api, extra] of Object.entries(FIELD_ADDITIONS)) {
@@ -518,6 +541,17 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
     const add = u.values.filter((v) => !have.some((x) => x.value === v));
     if (f && f.type === 'picklist' && add.length) {
       await db.update(fields).set({ settings: { ...f.settings, values: [...have, ...add.map((v) => ({ value: v, label: v }))] } }).where(eq(fields.id, f.id));
+    }
+  }
+
+  // Dropdown values that are no longer standard (and with them, their steps on the record's path).
+  for (const u of FLEET_PICKLIST_REMOVALS) {
+    const id = objId.get(u.object);
+    if (!id) continue;
+    const [f] = await db.select().from(fields).where(and(eq(fields.objectId, id), eq(fields.apiName, u.field)));
+    const have = f?.settings.values ?? [];
+    if (f && f.type === 'picklist' && have.some((x) => u.values.includes(x.value))) {
+      await db.update(fields).set({ settings: { ...f.settings, values: have.filter((x) => !u.values.includes(x.value)) } }).where(eq(fields.id, f.id));
     }
   }
 

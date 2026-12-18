@@ -408,7 +408,7 @@ export async function handOverVehicle(appHref: string, vehicleId: string, input?
   const odometer = input?.odometer;
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(vehicleId) || !objectAccess(cu, 'Vehicle').edit) return bad('You can’t change vehicles');
-  const { handOver } = await import('./fleet');
+  const { handOver } = await import('@/lib/fleet/core');
   return run(() => handOver(cu, vehicleId, { odometer: num(odometer) }), appHref);
 }
 

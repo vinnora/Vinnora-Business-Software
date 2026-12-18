@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/current';
 import { cleanFileName, MAX_FILE_BYTES } from '@/lib/data/collab';
+import { cleanFileLabel } from '@/lib/data/file-labels';
 import { getRecord, RecordError } from '@/lib/data/records';
 import { getDb } from '@/lib/db';
 import { recordFiles } from '@/lib/db/schema';
 
-/** POST multipart: object, recordId, file (one or more). Needs edit access to the record. */
+/** POST multipart: object, recordId, file (one or more) and, for objects with named documents, label. Needs edit access to the record. */
 export async function POST(req: NextRequest) {
   const cu = await getCurrentUser();
   if (!cu) return NextResponse.json({ error: 'Please sign in' }, { status: 401 });
@@ -33,6 +34,7 @@ export async function POST(req: NextRequest) {
         objectId: obj.id,
         recordId,
         fileName: cleanFileName(f.name),
+        label: cleanFileLabel(obj.apiName, form.get('label')),
         contentType: (f.type || 'application/octet-stream').slice(0, 100),
         size: f.size,
         content: Buffer.from(await f.arrayBuffer()),

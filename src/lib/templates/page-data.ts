@@ -1,4 +1,5 @@
 /** Data the object Templates and Page Layouts settings pages share. Server-only. */
+import { subscribedApps } from '@/lib/pricing';
 import { canOpenApp, type CurrentUser } from '@/lib/auth/current';
 import { homeAppFor, objectInApp } from '@/lib/app-scope';
 import type { orgs } from '@/lib/db/schema';
@@ -13,8 +14,9 @@ type CU = NonNullable<CurrentUser>;
 export async function recordApp(cu: CU, obj: ObjectDef, preferred: string | null): Promise<string | null> {
   const apps = (await listApps(cu.org.id)).filter((a) => canOpenApp(cu, a.apiName));
   const pref = apps.find((a) => a.apiName === preferred);
-  if (pref && objectInApp(pref, obj)) return pref.apiName;
-  return homeAppFor(apps, obj)?.apiName ?? null;
+  const plan = subscribedApps(cu.org.subscription);
+  if (pref && objectInApp(pref, obj, plan)) return pref.apiName;
+  return homeAppFor(apps, obj, plan)?.apiName ?? null;
 }
 
 export function companyDetails(org: typeof orgs.$inferSelect): CompanyDetails {

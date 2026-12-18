@@ -1,6 +1,7 @@
 'use server';
 
 import bcrypt from 'bcryptjs';
+import { subscribedApps } from '@/lib/pricing';
 import { objectInApp, PAGE_LABELS, pageInApp } from '@/lib/app-scope';
 import { passwordProblem } from '@/lib/auth/sharing';
 import { and, eq, ne, sql } from 'drizzle-orm';
@@ -180,7 +181,7 @@ export async function saveApp(apiName: string, input: AppInput): Promise<Result>
   if (!app) return fail('App not found');
   const objs = new Map((await db.select({ apiName: objects.apiName, element: objects.element, isCustom: objects.isCustom }).from(objects).where(eq(objects.orgId, cu.org.id))).map((o) => [o.apiName, o]));
   // Only tabs that belong in this app (see app-scope); tabs it already had are kept.
-  const fits = (k: string) => (k in PAGE_LABELS ? pageInApp(app, k) : objs.has(k) && objectInApp(app, objs.get(k)!));
+  const fits = (k: string) => (k in PAGE_LABELS ? pageInApp(app, k, subscribedApps(cu.org.subscription)) : objs.has(k) && objectInApp(app, objs.get(k)!, subscribedApps(cu.org.subscription)));
   const navItems = [...new Set((input.navItems || []).filter(fits))].slice(0, MAX_TABS);
   if (!navItems.length) return fail('Add at least one tab');
   const [row] = await db

@@ -1,5 +1,5 @@
 /**
- * Vinnora pricing: a company picks the apps it needs (CRM, Finance, Operations, Marketing, People)
+ * Vinnora pricing: a company picks the apps it needs (CRM, Finance, Operations, Marketing, People, Fleet)
  * and a team size. Prices are per company, not per user, so a team can add its field reps and juniors
  * without the bill growing with every login. Apps bought together get a combo discount; paying yearly
  * costs less a month. Client-safe: the pricing page, sign-up, the Plan page and the server-side limit
@@ -12,6 +12,8 @@ import { APP_CATALOG, APP_KEYS, isAppKey, type AppKey } from './app-catalog';
 export const PRODUCT_NAME = 'Vinnora';
 export const GST_RATE = 0.18;
 export const UPGRADE_URL = 'https://vinnora.com/pricing';
+/** Where people write for a suggestion or a demo. */
+export const CONTACT_EMAIL = 'contact@vinnora.com';
 
 export type PlanKey = 'starter' | 'growth' | 'scale';
 export const PLAN_KEYS: PlanKey[] = ['starter', 'growth', 'scale'];
@@ -80,6 +82,7 @@ export const APP_PRICES: Record<AppKey, Record<Exclude<PlanKey, 'starter'>, Rate
   operations: { growth: { monthly: 999, yearly: 749 }, scale: { monthly: 1999, yearly: 1599 } },
   marketing: { growth: { monthly: 599, yearly: 449 }, scale: { monthly: 1299, yearly: 999 } },
   people: { growth: { monthly: 499, yearly: 349 }, scale: { monthly: 1099, yearly: 849 } },
+  fleet: { growth: { monthly: 599, yearly: 449 }, scale: { monthly: 1299, yearly: 999 } },
 };
 
 export function appRate(app: AppKey, plan: PlanKey): Rate {
@@ -94,13 +97,18 @@ export interface Combo {
   /** Off the combined price of the combo's apps. */
   discount: number;
   pitch: string;
+  /** Offered as a ready-made bundle at sign-up. */
+  featured?: boolean;
 }
 
 export const COMBOS: Combo[] = [
   { key: 'make', name: 'Make & Account', apps: ['operations', 'finance'], discount: 0.2, pitch: 'Manufacturers: production and stock with the books and GST invoices that follow.' },
   { key: 'sell', name: 'Sell & Bill', apps: ['crm', 'finance'], discount: 0.15, pitch: 'From enquiry to invoice to payment, in one place.' },
   { key: 'grow', name: 'Find & Win', apps: ['marketing', 'crm'], discount: 0.15, pitch: 'Campaigns that feed enquiries straight to your sales team.' },
-  { key: 'suite', name: 'Complete Suite', apps: [...APP_KEYS], discount: 0.3, pitch: 'Every app, the whole business on one system.' },
+  { key: 'fleet-books', name: 'Fleet + Finance', apps: ['fleet', 'finance'], discount: 0.15, pitch: 'Transporters and bus operators: every vehicle\'s trips and costs, with invoices, vendor bills and the books.', featured: true },
+  { key: 'make-move', name: 'Manufacturing + Inventory + Fleet', apps: ['operations', 'fleet'], discount: 0.15, pitch: 'Plants that deliver with their own lorries: production and stock in Operations, the vehicles in Fleet.', featured: true },
+  { key: 'crm', name: 'CRM (Sales & Service)', apps: ['crm'], discount: 0, pitch: 'Enquiries, quotations, orders and the service after the sale.', featured: true },
+  { key: 'suite', name: 'All Apps', apps: [...APP_KEYS], discount: 0.3, pitch: 'Not sure which? Take the whole pack: every app, the whole business on one system.', featured: true },
 ];
 
 export interface Selection {

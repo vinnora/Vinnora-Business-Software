@@ -1,7 +1,7 @@
 /**
  * The daily people run, once a day per workspace from any app: accrual plans brought up to date,
  * contracts started or ended, a to-do before a contract ends, people past their last working day
- * marked as left, and fleet contracts. Server-only.
+ * marked as left. Server-only.
  */
 import { adminContext, isoDay, rawRecords, str, type CU } from '@/lib/finance/system';
 import { dateFromToday } from '@/lib/india';
@@ -33,8 +33,6 @@ export async function hrDaily(cu: CU, today = isoDay()) {
     const last = str(e.data.lastWorkingDay);
     if (last && last < today && ['Active', 'On Probation', 'On Notice'].includes(str(e.data.status))) await hrSave(cu, 'Employee', e.id, { status: 'Resigned' });
   }
-  const { fleetDaily } = await import('./fleet');
-  await fleetDaily(cu, today);
 }
 
 export async function runHrDailyIfDue(orgId: string, timeZone: string) {

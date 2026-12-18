@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { str } from '@/lib/finance/system';
-import { fleetCosts } from '@/lib/hr/fleet';
+import { fleetCosts } from '@/lib/fleet/core';
 
 const cell = (v: unknown) => {
   const s = String(v ?? '');

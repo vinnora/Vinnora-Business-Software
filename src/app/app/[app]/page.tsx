@@ -1,9 +1,15 @@
 import Link from 'next/link';
-import { Suspense } from 'react';
-import { AlertTriangle, ArrowRight, Box, CalendarClock, CheckCircle2, Clock, Download, FileSpreadsheet, Flame, PhoneCall, Plus, Send, TrendingUp, Users } from 'lucide-react';
+import { Fragment, isValidElement, Suspense } from 'react';
+import { AlertTriangle, ArrowRight, Box, CalendarClock, CheckCircle2, Clock, Download, FileSpreadsheet, Flame, PhoneCall, Plus, Send, SlidersHorizontal, TrendingUp, Users } from 'lucide-react';
 import { HomeTrendCard } from '@/components/home/home-trend';
+import { PeriodFilter } from '@/components/home/period-filter';
+import { HealthCards, ToneMetric, TONES } from '@/components/home/home-colour';
+import { HomeCustomizer } from '@/components/home/home-customizer';
+import { objectInApp } from '@/lib/app-scope';
+import type { HomeLayout } from '@/lib/db/schema';
+import { subscribedApps } from '@/lib/pricing';
 import { Pangolin } from '@/components/mascot/pangolin-mood';
-import { appHome, crmExtras, salesTrend, type HomeList } from '@/lib/home/app-home';
+import { appHome, crmExtras, salesTrend, type HomeList, type HomeTone } from '@/lib/home/app-home';
 import { ObjectIcon } from '@/components/icons';
 import { requireUser } from '@/lib/auth/current';
 import { homeData, type HomeItem } from '@/lib/crm/home';
@@ -50,13 +56,30 @@ function greeting(timeZone: string) {
 }
 
 function Metric({ href, label, value, sub, alert }: { href: string; label: string; value: string; sub?: string; alert?: boolean }) {
-  return (
-    <Link href={href} className="card group flex flex-col p-4 transition hover:shadow-md">
-      <span className="text-xs font-medium text-muted">{label}</span>
-      <span className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</span>
-      {sub && <span className={`mt-0.5 text-xs ${alert ? 'font-medium text-red-600' : 'text-muted'}`}>{sub}</span>}
-    </Link>
-  );
+  // Coloured the same way on every home: red needs attention, green is money, blue is information.
+  return <ToneMetric m={{ key: label, href, label, value, sub, alert, tone: alert ? 'red' : value.startsWith('₹') ? 'green' : 'blue' }} />;
+}
+
+/** One component of the dashboard, for arranging: "m:…" a number tile, "l:…" a list, "x:…" one the user added. */
+interface Piece {
+  key: string;
+  label: string;
+  node: React.ReactNode;
+}
+const labelOf = (el: React.ReactElement) => {
+  const p = el.props as { label?: string; title?: string; m?: { label: string }; list?: { title: string } };
+  return p.label ?? p.m?.label ?? p.list?.title ?? p.title ?? String(el.key);
+};
+const pieces = (prefix: string, nodes: React.ReactNode[]): Piece[] => nodes.flat().filter(isValidElement).map((el) => ({ key: `${prefix}:${el.key}`, label: labelOf(el), node: el }));
+/** The user's order first, then anything new in its standard place. `all` keeps the hidden ones (for the customiser). */
+function arrange(list: Piece[], layout: HomeLayout | undefined, all = false): Piece[] {
+  if (!layout) return list;
+  const at = (k: string) => (layout.order.indexOf(k) < 0 ? 1e6 : layout.order.indexOf(k));
+  return list
+    .map((p, i) => ({ p, i }))
+    .filter(({ p }) => all || !layout.hidden.includes(p.key))
+    .sort((a, b) => at(a.p.key) - at(b.p.key) || a.i - b.i)
+    .map(({ p }) => p);
 }
 
 function Panel({ title, icon: Icon, href, empty, children }: { title: string; icon: typeof Flame; href?: string; empty: string; children: React.ReactNode[] }) {
@@ -76,15 +99,16 @@ function Panel({ title, icon: Icon, href, empty, children }: { title: string; ic
   );
 }
 
-function Row({ href, item, right }: { href: string; item: HomeItem; right?: string }) {
+function Row({ href, item, right, tone }: { href: string; item: HomeItem; right?: string; tone?: HomeTone }) {
   return (
     <li>
       <Link href={href} className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
+        {tone && <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${TONES[tone].solid}`} aria-hidden />}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{item.name || '(no name)'}</span>
           {item.detail && <span className="block truncate text-xs text-muted">{item.detail}</span>}
         </span>
-        {right && <span className={`shrink-0 text-xs tabular-nums ${item.tone === 'late' ? 'font-medium text-red-600' : 'text-muted'}`}>{right}</span>}
+        {right && <span className={`shrink-0 text-xs tabular-nums ${tone ? `rounded-full px-2 py-0.5 font-medium ${TONES[tone].pill}` : item.tone === 'late' ? 'font-medium text-red-600' : 'text-muted'}`}>{right}</span>}
       </Link>
     </li>
   );
@@ -97,7 +121,7 @@ function ListPanel({ list }: { list: HomeList }) {
   return (
     <Panel title={title} icon={LIST_ICONS[list.icon]} href={list.href} empty={list.empty}>
       {list.rows.map((r) => (
-        <Row key={r.id} href={r.href} item={{ id: r.id, object: '', name: r.name, detail: r.detail ?? '', ...(r.late ? { tone: 'late' as const } : {}) }} right={r.right} />
+        <Row key={r.id} href={r.href} item={{ id: r.id, object: '', name: r.name, detail: r.detail ?? '', ...(r.late ? { tone: 'late' as const } : {}) }} right={r.right} tone={r.tone ?? (r.late ? 'red' : undefined)} />
       ))}
     </Panel>
   );
@@ -116,8 +140,9 @@ function FollowUpRow({ base, r, tz }: { base: string; r: Reminder; tz: string | 
   );
 }
 
-async function Home({ params }: PageProps<'/app/[app]'>) {
+async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
   const { app: appName } = await params;
+  const sp = await searchParams;
   const cu = await requireUser();
   const app = await getApp(cu.org.id, appName);
   if (!app) return null;
@@ -125,7 +150,7 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
   const inApp = (k: string) => app.navItems.includes(k);
   const objs = new Map((await listObjects(cu.org.id)).map((o) => [o.apiName, o]));
   // The sales & service numbers only for apps that show those objects; every app gets its own record tiles.
-  const own = await appHome(cu, app.apiName, base);
+  const own = await appHome(cu, app.apiName, base, { period: sp.period, from: sp.from, to: sp.to });
   const d = !own && DASHBOARD_OBJECTS.some(inApp) ? await homeData(cu) : null;
   const trend = own ? own.trend : app.apiName === CRM_APP && objectAccess(cu, 'Deal').read ? await salesTrend(cu) : null;
   const reminders = !d && objectAccess(cu, 'FollowUp').read ? await dueReminders(cu, 6) : null;
@@ -161,10 +186,107 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       />
     ),
   ].filter(Boolean);
-  for (const m of [...(extras?.metrics ?? []), ...(own?.metrics ?? [])]) metrics.push(<Metric key={m.key} href={m.href} label={m.label} value={m.value} sub={m.sub} alert={m.alert} />);
+  for (const m of [...(extras?.metrics ?? []), ...(own?.metrics ?? [])]) metrics.push(m.tone ? <ToneMetric key={m.key} m={m} /> : <Metric key={m.key} href={m.href} label={m.label} value={m.value} sub={m.sub} alert={m.alert} />);
 
   const quickKeys = STANDARD_APPS.find((a) => a.apiName === app.apiName)?.quickCreate ?? app.navItems.filter((k) => !PAGE_TABS.has(k)).slice(0, 4);
   const quick = quickKeys.filter((k) => inApp(k) && objs.has(k) && objectAccess(cu, k).create);
+
+  // The person's own arrangement of this dashboard: order, what is hidden, and components they added for other objects.
+  const layout = cu.user.preferences?.home?.[app.apiName];
+  const plan = subscribedApps(cu.org.subscription);
+  const usable = (api: string) => objs.has(api) && objectAccess(cu, api).read && objectInApp(app, objs.get(api)!, plan);
+  const added = (layout?.extra ?? []).filter((x) => usable(x.object));
+  const addedTiles = await Promise.all(added.filter((x) => x.kind === 'count').map(async (x) => ({ x, obj: objs.get(x.object)!, count: await countOf(cu, x.object) })));
+  const addedLists = await Promise.all(
+    added
+      .filter((x) => x.kind === 'recent')
+      .map(async (x) => ({ x, obj: objs.get(x.object)!, rows: await listRecords(cu, x.object, { pageSize: 6, sortField: 'updatedAt', sortDir: 'desc' }).then((r) => r.records, () => []) })),
+  );
+  const tilePieces: Piece[] = [
+    ...pieces('m', metrics),
+    ...addedTiles.map(({ x, obj, count }) => ({
+      key: `x:${x.id}`,
+      label: `${obj.pluralLabel}: number of records`,
+      node: <ToneMetric m={{ key: x.id, href: `${base}/${obj.apiName}`, label: obj.pluralLabel, value: count === null ? '—' : count.toLocaleString('en-IN'), sub: 'records', tone: 'blue' }} />,
+    })),
+  ];
+  const listNodes: React.ReactNode[] = [
+    own?.lists.map((l) => <ListPanel key={l.key} list={l} />),
+    d?.followUps && (
+      <Panel key="p1" title={`Calls & tasks due today${d.followUps.today.total > d.followUps.today.items.length ? ` (${d.followUps.today.total})` : ''}`} icon={PhoneCall} href={`${base}/FollowUp`} empty="Nothing due today.">
+        {d.followUps.today.items.map((r) => (
+          <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
+        ))}
+      </Panel>
+    ),
+    d?.followUps && (
+      <Panel key="p2" title={`Overdue follow-ups${d.followUps.overdue.total ? ` (${d.followUps.overdue.total})` : ''}`} icon={Clock} href={`${base}/FollowUp`} empty="Nothing overdue. Well done!">
+        {d.followUps.overdue.items.map((r) => (
+          <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
+        ))}
+      </Panel>
+    ),
+    reminders && (
+      <Panel key="p3" title={`My follow-ups due${reminders.total > reminders.items.length ? ` (${reminders.total})` : ''}`} icon={PhoneCall} href={inApp('FollowUp') ? `${base}/FollowUp` : undefined} empty="Nothing due. Well done!">
+        {reminders.items.map((r) => (
+          <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
+        ))}
+      </Panel>
+    ),
+    inApp('Enquiry') && d?.enquiries && (
+      <Panel key="p4" title="Hot enquiries" icon={Flame} href={`${base}/Enquiry`} empty="No hot enquiries waiting.">
+        {d.hotEnquiries.map((e) => (
+          <Row key={e.id} href={`${base}/Enquiry/${e.id}`} item={e} />
+        ))}
+      </Panel>
+    ),
+    inApp('Deal') && d?.deals && (
+      <Panel key="p5" title="Deals closing this month" icon={ArrowRight} href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} empty="No deals due to close this month.">
+        {d.closingDeals.map((x) => (
+          <Row key={x.id} href={`${base}/Deal/${x.id}`} item={x} right={`${formatINRShort(x.amount ?? 0)} · ${x.tone === 'late' ? 'was due ' : ''}${formatDateIN(x.when)}`} />
+        ))}
+      </Panel>
+    ),
+    inApp('Ticket') && d?.tickets && (
+      <Panel key="p6" title="Tickets needing attention" icon={AlertTriangle} href={`${base}/Ticket`} empty="No urgent tickets.">
+        {d.urgentTickets.map((t) => (
+          <Row key={t.id} href={`${base}/Ticket/${t.id}`} item={t} />
+        ))}
+      </Panel>
+    ),
+    extras?.lists.map((l) => <ListPanel key={l.key} list={l} />),
+    d && objectAccess(cu, 'Meeting').read && (
+      <Panel key="p7" title="My meetings this week" icon={CalendarClock} href={objs.has('Meeting') && inApp('Meeting') ? `${base}/Meeting` : undefined} empty="No meetings in the next 7 days.">
+        {d.meetings.map((m) => (
+          <Row key={m.id} href={`${base}/Meeting/${m.id}`} item={m} right={formatDateTimeIN(m.when)} />
+        ))}
+      </Panel>
+    ),
+  ];
+  const listPieces: Piece[] = [
+    ...pieces('l', listNodes),
+    ...addedLists.map(({ x, obj, rows }) => ({
+      key: `x:${x.id}`,
+      label: `${obj.pluralLabel}: latest records`,
+      node: (
+        <Panel title={`Latest ${obj.pluralLabel.toLowerCase()}`} icon={Box} href={`${base}/${obj.apiName}`} empty={`No ${obj.pluralLabel.toLowerCase()} yet.`}>
+          {rows.map((r) => (
+            <Row key={r.id} href={`${base}/${obj.apiName}/${r.id}`} item={{ id: r.id, object: obj.apiName, name: String(r.values.name ?? ''), detail: '' }} right={formatDateIN(String(r.values.updatedAt ?? '').slice(0, 10))} />
+          ))}
+        </Panel>
+      ),
+    })),
+  ];
+  const shown = (key: string) => !layout?.hidden.includes(key);
+  const customizing = sp.customize !== undefined;
+  const customItems = customizing
+    ? [
+        ...(own?.health ? [{ key: 'health', label: 'Status bars', group: 'Sections' as const, hidden: !shown('health') }] : []),
+        ...(trend ? [{ key: 'trend', label: trend.title, group: 'Sections' as const, hidden: !shown('trend') }] : []),
+        ...arrange(tilePieces, layout, true).map((p) => ({ key: p.key, label: p.label, group: 'Number tiles' as const, hidden: !shown(p.key), extra: p.key.startsWith('x:') })),
+        ...arrange(listPieces, layout, true).map((p) => ({ key: p.key, label: p.label, group: 'Lists' as const, hidden: !shown(p.key), extra: p.key.startsWith('x:') })),
+      ]
+    : [];
 
   return (
     <div className="space-y-5">
@@ -175,7 +297,9 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
           </h1>
           <p className="text-sm text-muted">{d ? `${formatDateIN(d.today)} · here is what needs you today.` : own ? own.summary : app.description}</p>
         </div>
-        {quick.length > 0 && (
+        {own?.period ? (
+          <PeriodFilter key={`${own.period.key}-${own.period.from}-${own.period.to}`} period={own.period.key} from={own.period.from} to={own.period.to} />
+        ) : quick.length > 0 && (
           <div className="ml-auto flex flex-wrap gap-2">
             {quick.map((k) => (
               <Link key={k} href={`${base}/${k}/new`} className="btn-secondary !py-1.5">
@@ -184,11 +308,34 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
             ))}
           </div>
         )}
+        {!customizing && (
+          <Link href={`${base}?customize=1`} className={`btn-ghost !p-2 ${own?.period || quick.length ? '' : 'ml-auto'}`} title="Customise this dashboard" aria-label="Customise this dashboard">
+            <SlidersHorizontal className="h-4 w-4" />
+          </Link>
+        )}
       </div>
 
-      {metrics.length > 0 && <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">{metrics}</div>}
+      {customizing && (
+        <HomeCustomizer
+          app={app.apiName}
+          home={base}
+          items={customItems}
+          extras={layout?.extra ?? []}
+          objects={[...objs.values()].filter((o) => usable(o.apiName)).map((o) => ({ apiName: o.apiName, label: o.pluralLabel })).sort((a, b) => a.label.localeCompare(b.label))}
+        />
+      )}
 
-      {trend && <HomeTrendCard trend={trend} />}
+      {own?.health && shown('health') && <HealthCards health={own.health} />}
+
+      {tilePieces.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          {arrange(tilePieces, layout).map((p) => (
+            <Fragment key={p.key}>{p.node}</Fragment>
+          ))}
+        </div>
+      )}
+
+      {trend && shown('trend') && <HomeTrendCard trend={trend} />}
 
       {inApp('inventory') && objectAccess(cu, 'StockMove').read && (
         <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Inventory reports">
@@ -281,57 +428,9 @@ async function Home({ params }: PageProps<'/app/[app]'>) {
       )}
 
       <div className="grid gap-4 lg:grid-cols-3">
-        {own?.lists.map((l) => <ListPanel key={l.key} list={l} />)}
-        {d?.followUps && (
-          <Panel title={`Calls & tasks due today${d.followUps.today.total > d.followUps.today.items.length ? ` (${d.followUps.today.total})` : ''}`} icon={PhoneCall} href={`${base}/FollowUp`} empty="Nothing due today.">
-            {d.followUps.today.items.map((r) => (
-              <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
-            ))}
-          </Panel>
-        )}
-        {d?.followUps && (
-          <Panel title={`Overdue follow-ups${d.followUps.overdue.total ? ` (${d.followUps.overdue.total})` : ''}`} icon={Clock} href={`${base}/FollowUp`} empty="Nothing overdue. Well done!">
-            {d.followUps.overdue.items.map((r) => (
-              <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
-            ))}
-          </Panel>
-        )}
-        {reminders && (
-          <Panel title={`My follow-ups due${reminders.total > reminders.items.length ? ` (${reminders.total})` : ''}`} icon={PhoneCall} href={inApp('FollowUp') ? `${base}/FollowUp` : undefined} empty="Nothing due. Well done!">
-            {reminders.items.map((r) => (
-              <FollowUpRow key={r.id} base={base} r={r} tz={cu.org.timezone} />
-            ))}
-          </Panel>
-        )}
-        {inApp('Enquiry') && d?.enquiries && (
-          <Panel title="Hot enquiries" icon={Flame} href={`${base}/Enquiry`} empty="No hot enquiries waiting.">
-            {d.hotEnquiries.map((e) => (
-              <Row key={e.id} href={`${base}/Enquiry/${e.id}`} item={e} />
-            ))}
-          </Panel>
-        )}
-        {inApp('Deal') && d?.deals && (
-          <Panel title="Deals closing this month" icon={ArrowRight} href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} empty="No deals due to close this month.">
-            {d.closingDeals.map((x) => (
-              <Row key={x.id} href={`${base}/Deal/${x.id}`} item={x} right={`${formatINRShort(x.amount ?? 0)} · ${x.tone === 'late' ? 'was due ' : ''}${formatDateIN(x.when)}`} />
-            ))}
-          </Panel>
-        )}
-        {inApp('Ticket') && d?.tickets && (
-          <Panel title="Tickets needing attention" icon={AlertTriangle} href={`${base}/Ticket`} empty="No urgent tickets.">
-            {d.urgentTickets.map((t) => (
-              <Row key={t.id} href={`${base}/Ticket/${t.id}`} item={t} />
-            ))}
-          </Panel>
-        )}
-        {extras?.lists.map((l) => <ListPanel key={l.key} list={l} />)}
-        {d && objectAccess(cu, 'Meeting').read && (
-          <Panel title="My meetings this week" icon={CalendarClock} href={objs.has('Meeting') && inApp('Meeting') ? `${base}/Meeting` : undefined} empty="No meetings in the next 7 days.">
-            {d.meetings.map((m) => (
-              <Row key={m.id} href={`${base}/Meeting/${m.id}`} item={m} right={formatDateTimeIN(m.when)} />
-            ))}
-          </Panel>
-        )}
+        {arrange(listPieces, layout).map((p) => (
+          <Fragment key={p.key}>{p.node}</Fragment>
+        ))}
       </div>
     </div>
   );

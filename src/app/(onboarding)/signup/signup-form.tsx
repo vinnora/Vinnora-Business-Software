@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useActionState, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, HelpCircle, Sparkles } from 'lucide-react';
 import { GoogleButton } from '@/components/auth/google-button';
-import { AppPicker, PlanCards, PlanSummary, TermToggle, type PlanValue } from '@/components/pricing/plan-picker';
+import { AppPicker, BundlePicker, PlanCards, PlanSummary, TermToggle, type PlanValue } from '@/components/pricing/plan-picker';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { GOALS, suggestApps } from '@/lib/app-suggest';
 import { signup } from '@/lib/auth/actions';
@@ -297,9 +297,17 @@ export function SignupForm({
             </div>
 
             <div>
+              <h2 className="font-semibold">Pick a bundle</h2>
+              <p className="text-sm text-muted">Apps that work together cost less together. Not clear which? Take All Apps, or ask us.</p>
+              <div className="mt-4">
+                <BundlePicker value={plan} onChange={choose} />
+              </div>
+            </div>
+
+            <div>
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h2 className="font-semibold">Your apps</h2>
+                  <h2 className="font-semibold">Or choose your own apps</h2>
                   <p className="text-sm text-muted">Tick the apps you want. You can add more later from your Plan page.</p>
                 </div>
                 <TermToggle value={plan} onChange={choose} />
@@ -365,7 +373,7 @@ export function SignupForm({
           <PlanSummary value={plan} onChange={choose} />
         ) : (
           <div className="rounded-2xl border border-line bg-white p-5 text-sm shadow-sm">
-            <h2 className="font-semibold">Five apps, one business</h2>
+            <h2 className="font-semibold">Six apps, one business</h2>
             <ul className="mt-3 space-y-2">
               {Object.values(APP_CATALOG).map((a) => (
                 <li key={a.key}>

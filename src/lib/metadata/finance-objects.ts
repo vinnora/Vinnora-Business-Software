@@ -13,6 +13,7 @@ import { INVENTORY_FORMULA_UPDATES, INVENTORY_PICKLIST_ADDITIONS } from './inven
 import { MANUFACTURING_PICKLIST_ADDITIONS } from './manufacturing-objects';
 import { PLM_PURCHASE_PICKLIST_ADDITIONS } from './plm-purchase-objects';
 import { HR_FORMULA_UPDATES, HR_PICKLIST_ADDITIONS } from './hr-objects';
+import { FLEET_FORMULA_UPDATES, FLEET_PICKLIST_ADDITIONS } from './fleet-objects';
 import { MARKETING_PICKLIST_ADDITIONS } from './marketing-objects';
 import { SERVICE_PICKLIST_ADDITIONS } from './service-objects';
 import {
@@ -897,6 +898,7 @@ export const PICKLIST_ADDITIONS: { object: string; field: string; values: string
   ...MANUFACTURING_PICKLIST_ADDITIONS,
   ...PLM_PURCHASE_PICKLIST_ADDITIONS,
   ...HR_PICKLIST_ADDITIONS,
+  ...FLEET_PICKLIST_ADDITIONS,
   ...MARKETING_PICKLIST_ADDITIONS,
   ...SERVICE_PICKLIST_ADDITIONS,
 ];
@@ -924,4 +926,5 @@ export const FORMULA_UPDATES: { object: string; field: string; from: string; to:
   },
   ...INVENTORY_FORMULA_UPDATES,
   ...HR_FORMULA_UPDATES,
+  ...FLEET_FORMULA_UPDATES,
 ];

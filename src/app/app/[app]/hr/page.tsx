@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
-import { Download, ExternalLink } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { isId, num, rawRecords, str, type RawRecord } from '@/lib/finance/system';
@@ -12,7 +12,6 @@ import { employees, isCurrent, isHr, monthLabel, orgToken } from '@/lib/hr/commo
 import { orgTree, whereToday, type OrgNode } from '@/lib/hr/people';
 import { recruitmentStats } from '@/lib/hr/recruit';
 import { skillsEvaluation } from '@/lib/hr/appraisal';
-import { fleetCosts } from '@/lib/hr/fleet';
 import { peopleTrends } from '@/lib/hr/reports';
 import { todayIn } from '@/lib/hr/attendance';
 import { Bar, Empty, Head, one, Section, Tabs, TD, TDR, TH, THR, Tile } from '@/components/hr/ui';
@@ -27,7 +26,6 @@ const VIEWS = [
   ['appraisals', 'Appraisals'],
   ['skills', 'Skills'],
   ['trends', 'Trends'],
-  ['fleet', 'Fleet'],
 ] as const;
 
 export default function PeoplePage(props: PageProps<'/app/[app]/hr'>) {
@@ -66,7 +64,7 @@ async function People({ params, searchParams }: PageProps<'/app/[app]/hr'>) {
   const tz = cu.org.timezone || 'Asia/Kolkata';
   const base = `${appHref}/hr`;
   const hr = isHr(cu);
-  const views = VIEWS.filter(([k]) => (k === 'trends' || k === 'appraisals' ? hr : k === 'recruitment' ? objectAccess(cu, 'Applicant').read : k === 'fleet' ? objectAccess(cu, 'Vehicle').read : true));
+  const views = VIEWS.filter(([k]) => (k === 'trends' || k === 'appraisals' ? hr : k === 'recruitment' ? objectAccess(cu, 'Applicant').read : true));
   const view = views.find(([k]) => k === one(sp.view))?.[0] ?? 'overview';
   const today = todayIn(cu);
   const all = await employees(orgId);
@@ -514,122 +512,11 @@ async function People({ params, searchParams }: PageProps<'/app/[app]/hr'>) {
         </Section>
       </>
     );
-  } else {
-    const vehicles = await rawRecords(orgId, 'Vehicle', undefined, 2000);
-    const stages = ['Requested', 'Ordered', 'Active', 'In Service', 'Idle', 'Sold'];
-    const { months, rows } = await fleetCosts(orgId, 12);
-    const contracts = await rawRecords(orgId, 'FleetContract', undefined, 5000);
-    const expiring = contracts.filter((c) => c.data.status === 'Running' && str(c.data.endDate) && str(c.data.endDate) <= addDays(today, 30));
-    body = (
-      <>
-        <Section title="Vehicles by stage" hint="From request and order to service and sale">
-          <div className="grid min-w-[900px] grid-cols-6 gap-2 p-3">
-            {stages.map((st) => {
-              const list = vehicles.filter((v) => (str(v.data.status) || 'Active') === st);
-              return (
-                <div key={st} className="rounded-lg bg-gray-50 p-2">
-                  <div className="mb-2 flex justify-between text-xs font-medium">
-                    {st} <span className="text-muted">{list.length}</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {list.map((v) => (
-                      <Link key={v.id} href={`${appHref}/Vehicle/${v.id}`} className="block rounded border border-line bg-white p-2 text-xs hover:ring-1 hover:ring-el">
-                        <div className="font-medium">{v.name}</div>
-                        <div className="text-muted">{[str(v.data.make), str(v.data.model)].filter(Boolean).join(' ')}</div>
-                        <div className="mt-1 text-[10px] text-muted">
-                          {isId(v.data.driver) ? empName(v.data.driver) : 'No driver'}
-                          {isId(v.data.futureDriver) ? ` → ${empName(v.data.futureDriver)}` : ''}
-                          {num(v.data.horsepower) ? ` · ${num(v.data.horsepower)} hp` : ''}
-                          {num(v.data.co2) ? ` · ${num(v.data.co2)} g/km` : ''}
-                        </div>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Section>
-        {expiring.length > 0 && (
-          <Section title="Contracts ending in 30 days">
-            <table className="w-full text-sm">
-              <tbody className="divide-y divide-line">
-                {expiring.map((c) => (
-                  <tr key={c.id}>
-                    <td className={TD}>
-                      <Link className="text-el hover:underline" href={`${appHref}/FleetContract/${c.id}`}>
-                        {c.name}
-                      </Link>
-                    </td>
-                    <td className={TD}>{str(c.data.contractType)}</td>
-                    <td className={TD}>{vehicles.find((v) => v.id === c.data.vehicle)?.name}</td>
-                    <td className={TD}>{formatDateIN(c.data.endDate)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Section>
-        )}
-        <Section
-          title="Costs by vehicle, last 12 months"
-          hint="Contracts (lease, insurance…) as they fall due; services, fuel and other logs as they happened"
-          action={
-            <a className="inline-flex items-center gap-1 text-sm text-el hover:underline" href="/api/hr/fleet-costs">
-              <Download className="h-3.5 w-3.5" /> Export CSV
-            </a>
-          }
-        >
-          {rows.some((r) => r.total) ? (
-            <table className="w-full text-sm">
-              <thead>
-                <tr>
-                  <th className={TH}>Vehicle</th>
-                  {months.map((m) => (
-                    <th key={m} className={THR}>
-                      {m.slice(5)}/{m.slice(2, 4)}
-                    </th>
-                  ))}
-                  <th className={THR}>Contracts</th>
-                  <th className={THR}>Services</th>
-                  <th className={THR}>Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {rows
-                  .filter((r) => r.total)
-                  .map((r) => (
-                    <tr key={r.v.id}>
-                      <td className={TD}>
-                        <Link className="text-el hover:underline" href={`${appHref}/Vehicle/${r.v.id}`}>
-                          {r.v.name}
-                        </Link>
-                      </td>
-                      {months.map((m) => {
-                        const c = r.byMonth.get(m)!;
-                        return (
-                          <td key={m} className={TDR}>
-                            {c.contract + c.service ? formatINR(c.contract + c.service) : '·'}
-                          </td>
-                        );
-                      })}
-                      <td className={TDR}>{formatINR(r.contracts)}</td>
-                      <td className={TDR}>{formatINR(r.services)}</td>
-                      <td className={`${TDR} font-semibold`}>{formatINR(r.total)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          ) : (
-            <Empty text="No costs recorded yet." />
-          )}
-        </Section>
-      </>
-    );
   }
 
   return (
     <div className="space-y-4">
-      <Head title="People" text="Who is where, the organisation, hiring, appraisals, skills, trends and the fleet." />
+      <Head title="People" text="Who is where, the organisation, hiring, appraisals, skills and trends." />
       <Tabs base={base} views={views} current={view} label="People views" />
       {body}
     </div>

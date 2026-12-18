@@ -2,7 +2,7 @@
  * People depth for the People app: work schedules, skills and resumes, onboarding and offboarding
  * plans, employment contracts, salary structures and rules, work entries and payslip lines, payslip
  * inputs, holidays and blocked days, leave allocations and accrual plans, attendance, appraisal
- * templates, 360° feedback and goals, courses, and fleet contracts. The rules that use them are in
+ * templates, 360° feedback and goals, and courses. The rules that use them are in
  * src/lib/hr.
  */
 import { area, check, date, dt, email, formula, link, money, multi, num, parent, pct, pick, rollup, text, vals, where, withDefault, type StdField, type StdObject } from './field-helpers';
@@ -562,31 +562,6 @@ export const HR_OBJECTS: StdObject[] = [
     listColumns: ['name', 'course', 'employee', 'progress', 'status', 'dueDate'],
     highlights: ['course', 'employee', 'progress', 'status'],
   },
-  {
-    apiName: 'FleetContract',
-    label: 'Fleet Contract',
-    pluralLabel: 'Fleet Contracts',
-    element: 'horizon',
-    icon: 'file',
-    description: 'Leases, insurance, fuel cards and service contracts of a vehicle, with their recurring cost.',
-    nameFieldLabel: 'Contract No.',
-    autoNumber: 'FC-{00000}',
-    fields: [
-      parent('vehicle', 'Vehicle', 'Vehicle', 'Contracts'),
-      pick('contractType', 'Type', withDefault('Leasing', 'Leasing', 'Insurance', 'Fuel Card', 'Service Contract', 'Rental'), { required: true }),
-      link('vendor', 'Vendor', 'Vendor', { relationshipLabel: 'Fleet Contracts' }),
-      date('startDate', 'Start', { required: true }),
-      date('endDate', 'End'),
-      money('recurringCost', 'Recurring Cost'),
-      pick('frequency', 'Every', withDefault('Month', 'Month', 'Quarter', 'Year', 'One-time')),
-      money('activationCost', 'One-time Cost'),
-      pick('status', 'Status', withDefault('Running', 'Running', 'Expired', 'Closed'), { required: true, locked: true }),
-      text('cardNumber', 'Card / Policy No.'),
-      notes(),
-    ],
-    listColumns: ['name', 'vehicle', 'contractType', 'startDate', 'endDate', 'recurringCost', 'status'],
-    highlights: ['vehicle', 'contractType', 'recurringCost', 'status'],
-  },
 ];
 
 export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
@@ -720,7 +695,6 @@ export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
 };
 
 export const HR_PICKLIST_ADDITIONS: { object: string; field: string; values: string[] }[] = [
-  { object: 'Vehicle', field: 'status', values: ['Requested', 'Ordered'] },
   { object: 'VehicleLog', field: 'logType', values: ['Odometer'] },
   { object: 'Applicant', field: 'source', values: ['Careers Page', 'Email'] },
 ];

@@ -12,6 +12,7 @@ import {
   Building2,
   Percent,
   Repeat,
+  Route,
   ScanLine,
   Calculator,
   Calendar,
@@ -202,6 +203,7 @@ const ELEMENT_ICONS: Record<ElementKey, LucideIcon> = {
   stone: Mountain,
   breeze: Wind,
   horizon: Sunrise,
+  trail: Route,
   core: Orbit,
 };
 

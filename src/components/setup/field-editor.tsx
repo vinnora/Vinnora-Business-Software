@@ -6,7 +6,7 @@ import { useMemo, useRef, useState, useTransition } from 'react';
 import { ArrowDown, ArrowUp, Check, Trash2 } from 'lucide-react';
 import type { FieldSettings, FilterCondition, PicklistValue } from '@/lib/db/schema';
 import { FORMULA_FUNCTIONS } from '@/lib/formula/engine';
-import { FIELD_TYPES, type FieldType } from '@/lib/metadata/field-types';
+import { FIELD_TYPES, INLINE_EDIT_TYPES, type FieldType } from '@/lib/metadata/field-types';
 import { checkFormula, createField, deleteField, updateField } from '@/lib/setup/actions';
 
 export interface FieldLite {
@@ -181,6 +181,16 @@ export function FieldEditor(p: FieldEditorProps) {
       </section>
 
       <TypeSettings type={type} s={s} set={set} p={p} editing={editing} />
+
+      {INLINE_EDIT_TYPES.has(type) && !computed && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--el-primary)]" checked={s.inlineEdit === true} onChange={(e) => set({ inlineEdit: e.target.checked })} />
+          <span>
+            Allow in-line editing in lists
+            <span className="block text-xs text-muted">People who may edit the record can change this field by double-clicking its cell in a list, without opening the record.</span>
+          </span>
+        </label>
+      )}
 
       {!editing && (
         <label className="inline-flex items-center gap-2 text-sm">

@@ -1,7 +1,7 @@
 /**
  * People rules run when records are saved (see src/lib/crm/hooks.ts): time off and allocations,
  * attendance, skills, courses, contracts, applicants, appraisals, timesheet approval, shift roles,
- * payslip inputs and vehicle logs. Records the people engine saves itself are left alone.
+ * and payslip inputs. Records the people engine saves itself are left alone.
  * Server-only.
  */
 import type { ObjectDef } from '@/lib/metadata/describe';
@@ -22,7 +22,6 @@ export const HR_RULES = new Set([
   'Timesheet',
   'Shift',
   'PayslipInput',
-  'VehicleLog',
   'Payslip',
 ]);
 
@@ -51,8 +50,6 @@ export async function hrBeforeSave(cu: CU, obj: ObjectDef, id: string | null, ne
         if (emp?.data.user === cu.user.id) errors.privateNotes ||= 'Only the manager or HR can write private notes';
       }
       return (await import('./appraisal')).appraisalBeforeSave(cu, next, isNew);
-    case 'VehicleLog':
-      return (await import('./fleet')).vehicleLogBeforeSave(cu, next, errors);
     case 'PayslipInput': {
       const t = INPUT_TYPES.find(([name]) => name === next.inputType);
       if (t) {
@@ -112,8 +109,6 @@ export async function hrAfterSave(cu: CU, obj: ObjectDef, id: string, saved: Val
       return;
     case 'Applicant':
       return (await import('./recruit')).applicantAfterSave(cu, id, saved, before);
-    case 'VehicleLog':
-      return (await import('./fleet')).vehicleLogAfterSave(cu, saved);
     case 'PayslipInput':
       // A new input for a month with a draft payslip: the payslip needs computing again.
       if (isNew && isId(saved.employee) && saved.status === 'Pending') {

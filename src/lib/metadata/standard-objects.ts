@@ -43,7 +43,7 @@ import {
   type StdField,
   type StdObject,
 } from './field-helpers';
-import { APP_OBJECTS, FIELD_ADDITIONS, FINANCE_OBJECTS, MARKETING_OBJECTS, OPERATIONS_OBJECTS, PEOPLE_OBJECTS, SERVICES_OBJECTS } from './app-objects';
+import { APP_OBJECTS, FIELD_ADDITIONS, FINANCE_OBJECTS, FLEET_OBJECTS, MARKETING_OBJECTS, OPERATIONS_OBJECTS, PEOPLE_OBJECTS, SERVICES_OBJECTS } from './app-objects';
 import { INVOICE_GRAND_TOTAL, PICKLIST_ADDITIONS } from './finance-objects';
 import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS, SALES_EXTRA_OBJECTS } from './sales-objects';
 
@@ -764,6 +764,7 @@ export const FINANCE_OBJECT_NAMES = FINANCE_OBJECTS.map((o) => o.apiName);
 export const OPERATIONS_OBJECT_NAMES = OPERATIONS_OBJECTS.map((o) => o.apiName);
 export const MARKETING_OBJECT_NAMES = MARKETING_OBJECTS.map((o) => o.apiName);
 export const PEOPLE_OBJECT_NAMES = PEOPLE_OBJECTS.map((o) => o.apiName);
+export const FLEET_OBJECT_NAMES = FLEET_OBJECTS.map((o) => o.apiName);
 
 export interface StdApp {
   apiName: string;
@@ -785,7 +786,7 @@ export const CRM_APP = 'crm';
  * Version of the standard metadata. Raise it when standard objects, fields, formulas or app tabs
  * change, so existing workspaces are brought up to date once (see upgrade.ts).
  */
-export const METADATA_VERSION = 13;
+export const METADATA_VERSION = 15;
 export const STANDARD_APPS: StdApp[] = [
   {
     apiName: CRM_APP,
@@ -848,9 +849,17 @@ export const STANDARD_APPS: StdApp[] = [
     apiName: 'people',
     label: 'People',
     element: 'horizon',
-    description: 'HR & Payroll. Human resources: employees with skills, resumes and org chart, onboarding plans, contracts, time off with allocations and accruals, attendance kiosk, payroll with PF, ESI, PT and TDS, recruitment with a careers page and online offers, appraisals with 360° feedback and goals, timesheets, shift planning and the company fleet.',
-    navItems: ['home', 'myspace', 'hr', 'timeoff', 'payroll', 'Employee', 'Department', 'EmployeeContract', 'LeaveRequest', 'LeaveAllocation', 'Attendance', 'PayrollRun', 'Payslip', 'PayslipInput', 'SalaryStructure', 'JobOpening', 'Applicant', 'Appraisal', 'AppraisalGoal', 'ActivityPlan', 'Course', 'Timesheet', 'Shift', 'Vehicle', 'FleetContract', 'ExpenseClaim', 'Expense', 'expenses'],
+    description: 'HR & Payroll. Human resources: employees with skills, resumes and org chart, onboarding plans, contracts, time off with allocations and accruals, attendance kiosk, payroll with PF, ESI, PT and TDS, recruitment with a careers page and online offers, appraisals with 360° feedback and goals, timesheets and shift planning.',
+    navItems: ['home', 'myspace', 'hr', 'timeoff', 'payroll', 'Employee', 'Department', 'EmployeeContract', 'LeaveRequest', 'LeaveAllocation', 'Attendance', 'PayrollRun', 'Payslip', 'PayslipInput', 'SalaryStructure', 'JobOpening', 'Applicant', 'Appraisal', 'AppraisalGoal', 'ActivityPlan', 'Course', 'Timesheet', 'Shift', 'ExpenseClaim', 'Expense', 'expenses'],
     quickCreate: ['LeaveRequest', 'Employee', 'Applicant', 'Timesheet'],
+  },
+  {
+    apiName: 'fleet',
+    label: 'Fleet',
+    element: 'trail',
+    description: 'Vehicles & Trips. Lorries, tippers, mixers, route and omni buses: the vehicle register with documents, routes and crew, daily trips with diesel and mileage, expenses, service schedules, tyres, workshop job cards and renewals of FC, permit, insurance, road tax and licences.',
+    navItems: ['home', 'fleet', 'Vehicle', 'FleetTrip', 'VehicleLog', 'ServiceSchedule', 'VehicleTyre', 'WorkshopJob', 'FleetRoute', 'VehicleCrew', 'Employee', 'Vendor', 'FleetContract'],
+    quickCreate: ['FleetTrip', 'VehicleLog', 'WorkshopJob', 'Vehicle'],
   },
 ];
 

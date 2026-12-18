@@ -321,7 +321,7 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
     if (c.data.payslip !== slip.id) await hrSave(cu, 'ExpenseClaim', c.id, { payslip: slip.id });
   }
   // Company car: a perquisite, taxed but not paid.
-  for (const veh of (await rawRecords(orgId, 'Vehicle', eqData('driver', emp.id), 20)).filter((x) => !['Sold'].includes(str(x.data.status)))) {
+  for (const veh of await rawRecords(orgId, 'Vehicle', eqData('driver', emp.id), 20)) {
     const value = carPerquisite(veh);
     if (!value) continue;
     perquisites += value;

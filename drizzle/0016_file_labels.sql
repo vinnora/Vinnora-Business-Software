@@ -1,0 +1,1 @@
+ALTER TABLE "record_files" ADD COLUMN "label" text;

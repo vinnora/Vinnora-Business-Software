@@ -681,7 +681,7 @@ export async function HrPanels({ cu, object, record, appHref }: { cu: CU; object
     );
   }
   if (object === 'Vehicle') {
-    const { fleetCosts } = await import('@/lib/hr/fleet');
+    const { fleetCosts } = await import('@/lib/fleet/core');
     const { months, rows } = await fleetCosts(orgId, 12);
     const r = rows.find((x) => x.v.id === id);
     if (!r || !r.total) return null;

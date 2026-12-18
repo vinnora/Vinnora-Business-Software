@@ -24,7 +24,7 @@ async function SampleData() {
         <h1 className="text-2xl font-semibold">Sample Data</h1>
         <p className="text-sm text-muted">Fill the workspace with example records to try things out, then remove them before you start real work.</p>
       </div>
-      <SampleDataForm loaded={s?.ids?.length ?? 0} loadedAt={s?.loadedAt ?? null} businessType={cu.org.settings?.businessType ?? null} />
+      <SampleDataForm loaded={s?.ids?.length ?? 0} loadedAt={s?.loadedAt ?? null} businessType={cu.org.settings?.businessType ?? null} fleet={s?.fleet === true} />
     </div>
   );
 }
