@@ -201,7 +201,7 @@ export function LayoutEditor({
 
       <div className="grid gap-4 xl:grid-cols-[16rem_minmax(0,1fr)]">
         {/* Palette */}
-        <aside className="card h-fit p-3 xl:sticky xl:top-4">
+        <aside className="card h-fit p-3">
           <h3 className="mb-2 text-sm font-semibold">Fields not on the layout</h3>
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />

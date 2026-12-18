@@ -1,5 +1,6 @@
 'use server';
 
+import { describeObject } from '@/lib/metadata/describe';
 import { and, eq, inArray } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth/current';
@@ -22,12 +23,15 @@ export type SaveState =
 const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 
-/** Add ?notice=<rule ids> so the next page shows the success messages. */
-function withNotices(url: string, notices: string[]) {
-  if (!notices.length) return url;
+/**
+ * Add ?saved=<what was saved> so the next page confirms the save, and ?notice=<rule ids> for the
+ * success messages of alert rules.
+ */
+function withNotices(url: string, notices: string[], saved: string) {
   const [path, query = ''] = url.split('?');
   const qs = new URLSearchParams(query);
-  qs.set('notice', notices.join(','));
+  qs.set('saved', saved);
+  if (notices.length) qs.set('notice', notices.join(','));
   return `${path}?${qs}`;
 }
 
@@ -64,10 +68,11 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
     if (e instanceof RecordError) return { error: e.message, fieldErrors: e.fieldErrors, messages: e.messages, values: input };
     throw e;
   }
+  const what = (await describeObject(cu.org.id, object))?.label ?? 'Record';
   const returnTo = String(form.get('returnTo') || '');
-  if (form.get('saveAndNew')) redirect(withNotices(`/app/${app}/${object}/new${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`, saved.notices));
-  if (returnTo.startsWith(`/app/${app}/`)) redirect(withNotices(returnTo, saved.notices));
-  redirect(withNotices(`/app/${app}/${object}/${saved.id}`, saved.notices));
+  if (form.get('saveAndNew')) redirect(withNotices(`/app/${app}/${object}/new${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`, saved.notices, what));
+  if (returnTo.startsWith(`/app/${app}/`)) redirect(withNotices(returnTo, saved.notices, what));
+  redirect(withNotices(`/app/${app}/${object}/${saved.id}`, saved.notices, what));
 }
 
 /** Success messages for the ids in ?notice=, limited to the user's workspace. */

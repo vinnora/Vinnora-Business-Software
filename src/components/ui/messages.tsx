@@ -100,7 +100,7 @@ export function Toasts({ items, onClose }: { items: ToastItem[]; onClose: (id: s
   }, [items, onClose]);
   if (!items.length) return null;
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-50 flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed left-1/2 top-4 z-50 flex w-[22rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2" aria-live="polite">
       {items.map((i) => {
         const t = TONES[i.tone];
         return (
