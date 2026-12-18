@@ -48,6 +48,7 @@ export function RecordForm({
   returnTo,
   cancelHref,
   recordTypeId,
+  inline,
 }: {
   app: string;
   object: string;
@@ -59,6 +60,8 @@ export function RecordForm({
   returnTo?: string;
   cancelHref: string;
   recordTypeId?: string | null;
+  /** Shown in place of the details on the record page: the Save bar stays inside its column. */
+  inline?: boolean;
 }) {
   const [state, action, pending] = useActionState<SaveState, FormData>(saveRecordAction, undefined);
   const current: Record<string, unknown> = { ...values, ...(state?.values || {}) };
@@ -104,6 +107,22 @@ export function RecordForm({
     }
   }, [state]);
 
+  const actions = (
+    <>
+      <Link href={cancelHref} scroll={!inline} className="btn-secondary">
+        Cancel
+      </Link>
+      {!id && (
+        <button name="saveAndNew" value="1" className="btn-secondary" disabled={pending}>
+          Save &amp; New
+        </button>
+      )}
+      <button className="btn-primary" disabled={pending}>
+        {pending ? 'Saving…' : `Save ${objectLabel}`}
+      </button>
+    </>
+  );
+
   return (
     <form
       // Submit through onSubmit rather than `action`, so React doesn't reset the form after a failed
@@ -113,7 +132,7 @@ export function RecordForm({
         const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
         startTransition(() => action(fd));
       }}
-      className="space-y-5"
+      className={inline ? 'space-y-4' : 'space-y-5'}
       noValidate
     >
       <input type="hidden" name="app" value={app} />
@@ -154,7 +173,7 @@ export function RecordForm({
       )}
       <Toasts items={toasts} onClose={closeToast} />
 
-      {sections.map((s) => (
+      {sections.map((s, n) => (
         <section key={s.id} className="card overflow-hidden">
           <h2 className="border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark">{s.label}</h2>
           {/* Row by row across the columns, so fields side by side line up and no column leaves a gap. */}
@@ -171,22 +190,12 @@ export function RecordForm({
               />
             ))}
           </div>
+          {/* In place on the record page: Cancel and Save are the foot of the last details card. */}
+          {inline && n === sections.length - 1 && <div className="flex flex-wrap items-center justify-center gap-2 border-t border-line bg-gray-50 px-5 py-3">{actions}</div>}
         </section>
       ))}
 
-      <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
-        <Link href={cancelHref} className="btn-secondary">
-          Cancel
-        </Link>
-        {!id && (
-          <button name="saveAndNew" value="1" className="btn-secondary" disabled={pending}>
-            Save &amp; New
-          </button>
-        )}
-        <button className="btn-primary" disabled={pending}>
-          {pending ? 'Saving…' : `Save ${objectLabel}`}
-        </button>
-      </div>
+      {!inline && <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">{actions}</div>}
     </form>
   );
 }

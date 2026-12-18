@@ -32,9 +32,10 @@ import { portalPath, sharePath, siteOrigin } from '@/lib/crm/share-link';
 import { financeOf } from '@/lib/finance/settings';
 import { whatsappFor } from '@/lib/crm/whatsapp-templates';
 import { getHistory } from '@/lib/data/history';
-import { columnFields, detailSections, displayField, fallbackLayout, inlineEditable, rowMajor } from '@/lib/data/layout-view';
+import { columnFields, detailSections, displayField, fallbackLayout, formSections, inlineEditable, rowMajor } from '@/lib/data/layout-view';
 import { getRecord, listRecords, RecordError } from '@/lib/data/records';
-import { describeObject, objectLayout } from '@/lib/metadata/describe';
+import { describeObject, getRecordTypes, objectLayout } from '@/lib/metadata/describe';
+import { RecordForm } from '@/components/records/record-form';
 import { getApp } from '@/lib/metadata/queries';
 import { objectInApp } from '@/lib/app-scope';
 import { layoutFields, linkOptions, relatedOptions } from '@/lib/setup/layout-data';
@@ -81,7 +82,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
     if (e instanceof RecordError) notFound();
     throw e;
   }
-  const { record } = found;
+  const { record, row } = found;
   const layout = (await objectLayout(cu.org.id, obj.id)) || fallbackLayout(obj);
   const sections = detailSections(cu, obj, layout);
   // Related lists this user chose to hide on records of this object.
@@ -96,6 +97,9 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   const wa = await whatsappFor(cu, obj.apiName, record, docUrl);
   const canCustomize = hasSystemPermission(cu, 'customizeApplication');
   const editingLayout = canCustomize && sp.edit === 'layout';
+  // Edit in place: the details turn into the form, and the rest of the page stays where it is.
+  const editing = !editingLayout && record.access.edit && sp.edit === 'record';
+  const editSections = editing ? formSections(cu, obj, layout, false, (await getRecordTypes(cu.org.id, obj.id)).find((r) => r.id === row.recordTypeId)?.picklistValues) : [];
   const stageField = STAGE_FIELDS.map((s) => obj.byApi[s]).find((f) => f?.type === 'picklist' && f.settings.values?.length);
   const widgets = widgetsOf(layout);
   const renderWidget = (w: LayoutWidget): React.ReactNode => {
@@ -232,8 +236,8 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                 <ArrowRightLeft className="h-4 w-4" /> Convert
               </Link>
             )}
-            {record.access.edit && (
-              <Link href={`${self}/edit`} className="btn-secondary">
+            {record.access.edit && !editing && (
+              <Link href={`${self}?edit=record`} scroll={false} className="btn-secondary">
                 <Pencil className="h-4 w-4" /> Edit
               </Link>
             )}
@@ -283,7 +287,8 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             {/* Details */}
             <div className="space-y-4">
-              {sections.map((s) => (
+              {editing && <RecordForm inline app={app} object={obj.apiName} objectLabel={obj.label} id={record.id} sections={editSections} values={record.values} refNames={record.refNames} cancelHref={self} />}
+              {!editing && sections.map((s) => (
                 <section key={s.id} className="card">
                   <h2 className="border-b border-line px-5 py-2.5 text-sm font-semibold">{s.label}</h2>
                   <dl className={`grid gap-x-8 px-5 py-3 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
