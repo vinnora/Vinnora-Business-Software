@@ -1,12 +1,12 @@
 /**
- * The five Vinnora apps as customers see them on the pricing page, at sign-up and on the Plan page.
+ * The six Vinnora apps as customers see them on the pricing page, at sign-up and on the Plan page.
  * Client-safe. The app records themselves (tabs, objects) live in src/lib/metadata/standard-objects.ts;
  * the keys here are the same api names.
  */
 import type { ElementKey } from '@/lib/elements';
 
-export type AppKey = 'crm' | 'finance' | 'operations' | 'marketing' | 'people';
-export const APP_KEYS: AppKey[] = ['crm', 'finance', 'operations', 'marketing', 'people'];
+export type AppKey = 'crm' | 'finance' | 'operations' | 'marketing' | 'people' | 'fleet';
+export const APP_KEYS: AppKey[] = ['crm', 'finance', 'operations', 'marketing', 'people', 'fleet'];
 export const isAppKey = (k: unknown): k is AppKey => typeof k === 'string' && (APP_KEYS as string[]).includes(k);
 
 export interface AppInfo {
@@ -66,6 +66,15 @@ export const APP_CATALOG: Record<AppKey, AppInfo> = {
     summary: 'Hire, pay and look after your team.',
     pitch: 'Payroll with PF, ESI, PT and TDS worked out for you, payslips in one click, and leave, attendance and hiring off the spreadsheets for good.',
     highlights: ['Employees, contracts and org chart', 'Time off and attendance', 'Payroll with PF, ESI, PT and TDS', 'Recruitment and appraisals'],
+  },
+  fleet: {
+    key: 'fleet',
+    name: 'Fleet',
+    subtitle: 'Vehicles & Trips',
+    element: 'trail',
+    summary: 'Lorries and buses: trips, diesel, services and renewals.',
+    pitch: 'Know what every lorry and bus earns and costs. Mileage per vehicle, services and tyres before they are due, and no FC, permit, insurance or licence renewal missed.',
+    highlights: ['Vehicles, routes, drivers and conductors', 'Daily trips, diesel and mileage per vehicle', 'Service, tyre and workshop tracking', 'FC, permit, insurance and licence renewals'],
   },
 };
 

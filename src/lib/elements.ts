@@ -1,10 +1,10 @@
 /**
- * The five element themes. Each app takes one element's personality and colours: Fire for the CRM,
+ * The six element themes. Each app takes one element's personality and colours: Fire for the CRM,
  * Tide for Finance (money that flows), Stone for Operations (solid ground for goods), Breeze for
- * Marketing (messages that travel) and Horizon for People (room to grow). Settings and shared pages
- * use the neutral "core" theme.
+ * Marketing (messages that travel), Horizon for People (room to grow) and Trail for Fleet (the road
+ * every vehicle runs). Settings and shared pages use the neutral "core" theme.
  */
-export type ElementKey = 'fire' | 'tide' | 'stone' | 'breeze' | 'horizon' | 'core';
+export type ElementKey = 'fire' | 'tide' | 'stone' | 'breeze' | 'horizon' | 'trail' | 'core';
 
 export interface ElementTheme {
   key: ElementKey;
@@ -72,11 +72,21 @@ export const ELEMENTS: Record<ElementKey, ElementTheme> = {
     tint: '#F0EEFE',
     gradient: 'linear-gradient(135deg, #271F6B 0%, #5B4FD6 55%, #A79BFF 100%)',
   },
+  trail: {
+    key: 'trail',
+    name: 'Trail',
+    cloud: 'Fleet',
+    tagline: 'Every kilometre, every litre and every renewal on one track.',
+    primary: '#5B8C1F',
+    dark: '#2C4A0E',
+    tint: '#F1F8E6',
+    gradient: 'linear-gradient(135deg, #2C4A0E 0%, #5B8C1F 55%, #A6D25A 100%)',
+  },
   core: {
     key: 'core',
     name: 'Core',
     cloud: 'Settings',
-    tagline: 'One platform holding the five elements together.',
+    tagline: 'One platform holding the six elements together.',
     primary: '#334155',
     dark: '#0F172A',
     tint: '#F1F5F9',

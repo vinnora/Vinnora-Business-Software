@@ -246,7 +246,7 @@ async function Payroll({ params, searchParams }: PageProps<'/app/[app]/payroll'>
     );
   } else {
     const structures = (await rawRecords(orgId, 'SalaryStructure', undefined, 200)).filter((s) => s.data.isActive !== false);
-    const cars = (await rawRecords(orgId, 'Vehicle', undefined, 500)).filter((v) => !['Sold'].includes(str(v.data.status)));
+    const cars = await rawRecords(orgId, 'Vehicle', undefined, 500);
     const s = structures.find((x) => x.id === one(sp.structure)) ?? structures[0] ?? null;
     const ctc = num(one(sp.ctc));
     const wageIn = num(one(sp.wage));

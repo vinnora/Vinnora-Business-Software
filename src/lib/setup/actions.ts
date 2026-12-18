@@ -25,7 +25,7 @@ import {
 import { alertTemplate } from '@/lib/automation/templates';
 import { compile, FormulaError, referencedFields } from '@/lib/formula/engine';
 import { describeObject } from '@/lib/metadata/describe';
-import { FIELD_TYPE_MAP, type FieldType } from '@/lib/metadata/field-types';
+import { FIELD_TYPE_MAP, INLINE_EDIT_TYPES, type FieldType } from '@/lib/metadata/field-types';
 import { requireUser } from '@/lib/auth/current';
 import { API_NAME_RE, customFieldApiName, customObjectApiName, requireCustomize, SetupError } from './guard';
 
@@ -345,6 +345,7 @@ async function checkSettings(orgId: string, objApi: string, type: FieldType, s: 
     out.defaultValue = type === 'checkbox' ? Boolean(s.defaultValue) : typeof s.defaultValue === 'string' ? s.defaultValue.slice(0, 255) : s.defaultValue;
   }
   if (type === 'checkbox' && out.defaultValue === undefined) out.defaultValue = false;
+  if (s.inlineEdit === true && INLINE_EDIT_TYPES.has(type)) out.inlineEdit = true;
   return out;
 }
 

@@ -141,6 +141,9 @@ export async function beforeSave(
   // People rules (time off, attendance, contracts, skills, recruitment, timesheets…): src/lib/hr/rules.ts.
   const hr = await import('@/lib/hr/rules');
   if (hr.HR_RULES.has(obj.apiName)) await hr.hrBeforeSave(cu, obj, id, next, isNew, errors, before);
+  // Fleet rules (trips, fuel, service schedules, tyres, workshop job cards): src/lib/fleet/rules.ts.
+  const fleet = await import('@/lib/fleet/rules');
+  if (fleet.FLEET_RULES.has(obj.apiName)) await fleet.fleetBeforeSave(cu, obj, id, next, isNew, errors);
   // Marketing rules (tracked links, survey links, sending addresses, subscribers): src/lib/marketing/rules.ts.
   const marketing = await import('@/lib/marketing/rules');
   if (marketing.MARKETING_RULES.has(obj.apiName)) await marketing.marketingBeforeSave(cu, obj, next, errors);
@@ -175,6 +178,8 @@ export async function afterSave(cu: CU, obj: ObjectDef, id: string, saved: Recor
   if (mfg.MFG_RULES.has(obj.apiName)) await mfg.mfgAfterSave(cu, obj, id, saved, isNew, before);
   const hr = await import('@/lib/hr/rules');
   if (hr.HR_RULES.has(obj.apiName)) await hr.hrAfterSave(cu, obj, id, saved, isNew, before);
+  const fleet = await import('@/lib/fleet/rules');
+  if (fleet.FLEET_RULES.has(obj.apiName)) await fleet.fleetAfterSave(cu, obj, id, saved, isNew, before);
   const marketing = await import('@/lib/marketing/rules');
   if (marketing.MARKETING_RULES.has(obj.apiName)) await marketing.marketingAfterSave(cu, obj, id, saved, isNew);
   const service = await import('@/lib/service/rules');

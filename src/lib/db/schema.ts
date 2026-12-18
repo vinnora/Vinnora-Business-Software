@@ -189,7 +189,7 @@ export const apps = pgTable(
     apiName: text('api_name').notNull(),
     label: text('label').notNull(),
     description: text('description'),
-    /** Element theme: fire | tide | stone | breeze | horizon | core (src/lib/elements.ts) */
+    /** Element theme: fire | tide | stone | breeze | horizon | trail | core (src/lib/elements.ts) */
     element: text('element').notNull().default('core'),
     /** Navigation tabs in order: object api names or page keys (home, reports, …). */
     navItems: jsonb('nav_items').$type<string[]>().notNull().default([]),
@@ -494,6 +494,8 @@ export const recordFiles = pgTable(
     objectId: uuid('object_id').notNull(),
     recordId: uuid('record_id').notNull(),
     fileName: text('file_name').notNull(),
+    /** Which document this is (RC, Insurance, Licence, Bill…): src/lib/data/file-labels.ts. */
+    label: text('label'),
     contentType: text('content_type').notNull().default('application/octet-stream'),
     size: integer('size').notNull(),
     content: bytea('content').notNull(),
@@ -813,7 +815,7 @@ export interface OrgSettings {
   /** Defaults filled into new quotations. */
   quoteTerms?: { validityDays: number; jurisdiction: string; terms: string };
   /** Sample records added from Settings → Sample Data, so they can be removed again. */
-  sampleData?: { ids: string[]; loadedAt: string };
+  sampleData?: { ids: string[]; loadedAt: string; /** The Fleet set is among them. */ fleet?: boolean };
   /** Score enquiries 0–100 and set their rating (Hot / Warm / Cold) from the score. */
   leadScoring?: { enabled: boolean };
   /** Hand new enquiries to these users in turn. */
@@ -857,6 +859,21 @@ export interface DeployedItem {
 export interface UserPreferences {
   /** Related lists the user hid on record pages, per object: "ChildObject.field" keys. */
   hiddenRelatedLists?: Record<string, string[]>;
+  /** The user's arrangement of each app's home dashboard, by app api name. */
+  home?: Record<string, HomeLayout>;
+}
+
+/** A component a user added to a home dashboard: the number of records of an object, or its latest records. */
+export interface HomeExtra {
+  id: string;
+  object: string;
+  kind: 'count' | 'recent';
+}
+/** Component keys: "health", "trend", "m:<metric>", "l:<list>" and "x:<extra id>". */
+export interface HomeLayout {
+  order: string[];
+  hidden: string[];
+  extra: HomeExtra[];
 }
 
 export interface Subscription {
@@ -936,6 +953,8 @@ export interface PicklistValue {
 }
 
 export interface FieldSettings {
+  /** The field can be changed straight from a list cell (double-click). Off unless switched on for the field. */
+  inlineEdit?: boolean;
   length?: number;
   precision?: number;
   scale?: number;

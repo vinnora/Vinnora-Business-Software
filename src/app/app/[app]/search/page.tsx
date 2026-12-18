@@ -1,3 +1,4 @@
+import { subscribedApps } from '@/lib/pricing';
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
@@ -27,7 +28,7 @@ async function Results({ params, searchParams }: PageProps<'/app/[app]/search'>)
   const cu = await requireUser();
   // Only the objects this app shows (see app-scope).
   const appRow = await getApp(cu.org.id, app);
-  const objs = (await listObjects(cu.org.id)).filter((o) => o.allowSearch && objectAccess(cu, o.apiName).read && (!appRow || objectInApp(appRow, o)));
+  const objs = (await listObjects(cu.org.id)).filter((o) => o.allowSearch && objectAccess(cu, o.apiName).read && (!appRow || objectInApp(appRow, o, subscribedApps(cu.org.subscription))));
   const byId = new Map(objs.map((o) => [o.id, o]));
   const db = await getDb();
   const rows =

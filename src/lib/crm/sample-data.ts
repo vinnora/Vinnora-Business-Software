@@ -17,6 +17,8 @@ import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/de
 import { listObjects } from '@/lib/metadata/queries';
 import { isComputed } from '@/lib/metadata/field-types';
 import { isLostStage, isWonStage } from './pipeline';
+import { FLEET_SAMPLE_OBJECTS, loadFleetSample } from '@/lib/fleet/sample-data';
+import { asEngine } from '@/lib/inventory/stock';
 
 type CU = NonNullable<CurrentUser>;
 type Values = Record<string, unknown>;
@@ -284,6 +286,7 @@ const HANDLED = new Set([
   'Customer', 'Contact', 'Product', 'PriceList', 'PriceListItem', 'FollowUp', 'Meeting', 'Enquiry', 'Deal', 'DealProduct', 'Quotation', 'QuotationLine',
   'SalesOrder', 'SalesOrderLine', 'Invoice', 'InvoiceLine', 'Payment', 'Agreement', 'SalesTarget', 'Ticket', 'HelpArticle', 'InstalledProduct',
   'ServiceContract', 'JobCard', 'Visit', 'Technician', 'SlaPolicy',
+  ...FLEET_SAMPLE_OBJECTS,
 ]);
 
 export async function loadSampleData(cu: CU): Promise<SampleResult> {
@@ -752,6 +755,8 @@ export async function loadSampleData(cu: CU): Promise<SampleResult> {
   }
   await article('Paying an invoice by UPI', 'Billing', 'Scan the QR code on the invoice to pay.', ['Open any UPI app.', 'Scan the QR code printed on the invoice.', 'Share the transaction ID with us.']);
 
+  await fleetSample(cu, L);
+
   // Custom and industry objects: a few generic records each.
   for (const o of await listObjects(cu.org.id)) {
     if (HANDLED.has(o.apiName)) continue;
@@ -763,14 +768,37 @@ export async function loadSampleData(cu: CU): Promise<SampleResult> {
     }
   }
 
-  // Remember what was added so it can be removed again.
+  return remember(cu, L);
+}
+
+/** The sample fleet (src/lib/fleet/sample-data.ts), for workspaces that have the Fleet objects. */
+async function fleetSample(cu: CU, L: Loader) {
+  if (!(await L.def('FleetTrip'))) return;
+  await loadFleetSample({
+    make: (api, values) => L.make(api, values),
+    // Trips and logs come with every value worked out: the fleet rules need not run for each of them.
+    fast: (api, values) => asEngine({ hr: true }, () => L.make(api, values)),
+    day: (n) => dateFromToday(cu.org.timezone, n),
+    orgName: cu.org.name,
+  });
+}
+
+/** Only the sample fleet, added to whatever sample data the workspace already has. */
+export async function loadFleetSampleData(cu: CU): Promise<SampleResult> {
+  const L = new Loader(cu);
+  await fleetSample(cu, L);
+  return remember(cu, L);
+}
+
+/** Remembers what was added so it can be removed again. */
+async function remember(cu: CU, L: Loader): Promise<SampleResult> {
   const db = await getDb();
-  const previous = cu.org.settings?.sampleData?.ids ?? [];
+  const previous = cu.org.settings?.sampleData;
+  const fleet = previous?.fleet === true || Boolean(await L.def('FleetTrip'));
   await db
     .update(orgs)
-    .set({ settings: sql`coalesce(${orgs.settings}, '{}'::jsonb) || ${JSON.stringify({ sampleData: { ids: [...previous, ...L.ids], loadedAt: new Date().toISOString() } })}::jsonb` })
+    .set({ settings: sql`coalesce(${orgs.settings}, '{}'::jsonb) || ${JSON.stringify({ sampleData: { ids: [...(previous?.ids ?? []), ...L.ids], loadedAt: previous?.loadedAt ?? new Date().toISOString(), fleet } })}::jsonb` })
     .where(eq(orgs.id, cu.org.id));
-
   return { created: L.ids.length, byObject: await countByObject(cu.org.id, L.ids), failures: L.failures };
 }
 

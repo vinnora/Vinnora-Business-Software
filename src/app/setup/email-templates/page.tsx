@@ -1,3 +1,4 @@
+import { subscribedApps } from '@/lib/pricing';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { ArrowRight, Mail } from 'lucide-react';
@@ -28,7 +29,7 @@ async function EmailTemplates() {
   const open = apps.filter((a) => canOpenApp(cu, a.apiName));
   // Only records some app of this workspace shows.
   const rows = EMAIL_TEMPLATE_OBJECTS.map((api) => objs.find((o) => o.apiName === api))
-    .filter((o): o is NonNullable<typeof o> => Boolean(o) && open.some((a) => objectInApp(a, o!)))
+    .filter((o): o is NonNullable<typeof o> => Boolean(o) && open.some((a) => objectInApp(a, o!, subscribedApps(cu.org.subscription))))
     .map((o) => ({ obj: o, templates: mine.filter((t) => t.data.relatedObject === o.apiName), ready: EMAIL_SAMPLES[o.apiName]?.length ?? 0 }));
 
   return (

@@ -10,6 +10,8 @@ import { UserMenu } from '@/components/user-menu';
 import { MobileTabs } from '@/components/mobile/mobile-tabs';
 import { SaveNotices } from '@/components/records/save-notices';
 import { AppSwitcher } from '@/components/shell/app-switcher';
+import { objectInApp, PAGE_LABELS, pageInApp } from '@/lib/app-scope';
+import { subscribedApps } from '@/lib/pricing';
 import { AppTabs, type Tab } from '@/components/shell/app-tabs';
 import { viewPairs } from '@/lib/shell/view-pairs';
 import { GlobalSearch } from '@/components/shell/global-search';
@@ -70,6 +72,8 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
       await runInventoryDailyIfDue(org.id, org.timezone).catch((e) => console.error('[inventory daily]', e));
       const { runHrDailyIfDue } = await import('@/lib/hr/daily');
       await runHrDailyIfDue(org.id, org.timezone).catch((e) => console.error('[people daily]', e));
+      const { runFleetDailyIfDue } = await import('@/lib/fleet/core');
+      await runFleetDailyIfDue(org.id, org.timezone).catch((e) => console.error('[fleet daily]', e));
     });
   }
   // Marketing (queued messages, campaigns, journeys, social streams) and service (SLA breaches,
@@ -92,6 +96,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
   const switcher = allApps.filter((a) => canOpenApp(cu, a.apiName)).map((a) => ({ apiName: a.apiName, label: a.label, element: a.element, description: a.description ?? '' }));
   const byApi = new Map(objs.map((o) => [o.apiName, o]));
 
+  const plan = subscribedApps(cu.org.subscription);
   const tabs = app.navItems
     .map((key) => {
       if (key === 'home') return { key, label: 'Home', href: `/app/${app.apiName}`, icon: 'home' };
@@ -125,7 +130,9 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
       if (!o || !objectAccess(cu, o.apiName).read) return null;
       return { key, label: o.pluralLabel, href: `/app/${app.apiName}/${o.apiName}`, icon: o.icon };
     })
-    .filter((t): t is NonNullable<typeof t> => Boolean(t));
+    .filter((t): t is NonNullable<typeof t> => Boolean(t))
+    // Tabs of another app that is not in the plan show only for its look-up enabled objects (see app-scope).
+    .filter((t) => (t.key in PAGE_LABELS ? pageInApp(app, t.key, plan) : !byApi.has(t.key) || objectInApp(app, byApi.get(t.key)!, plan)));
 
   // A summary page and its record list share one tab, which opens the summary; the switch in their headers moves between them.
   const pairs = (await viewPairs(cu, app.apiName)).filter((p) => tabs.some((t) => t.href === p.overview));

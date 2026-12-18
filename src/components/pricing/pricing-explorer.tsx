@@ -25,9 +25,9 @@ export function PricingExplorer({ initial }: { initial: Selection }) {
   return (
     <div className="space-y-12">
       <section>
-        <h2 className="text-xl font-semibold tracking-tight">Five apps, one business</h2>
+        <h2 className="text-xl font-semibold tracking-tight">Six apps, one business</h2>
         <p className="mt-1 text-sm text-muted">Start with the app you need today. Add the others when you are ready; your data is already there.</p>
-        <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+        <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {APP_KEYS.map((k) => {
             const a = APP_CATALOG[k];
             const e = elementOf(a.element);

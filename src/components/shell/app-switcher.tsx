@@ -68,7 +68,7 @@ export function AppSwitcher({ apps, current }: { apps: SwitcherApp[]; current: s
               );
             })}
           </ul>
-          <Link href="/" className="block border-t border-line px-4 py-2 text-center text-xs font-medium text-gray-600 hover:bg-gray-50">
+          <Link href="/?apps=1" className="block border-t border-line px-4 py-2 text-center text-xs font-medium text-gray-600 hover:bg-gray-50">
             All apps
           </Link>
         </div>

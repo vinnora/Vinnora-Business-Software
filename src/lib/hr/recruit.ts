@@ -183,7 +183,7 @@ export async function offerParts(cu: CU, app: RawRecord) {
   // Cars waiting for a driver, with their monthly lease.
   const cars: { id: string; name: string; lease: number; perquisite: number }[] = [];
   for (const v of await rawRecords(cu.org.id, 'Vehicle', undefined, 500)) {
-    if (isId(v.data.driver) || isId(v.data.futureDriver) || ['Sold', 'In Service'].includes(str(v.data.status))) continue;
+    if (isId(v.data.driver) || isId(v.data.futureDriver) || v.data.status === 'In Service') continue;
     const lease = (await rawRecords(cu.org.id, 'FleetContract', eqData('vehicle', v.id), 20)).find((c) => c.data.contractType === 'Leasing' && c.data.status === 'Running');
     const monthly = lease ? num(lease.data.recurringCost) / ({ Quarter: 3, Year: 12 }[str(lease.data.frequency) as 'Quarter'] ?? 1) : 0;
     cars.push({ id: v.id, name: [str(v.data.make), str(v.data.model), v.name].filter(Boolean).join(' '), lease: round2(monthly), perquisite: carPerquisite({ ...v, data: { ...v.data, personalUse: v.data.personalUse !== false } }) });

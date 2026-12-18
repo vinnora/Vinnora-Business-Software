@@ -1,5 +1,6 @@
 /**
- * Home dashboards for Finance, Operations, Marketing and People (CRM's is src/lib/crm/home.ts): the
+ * Home dashboards for Finance, Operations, Marketing and People (CRM's is src/lib/crm/home.ts,
+ * Fleet's src/lib/fleet/home.ts): the
  * numbers each team tracks, a trend with a forecast, and the lists that need action. Built from the
  * records the user can see, so access and sharing apply. Server-only.
  */
@@ -9,8 +10,12 @@ import { listAllRecords, type RecordView } from '@/lib/data/records';
 import { dateFromToday, formatDateIN, formatINRShort } from '@/lib/india';
 import { isClosedStage, isWonStage, STAGE_PROBABILITY } from '@/lib/crm/pipeline';
 
+import type { PeriodKey } from '@/lib/fleet/period';
+
 type CU = NonNullable<CurrentUser>;
 
+/** Red: expired or overdue. Amber: due soon. Green: in order. Blue: information. Grey: inactive. */
+export type HomeTone = 'red' | 'amber' | 'green' | 'blue' | 'grey';
 export interface HomeMetric {
   key: string;
   label: string;
@@ -18,6 +23,16 @@ export interface HomeMetric {
   sub?: string;
   alert?: boolean;
   href: string;
+  /** Coloured tile (src/components/home/home-colour.tsx); plain when absent. */
+  tone?: HomeTone;
+  icon?: 'gauge' | 'fuel' | 'rupee' | 'wallet' | 'up' | 'down' | 'road';
+}
+/** One subject at a glance (documents, services, vehicles): counts by colour, drawn as a split bar. */
+export interface HomeHealth {
+  key: string;
+  title: string;
+  href: string;
+  segments: { label: string; value: number; tone: HomeTone }[];
 }
 export interface HomeRow {
   id: string;
@@ -26,6 +41,8 @@ export interface HomeRow {
   detail?: string;
   right?: string;
   late?: boolean;
+  /** A coloured dot and a coloured pill on the right. */
+  tone?: HomeTone;
 }
 export interface HomeList {
   key: string;
@@ -45,6 +62,10 @@ export interface HomeTrend {
 }
 export interface AppHomeData {
   summary: string;
+  /** Set by dashboards with a period filter (Fleet): the home shows the filter in place of the New buttons. */
+  period?: { key: PeriodKey; from: string; to: string };
+  /** Status bars shown above the numbers. */
+  health?: HomeHealth[];
   metrics: HomeMetric[];
   trend: HomeTrend | null;
   lists: HomeList[];
@@ -820,10 +841,11 @@ export async function peopleHome(cu: CU, base: string): Promise<AppHomeData> {
   return { summary: 'Your team, time off, payroll and hiring at a glance.', metrics, trend, lists };
 }
 
-export async function appHome(cu: CU, app: string, base: string): Promise<AppHomeData | null> {
+export async function appHome(cu: CU, app: string, base: string, filter: { period?: unknown; from?: unknown; to?: unknown } = {}): Promise<AppHomeData | null> {
   if (app === 'finance') return financeHome(cu, base);
   if (app === 'operations') return operationsHome(cu, base);
   if (app === 'marketing') return marketingHome(cu, base);
   if (app === 'people') return peopleHome(cu, base);
+  if (app === 'fleet') return (await import('@/lib/fleet/home')).fleetHome(cu, base, filter);
   return null;
 }

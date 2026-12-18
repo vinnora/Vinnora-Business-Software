@@ -1,6 +1,6 @@
 # Vinnora
 
-Business software for Indian companies: five apps on one metadata-driven platform with GST built in. **Vinnora CRM** (sales, service, helpdesk, live chat, appointments and projects), **Finance**, **Operations** (supply chain), **Marketing** and **People** (HR), each in its own element theme, sharing one set of customers, products and employees.
+Business software for Indian companies: six apps on one metadata-driven platform with GST built in. **Vinnora CRM** (sales, service, helpdesk, live chat, appointments and projects), **Finance**, **Operations** (supply chain), **Marketing**, **People** (HR) and **Fleet** (lorries and buses: trips, diesel, services, tyres and renewals), each in its own element theme, sharing one set of customers, products and employees.
 
 ## Run locally
 

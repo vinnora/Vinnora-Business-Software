@@ -1,3 +1,4 @@
+import { subscribedApps } from '@/lib/pricing';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Fragment, Suspense } from 'react';
@@ -5,6 +6,7 @@ import { ArrowRightLeft, Eye, EyeOff, ExternalLink, FileCode2, FileDown, LayoutP
 import { setRelatedListHidden } from '@/lib/prefs/actions';
 import { EmailDocumentButton } from '@/components/finance/email-document-button';
 import { ObjectIcon } from '@/components/icons';
+import { BackButton } from '@/components/records/back-button';
 import { DeleteRecordButton } from '@/components/records/delete-button';
 import { ProformaButton } from '@/components/records/proforma-button';
 import { FieldValue } from '@/components/records/field-value';
@@ -163,6 +165,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
       {/* No overflow-hidden here: the action buttons open pop-ups; the band below rounds its own corners. */}
       <div className="card">
         <div className="flex flex-wrap items-start gap-3 p-5">
+          <BackButton listHref={`${appHref}/${obj.apiName}`} listLabel={obj.pluralLabel} />
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-el text-white">
             <ObjectIcon name={obj.icon} className="h-5 w-5" />
           </span>
@@ -393,7 +396,7 @@ async function RelatedList({ appHref, parentId, parentApi, childApi, field, colu
   const [child, app] = await Promise.all([describeObject(cu.org.id, childApi), getApp(cu.org.id, appHref.split('/')[2] ?? '')]);
   if (!child || !child.byApi[field] || !objectAccess(cu, childApi).read) return null;
   // Records of objects this app doesn't show stay in the app that does (see app-scope).
-  if (app && !objectInApp(app, child)) return null;
+  if (app && !objectInApp(app, child, subscribedApps(cu.org.subscription))) return null;
   const { records, total } = await listRecords(cu, childApi, {
     parentField: field,
     parentId,
@@ -478,7 +481,7 @@ async function MoreRelated({ appHref, parentId, lists, expandHref }: { appHref: 
       lists.map(async (rl) => {
         const child = await describeObject(cu.org.id, rl.object);
         if (!child || !child.byApi[rl.field] || !objectAccess(cu, rl.object).read) return null;
-        if (app && !objectInApp(app, child)) return null;
+        if (app && !objectInApp(app, child, subscribedApps(cu.org.subscription))) return null;
         return { key: `${rl.object}.${rl.field}`, icon: child.icon, label: child.byApi[rl.field].settings.relationshipLabel || child.pluralLabel, href: `${appHref}/${child.apiName}?pf=${rl.field}&pid=${parentId}` };
       }),
     )

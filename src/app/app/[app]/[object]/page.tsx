@@ -1,4 +1,5 @@
 import { ViewSwitch } from '@/components/shell/view-switch';
+import { ColumnPicker } from '@/components/records/column-picker';
 import { Pangolin } from '@/components/mascot/pangolin-mood';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -8,7 +9,7 @@ import { ObjectIcon } from '@/components/icons';
 import { KanbanBoard } from '@/components/records/kanban-board';
 import { RecordGrid, type GridColumn } from '@/components/records/record-grid';
 import { ViewPicker } from '@/components/records/view-picker';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { columnFields, displayField, editableField, inlineEditable } from '@/lib/data/layout-view';
 import { listAllRecords, listRecords } from '@/lib/data/records';
@@ -148,6 +149,16 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
               Board & ready-made surveys
             </Link>
           )}
+          {view && mode === 'table' && (
+            <ColumnPicker
+              objectApi={obj.apiName}
+              viewId={view.id}
+              columns={cols.map((c) => c.apiName)}
+              fields={columnFields(cu, obj, obj.fields.map((f) => f.apiName)).map((f) => ({ apiName: f.apiName, label: f.label, inlineEdit: f.settings.inlineEdit === true }))}
+              baseHref={base}
+              note={view.ownerId ? 'Changes your own list view.' : hasSystemPermission(cu, 'customizeApplication') ? 'Changes this list view for everyone.' : 'Saved as your own copy of this list view.'}
+            />
+          )}
           <Link href={`${base}/duplicates`} className="btn-secondary" title={`Find ${obj.pluralLabel.toLowerCase()} that look like duplicates`}>
             <Copy className="h-4 w-4" /> Find duplicates
           </Link>
@@ -257,7 +268,8 @@ async function Table({
     const active = sortField === c.apiName;
     return {
       ...editableField(c),
-      editable: inlineEditable(cu, obj, c),
+      // In-line editing is switched on field by field (Settings → the field → Allow in-line editing in lists).
+      editable: inlineEditable(cu, obj, c) && c.settings.inlineEdit === true,
       sortHref: UNSORTABLE.includes(c.type) ? undefined : qs({ sort: c.apiName, dir: active && sortDir === 'asc' ? 'desc' : 'asc', page: undefined }),
       sorted: active ? sortDir : undefined,
     };

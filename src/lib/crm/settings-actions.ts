@@ -11,7 +11,7 @@ import { describeObject } from '@/lib/metadata/describe';
 import { hashApiKey } from './api-auth';
 import { BUSINESS_PRESETS, isBusinessType } from './business-type';
 import { applyBusinessType } from './business-type-apply';
-import { loadSampleData, removeSampleData } from './sample-data';
+import { loadFleetSampleData, loadSampleData, removeSampleData } from './sample-data';
 import { WEB_FORM_FIELD_TYPES, WEB_FORM_REQUIRED } from './web-form-fields';
 import { deliver, newWebhookSecret, WEBHOOK_EVENTS, webhookUrlProblem } from './webhooks';
 
@@ -274,6 +274,19 @@ export async function addSampleData(): Promise<SettingsResult> {
     if (!r.created) return { ok: false, error: r.failures[0] ?? 'No sample records could be added' };
     const skipped = r.failures.length ? ` ${r.failures.length} could not be added: ${r.failures.slice(0, 3).join(' · ')}` : '';
     return { ok: true, message: `Added ${r.created} sample records.${skipped}` };
+  });
+}
+
+/** The sample fleet on its own, for a workspace whose sample data was loaded before Fleet existed. */
+export async function addFleetSampleData(): Promise<SettingsResult> {
+  return guard(async () => {
+    const cu = await requireAdmin();
+    if (cu.org.settings?.sampleData?.fleet) return { ok: false, error: 'The sample fleet is already loaded. Remove the sample data first to load a fresh set.' };
+    const r = await loadFleetSampleData(cu);
+    revalidatePath('/', 'layout');
+    if (!r.created) return { ok: false, error: r.failures[0] ?? 'No sample fleet records could be added' };
+    const skipped = r.failures.length ? ` ${r.failures.length} could not be added: ${r.failures.slice(0, 3).join(' · ')}` : '';
+    return { ok: true, message: `Added ${r.created} sample fleet records: ${r.byObject.map((o) => `${o.count} ${o.label}`).join(', ')}.${skipped}` };
   });
 }
 

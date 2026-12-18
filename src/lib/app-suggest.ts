@@ -12,6 +12,7 @@ export const GOALS = [
   { key: 'make', label: 'Manufacturing, purchase and stock', app: 'operations' },
   { key: 'market', label: 'Campaigns and promotions', app: 'marketing' },
   { key: 'hr', label: 'Employees, leave and payroll', app: 'people' },
+  { key: 'fleet', label: 'Lorries, buses, trips and diesel', app: 'fleet' },
 ] as const satisfies readonly { key: string; label: string; app: AppKey }[];
 
 export type GoalKey = (typeof GOALS)[number]['key'];
@@ -28,7 +29,7 @@ export interface Suggestion {
 /** By industry, when the person isn't sure what they need. */
 const BY_INDUSTRY: Record<string, { apps: AppKey[]; addOns: AppKey[]; reason: string }> = {
   manufacturing: { apps: ['operations'], addOns: ['finance'], reason: 'Manufacturers run on Operations: purchase, stock, bills of materials and work orders. Add Finance for GST invoices and the books, at the Make & Account combo price.' },
-  logistics: { apps: ['operations'], addOns: ['finance'], reason: 'Operations tracks stock, warehouses and dispatch. Add Finance to invoice and get paid.' },
+  logistics: { apps: ['fleet'], addOns: ['finance'], reason: 'Fleet tracks every vehicle: trips, diesel, mileage, services and renewals. Add Finance to invoice and get paid.' },
   wholesale: { apps: ['crm', 'finance'], addOns: ['operations'], reason: 'Distributors quote, take orders and invoice: CRM with Finance. Add Operations for stock across warehouses.' },
   retail: { apps: ['crm', 'finance'], addOns: ['marketing'], reason: 'Sell, invoice and get paid with CRM and Finance. Add Marketing for offers on WhatsApp and email.' },
   automobile: { apps: ['crm'], addOns: ['operations'], reason: 'CRM handles enquiries, job cards and service. Add Operations for spares stock.' },
@@ -48,6 +49,9 @@ export function suggestApps(goals: string[], industry: string, sells: string): S
 
   if (apps.length === 1 && apps[0] === 'people') {
     return { apps: ['people'], addOns: [], reason: 'Only HR: the People app on its own covers employees, leave, attendance and payroll.' };
+  }
+  if (apps.length === 1 && apps[0] === 'fleet') {
+    return { apps: ['fleet'], addOns: ['people'], reason: 'Fleet on its own covers vehicles, routes, trips, diesel, services and renewals. Add People for crew attendance and payroll.' };
   }
   if (apps.length) {
     const addOns: AppKey[] = [];

@@ -10,6 +10,7 @@ import type { TimelineItem } from '@/lib/crm/timeline';
 import { FieldValue, type DisplayField } from '@/components/records/field-value';
 import { addComment, deleteComment, deleteFile, editComment } from '@/lib/data/collab-actions';
 import type { CommentView, FileView } from '@/lib/data/collab';
+import { DOCUMENT_KINDS, OTHER_DOCUMENT } from '@/lib/data/file-labels';
 import type { HistoryEntry } from '@/lib/data/history';
 import { formatDateTimeIN } from '@/lib/india';
 
@@ -363,6 +364,10 @@ function Files({ object, recordId, files, canEdit, currentUserId }: { object: st
   const [drag, setDrag] = useState(false);
   const [pending, start] = useTransition();
   const input = useRef<HTMLInputElement>(null);
+  // Objects with named documents (a vehicle's RC, a driver's licence, a fuel bill): which one is being attached.
+  const docs = DOCUMENT_KINDS[object];
+  const have = new Set(files.map((f) => f.label).filter(Boolean));
+  const [kind, setKind] = useState(docs?.kinds.find((k) => !have.has(k)) ?? docs?.kinds[0] ?? '');
 
   const upload = (list: FileList | File[]) => {
     const arr = [...list];
@@ -373,6 +378,7 @@ function Files({ object, recordId, files, canEdit, currentUserId }: { object: st
     const fd = new FormData();
     fd.set('object', object);
     fd.set('recordId', recordId);
+    if (docs && kind) fd.set('label', kind);
     for (const f of arr) fd.append('file', f);
     // XMLHttpRequest reports upload progress; fetch doesn't.
     const xhr = new XMLHttpRequest();
@@ -397,6 +403,30 @@ function Files({ object, recordId, files, canEdit, currentUserId }: { object: st
 
   return (
     <div className="space-y-3">
+      {docs && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {docs.kinds
+            .filter((k) => k !== OTHER_DOCUMENT)
+            .map((k, i) => (
+              <span key={k} className={`rounded-full border px-2 py-0.5 text-xs ${have.has(k) ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : i < docs.expected ? 'border-red-200 bg-red-50 font-medium text-red-700' : 'border-line text-muted'}`}>
+                {k}
+                {have.has(k) ? ' ✓' : i < docs.expected ? ' missing' : ''}
+              </span>
+            ))}
+          {canEdit && (
+            <label className="ml-auto flex items-center gap-2 text-muted">
+              Attach as
+              <select className="field-input !w-auto" value={kind} onChange={(e) => setKind(e.target.value)}>
+                {docs.kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
       {canEdit && (
         <div
           onDragOver={(e) => {
@@ -457,6 +487,7 @@ function Files({ object, recordId, files, canEdit, currentUserId }: { object: st
                   {f.fileName}
                 </a>
                 <p className="text-xs text-muted">
+                  {f.label && <span className="mr-1.5 rounded bg-el-tint px-1.5 py-0.5 font-medium text-el">{f.label}</span>}
                   {sizeText(f.size)} · {f.uploadedBy} · {formatDateTimeIN(f.at)}
                 </p>
               </div>

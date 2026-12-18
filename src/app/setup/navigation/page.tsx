@@ -1,3 +1,4 @@
+import { subscribedApps } from '@/lib/pricing';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { NavigationForm } from '@/components/setup/navigation-form';
@@ -29,11 +30,11 @@ async function Navigation() {
   // Only what belongs in this app: its own objects and pages, the common ones and the objects its
   // records connect to (see app-scope). Tabs already in the app always stay available.
   const objOptions = objs
-    .filter((o) => objectInApp(app, o))
+    .filter((o) => objectInApp(app, o, subscribedApps(cu.org.subscription)))
     .map((o) => ({ key: o.apiName, label: o.pluralLabel }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const pageOptions = Object.keys(PAGE_LABELS)
-    .filter((k) => k !== 'home' && pageInApp(app, k))
+    .filter((k) => k !== 'home' && pageInApp(app, k, subscribedApps(cu.org.subscription)))
     .map((k) => ({ key: k, label: PAGE_LABELS[k] }));
   const options = [{ key: 'home', label: 'Home' }, ...objOptions, ...pageOptions];
   return (

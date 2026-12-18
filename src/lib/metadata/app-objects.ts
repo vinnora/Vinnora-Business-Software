@@ -10,7 +10,9 @@
  *   materials and work orders, equipment maintenance, engineering changes and quality checks.
  * - Marketing (Breeze): campaigns, social posts, email, SMS and WhatsApp campaigns, marketing
  *   journeys and surveys.
- * - People (Horizon): departments, employees, leave, payroll, recruitment, appraisals and fleet.
+ * - People (Horizon): departments, employees, leave, payroll, recruitment and appraisals.
+ * - Fleet (Trail): vehicles, routes, crew, trips, fuel and expenses, services, tyres and workshops
+ *   (fleet-objects.ts).
  */
 import {
   address,
@@ -50,6 +52,7 @@ import { MANUFACTURING_FIELD_ADDITIONS, MANUFACTURING_OBJECTS } from './manufact
 import { PLM_PURCHASE_FIELD_ADDITIONS, PLM_PURCHASE_OBJECTS } from './plm-purchase-objects';
 import { MARKETING_EXTRA_OBJECTS, MARKETING_FIELD_ADDITIONS } from './marketing-objects';
 import { SERVICE_EXTRA_OBJECTS, SERVICE_FIELD_ADDITIONS } from './service-objects';
+import { FLEET_FIELD_ADDITIONS, FLEET_OBJECTS } from './fleet-objects';
 import { ESI_EMPLOYEE, HR_FIELD_ADDITIONS, HR_OBJECTS, HR_PRIVATE_EXTRA, LEAVE_DAYS, NET_PAY, PF_EMPLOYEE } from './hr-objects';
 
 const PRIORITY = withDefault('Normal', 'Low', 'Normal', 'High', 'Urgent');
@@ -1484,68 +1487,6 @@ const people: StdObject[] = [
     listColumns: ['name', 'employee', 'reviewPeriod', 'status', 'finalRating', 'incrementPct'],
     highlights: ['employee', 'reviewPeriod', 'status', 'finalRating'],
   },
-  {
-    apiName: 'Vehicle',
-    label: 'Vehicle',
-    pluralLabel: 'Fleet',
-    element: 'horizon',
-    icon: 'car',
-    description: 'Company vehicles with their driver, documents and running costs.',
-    nameFieldLabel: 'Registration No.',
-    defaultSharing: 'read',
-    fields: [
-      text('make', 'Make'),
-      text('model', 'Model'),
-      pick('vehicleType', 'Type', vals('Car', 'Two-wheeler', 'Three-wheeler', 'Van / Pickup', 'Truck', 'Bus', 'Forklift')),
-      pick('fuelType', 'Fuel', vals('Petrol', 'Diesel', 'CNG', 'Electric', 'Hybrid')),
-      link('driver', 'Driver / Assigned To', 'Employee', { relationshipLabel: 'Vehicles' }),
-      pick('status', 'Status', withDefault('Active', 'Active', 'In Service', 'Idle', 'Sold'), { required: true, locked: true }),
-      date('purchaseDate', 'Purchase Date'),
-      money('purchaseCost', 'Purchase Cost'),
-      num('odometer', 'Odometer (km)'),
-      date('insuranceExpiry', 'Insurance Valid Until'),
-      date('pucExpiry', 'PUC Valid Until'),
-      date('fitnessExpiry', 'Fitness Certificate Until'),
-      date('permitExpiry', 'Permit Valid Until'),
-      text('fastag', 'FASTag ID'),
-      formula(
-        'documentsDue',
-        'Document Expiring in 30 Days',
-        'OR(AND(NOT(ISBLANK(insuranceExpiry)), insuranceExpiry - TODAY() <= 30), AND(NOT(ISBLANK(pucExpiry)), pucExpiry - TODAY() <= 30), AND(NOT(ISBLANK(fitnessExpiry)), fitnessExpiry - TODAY() <= 30))',
-        'checkbox',
-        { locked: true },
-      ),
-      rollup('fuelCost', 'Fuel Cost', 'VehicleLog', 'vehicle', 'sum', 'amount', 'currency', [where('logType', 'Fuel')]),
-      rollup('runningCost', 'Total Running Cost', 'VehicleLog', 'vehicle', 'sum', 'amount'),
-      notes(),
-    ],
-    listColumns: ['name', 'make', 'model', 'driver', 'insuranceExpiry', 'status'],
-    highlights: ['vehicleType', 'driver', 'status', 'documentsDue'],
-  },
-  {
-    apiName: 'VehicleLog',
-    label: 'Vehicle Log',
-    pluralLabel: 'Vehicle Logs',
-    element: 'horizon',
-    icon: 'gauge',
-    description: 'Fuel, service, tolls, challans and other costs for a vehicle.',
-    nameFieldLabel: 'Log No.',
-    autoNumber: 'VL-{000000}',
-    fields: [
-      parent('vehicle', 'Vehicle', 'Vehicle', 'Logs'),
-      pick('logType', 'Type', vals('Fuel', 'Service', 'Repair', 'Tyres', 'Toll / FASTag', 'Insurance', 'Challan / Fine', 'Other'), { required: true }),
-      date('logDate', 'Date', { required: true }),
-      num('odometer', 'Odometer (km)'),
-      num('litres', 'Litres / kWh', 2),
-      money('amount', 'Amount', { required: true }),
-      link('driver', 'Driver', 'Employee', { relationshipLabel: 'Vehicle Logs' }),
-      link('vendor', 'Vendor', 'Vendor', { relationshipLabel: 'Vehicle Logs' }),
-      text('billNumber', 'Bill No.'),
-      text('description', 'Details'),
-    ],
-    listColumns: ['name', 'vehicle', 'logType', 'logDate', 'amount', 'odometer'],
-    highlights: ['vehicle', 'logType', 'amount'],
-  },
 ];
 
 export const SERVICES_OBJECTS: StdObject[] = [...services, ...SERVICE_EXTRA_OBJECTS];
@@ -1553,7 +1494,8 @@ export const FINANCE_OBJECTS: StdObject[] = [...finance, ...FINANCE_EXTRA_OBJECT
 export const OPERATIONS_OBJECTS = operations;
 export const MARKETING_OBJECTS: StdObject[] = [...marketing, ...MARKETING_EXTRA_OBJECTS];
 export const PEOPLE_OBJECTS: StdObject[] = [...people, ...HR_OBJECTS];
-export const APP_OBJECTS: StdObject[] = [...SERVICES_OBJECTS, ...FINANCE_OBJECTS, ...operations, ...MARKETING_OBJECTS, ...PEOPLE_OBJECTS];
+export { FLEET_OBJECTS };
+export const APP_OBJECTS: StdObject[] = [...SERVICES_OBJECTS, ...FINANCE_OBJECTS, ...operations, ...MARKETING_OBJECTS, ...PEOPLE_OBJECTS, ...FLEET_OBJECTS];
 
 /** People records with pay or performance in them: hidden from everyone but HR and administrators. */
 export const HR_PRIVATE_OBJECTS = ['PayrollRun', 'Payslip', 'Appraisal', ...HR_PRIVATE_EXTRA];
@@ -1587,4 +1529,4 @@ function mergeAdditions(...sets: Record<string, StdField[]>[]): Record<string, S
   return out;
 }
 
-export const FIELD_ADDITIONS: Record<string, StdField[]> = mergeAdditions(FINANCE_FIELD_ADDITIONS, APP_FIELD_ADDITIONS, SALES_FIELD_ADDITIONS, INVENTORY_FIELD_ADDITIONS, MANUFACTURING_FIELD_ADDITIONS, PLM_PURCHASE_FIELD_ADDITIONS, HR_FIELD_ADDITIONS, MARKETING_FIELD_ADDITIONS, SERVICE_FIELD_ADDITIONS);
+export const FIELD_ADDITIONS: Record<string, StdField[]> = mergeAdditions(FINANCE_FIELD_ADDITIONS, APP_FIELD_ADDITIONS, SALES_FIELD_ADDITIONS, INVENTORY_FIELD_ADDITIONS, MANUFACTURING_FIELD_ADDITIONS, PLM_PURCHASE_FIELD_ADDITIONS, HR_FIELD_ADDITIONS, FLEET_FIELD_ADDITIONS, MARKETING_FIELD_ADDITIONS, SERVICE_FIELD_ADDITIONS);

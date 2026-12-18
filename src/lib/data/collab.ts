@@ -21,6 +21,8 @@ export interface CommentView {
 export interface FileView {
   id: string;
   fileName: string;
+  /** Which document it is, when it was attached as one. */
+  label: string | null;
   contentType: string;
   size: number;
   uploadedBy: string;
@@ -61,7 +63,7 @@ export async function listComments(cu: CU, recordId: string): Promise<CommentVie
 export async function listFiles(cu: CU, recordId: string): Promise<FileView[]> {
   const db = await getDb();
   const rows = await db
-    .select({ id: recordFiles.id, fileName: recordFiles.fileName, contentType: recordFiles.contentType, size: recordFiles.size, uploadedById: recordFiles.uploadedById, createdAt: recordFiles.createdAt })
+    .select({ id: recordFiles.id, fileName: recordFiles.fileName, label: recordFiles.label, contentType: recordFiles.contentType, size: recordFiles.size, uploadedById: recordFiles.uploadedById, createdAt: recordFiles.createdAt })
     .from(recordFiles)
     .where(and(eq(recordFiles.orgId, cu.org.id), eq(recordFiles.recordId, recordId)))
     .orderBy(desc(recordFiles.createdAt))
@@ -70,6 +72,7 @@ export async function listFiles(cu: CU, recordId: string): Promise<FileView[]> {
   return rows.map((r) => ({
     id: r.id,
     fileName: r.fileName,
+    label: r.label,
     contentType: r.contentType,
     size: r.size,
     uploadedById: r.uploadedById,

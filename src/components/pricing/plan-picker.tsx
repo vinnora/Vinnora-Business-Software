@@ -4,7 +4,7 @@ import { Check, Plus, Sparkles } from 'lucide-react';
 import { ElementIcon } from '@/components/icons';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
 import { elementOf } from '@/lib/elements';
-import { appRate, BEST_YEARLY_DISCOUNT, COMBOS, GST_RATE, PLAN_KEYS, PLANS, priceLabel, quote, rupees, TERMS, yearlySaving, type Selection } from '@/lib/pricing';
+import { appRate, BEST_YEARLY_DISCOUNT, COMBOS, CONTACT_EMAIL, GST_RATE, PLAN_KEYS, PLANS, priceLabel, quote, rupees, TERMS, yearlySaving, type Selection } from '@/lib/pricing';
 
 export type { Selection as PlanValue } from '@/lib/pricing';
 
@@ -29,7 +29,7 @@ export function TermToggle({ value, onChange }: { value: Selection; onChange: (v
 }
 
 /**
- * The five apps as cards to tick. `suggested` apps get a badge; `addOns` are offered with the combo
+ * The six apps as cards to tick. `suggested` apps get a badge; `addOns` are offered with the combo
  * price they unlock.
  */
 export function AppPicker({ value, onChange, suggested = [], addOns = [] }: { value: Selection; onChange: (v: Selection) => void; suggested?: AppKey[]; addOns?: AppKey[] }) {
@@ -232,7 +232,7 @@ export function ComboList({ value, onChange }: { value: Selection; onChange: (v:
             >
               <span className="flex items-center justify-between gap-2">
                 <span className="font-semibold">{c.name}</span>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">{Math.round(c.discount * 100)}% off</span>
+                {c.discount > 0 && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">{Math.round(c.discount * 100)}% off</span>}
               </span>
               <span className="mt-1 block text-xs text-muted">{c.apps.map((a) => APP_CATALOG[a].name).join(' + ')}</span>
               <span className="mt-2 block text-gray-700">{c.pitch}</span>
@@ -245,6 +245,54 @@ export function ComboList({ value, onChange }: { value: Selection; onChange: (v:
           </li>
         );
       })}
+    </ul>
+  );
+}
+
+/**
+ * Ready-made bundles for sign-up: one click sets the apps. The last card is for people who would
+ * rather ask: a suggestion or a demo by email.
+ */
+export function BundlePicker({ value, onChange }: { value: Selection; onChange: (v: Selection) => void }) {
+  const paid = value.plan === 'starter' ? 'growth' : value.plan;
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {COMBOS.filter((c) => c.featured).map((c) => {
+        const q = quote({ ...value, plan: paid, apps: c.apps });
+        const active = c.apps.length === value.apps.length && c.apps.every((a) => value.apps.includes(a));
+        return (
+          <li key={c.key}>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange({ ...value, apps: [...c.apps] })}
+              className={`h-full w-full rounded-xl border bg-white p-4 text-left text-sm transition ${active ? 'border-slate-900 ring-2 ring-slate-900' : 'border-line hover:border-slate-400'}`}
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="font-semibold">{c.name}</span>
+                {c.discount > 0 && <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">{Math.round(c.discount * 100)}% off</span>}
+              </span>
+              <span className="mt-1 block text-xs text-muted">{c.apps.map((a) => `${APP_CATALOG[a].name} (${APP_CATALOG[a].subtitle})`).join(' + ')}</span>
+              <span className="mt-2 block text-gray-700">{c.pitch}</span>
+              <span className="mt-2 block">
+                <span className="font-semibold">{rupees(q.perMonth)}</span>
+                <span className="text-muted"> / month on {q.plan.name} </span>
+                {q.comboSaving > 0 && <span className="text-xs text-muted line-through">{rupees(q.listPerMonth)}</span>}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+      <li>
+        <a
+          href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Help me choose my Vinnora apps')}`}
+          className="flex h-full w-full flex-col rounded-xl border border-dashed border-slate-400 bg-white p-4 text-left text-sm transition hover:border-slate-900"
+        >
+          <span className="font-semibold">Not sure? Talk to us</span>
+          <span className="mt-2 block text-gray-700">Tell us about your business and we will suggest the apps, show you a demo and work out the pack that saves you the most.</span>
+          <span className="mt-auto pt-2 font-medium underline">{CONTACT_EMAIL}</span>
+        </a>
+      </li>
     </ul>
   );
 }

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { ElementIcon } from '@/components/icons';
@@ -8,23 +9,35 @@ import { billingLocked, canOpenApp, requireUser } from '@/lib/auth/current';
 import { elementOf } from '@/lib/elements';
 import { CompanyBrand } from '@/components/shell/company-brand';
 import { listApps } from '@/lib/metadata/queries';
+import { SETUP_APP_COOKIE } from '@/lib/app-scope';
+import { subscribedApps } from '@/lib/pricing';
 
-/** App Launcher: the apps this user can open. With only one, the home address opens it straight away. */
-export default function Home() {
+/**
+ * The home address opens the user's app straight away: the one they last worked in, else the first
+ * app of the workspace's plan. The App Launcher (every app this user can open) shows at /?apps=1,
+ * which is where the app switcher's "All apps" goes.
+ */
+export default function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   return (
     <div className="min-h-screen">
       <Suspense fallback={<div className="h-16 bg-slate-950" />}>
-        <Launcher />
+        <Launcher searchParams={searchParams} />
       </Suspense>
     </div>
   );
 }
 
-async function Launcher() {
+async function Launcher({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const cu = await requireUser();
   if (billingLocked(cu)) redirect('/profile/plan/checkout');
   const visible = (await listApps(cu.org.id)).filter((a) => canOpenApp(cu, a.apiName));
   if (visible.length === 1) redirect(`/app/${visible[0].apiName}`);
+  if (visible.length > 1 && (await searchParams).apps === undefined) {
+    const last = (await cookies()).get(SETUP_APP_COOKIE)?.value;
+    // Subscribed apps come in the order of the catalogue; the admin's own apps after them.
+    const first = subscribedApps(cu.org.subscription).map((k) => visible.find((a) => a.apiName === k)).find(Boolean) ?? visible[0];
+    redirect(`/app/${(visible.find((a) => a.apiName === last) ?? first).apiName}`);
+  }
 
   return (
     <>
