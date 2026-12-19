@@ -27,7 +27,7 @@ import { compile, FormulaError, referencedFields } from '@/lib/formula/engine';
 import { describeObject } from '@/lib/metadata/describe';
 import { FIELD_TYPE_MAP, INLINE_EDIT_TYPES, type FieldType } from '@/lib/metadata/field-types';
 import { requireUser } from '@/lib/auth/current';
-import { API_NAME_RE, customFieldApiName, customObjectApiName, requireCustomize, SetupError } from './guard';
+import { API_NAME_RE, customFieldApiName, customObjectApiName, requireCustomize, requireDeveloper, SetupError } from './guard';
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -89,7 +89,7 @@ function validateObjectInput(i: ObjectInput) {
 
 export async function createObject(input: ObjectInput): Promise<Result<{ apiName: string }>> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const v = validateObjectInput(input);
     const apiName = customObjectApiName(v.label);
     if (!API_NAME_RE.test(apiName)) throw new SetupError('Use letters and numbers in the label');
@@ -153,7 +153,7 @@ export async function createObject(input: ObjectInput): Promise<Result<{ apiName
 
 export async function updateObject(apiName: string, input: ObjectInput): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, apiName);
     const v = validateObjectInput(input);
     const db = await getDb();
@@ -183,7 +183,7 @@ export async function updateObject(apiName: string, input: ObjectInput): Promise
 /** Deletes a custom object with its fields, layouts and all its records. */
 export async function deleteObject(apiName: string, confirmation: string): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, apiName);
     if (!obj.isCustom) throw new SetupError('Standard objects cannot be deleted');
     if (confirmation !== apiName) throw new SetupError(`Type ${apiName} to confirm`);
@@ -351,7 +351,7 @@ async function checkSettings(orgId: string, objApi: string, type: FieldType, s: 
 
 export async function createField(objectApi: string, input: FieldInput): Promise<Result<{ apiName: string }>> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     if (!FIELD_TYPE_MAP[input.type]) throw new SetupError('Choose a field type');
     const label = clean(input.label, 80);
@@ -409,7 +409,7 @@ export async function createField(objectApi: string, input: FieldInput): Promise
 
 export async function updateField(objectApi: string, fieldApi: string, input: Omit<FieldInput, 'type'>): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const f = obj.byApi[fieldApi];
     if (!f || f.isSystem || !f.id) throw new SetupError('This field cannot be edited here');
@@ -439,9 +439,34 @@ export async function updateField(objectApi: string, fieldApi: string, input: Om
   });
 }
 
-export async function deleteField(objectApi: string, fieldApi: string): Promise<Result> {
+/**
+ * A user control: rename fields (the headings people see on pages, lists and forms) and change their
+ * help text. Nothing else about the field changes; that is a developer control (updateField).
+ */
+export async function saveFieldLabels(objectApi: string, labels: Record<string, { label: string; helpText?: string }>): Promise<Result> {
   return run(async () => {
     const cu = await requireCustomize();
+    const obj = await loadObject(cu.org.id, objectApi);
+    const db = await getDb();
+    const changes = Object.entries(labels ?? {}).slice(0, 500);
+    for (const [fieldApi, input] of changes) {
+      const f = obj.byApi[fieldApi];
+      if (!f?.id) continue;
+      const label = clean(input?.label, 80);
+      if (!label) throw new SetupError(`Enter a label for ${f.label}`);
+      const helpText = clean(input?.helpText, 500) || null;
+      if (label === f.label && helpText === (f.helpText || null)) continue;
+      await db.update(fields).set({ label, helpText, updatedAt: new Date() }).where(and(eq(fields.id, f.id), eq(fields.orgId, cu.org.id)));
+    }
+    revalidateObject(objectApi);
+    revalidatePath('/app', 'layout');
+    return {};
+  });
+}
+
+export async function deleteField(objectApi: string, fieldApi: string): Promise<Result> {
+  return run(async () => {
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const f = obj.byApi[fieldApi];
     if (!f?.id || !f.isCustom) throw new SetupError('Only custom fields can be deleted');
@@ -551,6 +576,7 @@ async function linkFieldsOf(orgId: string, obj: Awaited<ReturnType<typeof loadOb
 /** Save the object's one page layout (creating it if the object has none). Changed in place on the record page. */
 export async function saveObjectLayout(objectApi: string, def: LayoutDefinition): Promise<Result> {
   return run(async () => {
+    // A user control: subscribers arrange their own pages.
     const cu = await requireCustomize();
     const obj = await loadObject(cu.org.id, objectApi);
     const layout = checkLayout(obj, def, await linkFieldsOf(cu.org.id, obj));
@@ -581,7 +607,7 @@ export interface RecordTypeInput {
 
 export async function saveRecordType(objectApi: string, id: string | null, input: RecordTypeInput): Promise<Result<{ id: string }>> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const label = clean(input.label, 80);
     if (!label) throw new SetupError('Enter a label');
@@ -656,7 +682,7 @@ function normalizeRule(obj: Awaited<ReturnType<typeof loadObject>>, input: Valid
 
 export async function saveValidationRule(objectApi: string, id: string | null, input: ValidationRuleInput): Promise<Result<{ id: string }>> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const values = normalizeRule(obj, input);
     const db = await getDb();
@@ -674,7 +700,7 @@ export async function saveValidationRule(objectApi: string, id: string | null, i
 
 export async function setValidationRuleActive(objectApi: string, id: string, isActive: boolean): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
     await db
@@ -688,7 +714,7 @@ export async function setValidationRuleActive(objectApi: string, id: string, isA
 
 /** The workspace's copy of a ready-made alert rule, creating it (on or off) when there is none yet. */
 async function alertTemplateRow(objectApi: string, key: string, createActive: boolean) {
-  const cu = await requireCustomize();
+  const cu = await requireDeveloper();
   const obj = await loadObject(cu.org.id, objectApi);
   const t = alertTemplate(key);
   if (!t || t.object !== obj.apiName) throw new SetupError('Ready-made alert rule not found');
@@ -731,7 +757,7 @@ export async function customiseAlertTemplate(objectApi: string, key: string): Pr
 
 export async function deleteValidationRule(objectApi: string, id: string): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
     await db.delete(validationRules).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id)));
@@ -756,7 +782,7 @@ const MATCHABLE_TYPES = new Set(['text', 'email', 'phone', 'url', 'gstin', 'pan'
 
 export async function saveDuplicateRule(objectApi: string, id: string | null, input: DuplicateRuleInput): Promise<Result<{ id: string }>> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const name = clean(input.name, 80);
     if (!name) throw new SetupError('Name the rule');
@@ -782,7 +808,7 @@ export async function saveDuplicateRule(objectApi: string, id: string | null, in
 
 export async function deleteDuplicateRule(objectApi: string, id: string): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
     await db.delete(duplicateRules).where(and(eq(duplicateRules.id, id), eq(duplicateRules.objectId, obj.id)));

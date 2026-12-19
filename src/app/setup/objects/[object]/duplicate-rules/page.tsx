@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { Plus } from 'lucide-react';
 import { MATCH_METHOD_LABELS } from '@/lib/setup/duplicate-methods';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { duplicateRules } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
@@ -22,7 +22,7 @@ export default function DuplicateRulesPage(props: PageProps<'/setup/objects/[obj
 
 async function Rules({ params }: PageProps<'/setup/objects/[object]/duplicate-rules'>) {
   const { object } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const db = await getDb();

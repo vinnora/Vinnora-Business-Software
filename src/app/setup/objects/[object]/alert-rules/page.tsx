@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { Plus, Sparkles } from 'lucide-react';
 import { AlertRuleToggle, CustomiseButton, TemplateToggle } from '@/components/setup/ready-made';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { ALERT_TEMPLATES, templatesFor } from '@/lib/automation/templates';
 import { getDb } from '@/lib/db';
 import { validationRules } from '@/lib/db/schema';
@@ -37,7 +37,7 @@ function StatePill({ on }: { on: boolean }) {
 
 async function Rules({ params }: PageProps<'/setup/objects/[object]/alert-rules'>) {
   const { object } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const db = await getDb();

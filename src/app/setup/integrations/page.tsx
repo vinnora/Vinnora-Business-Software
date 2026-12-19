@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { and, desc, eq } from 'drizzle-orm';
 import { ApiKeysPanel, WebhooksPanel } from '@/components/setup/integrations';
 import { ServerServices } from '@/components/setup/server-services';
-import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { hasSystemPermission, requireDeveloperSetup } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apiKeys, users, webhooks } from '@/lib/db/schema';
 import { listObjects } from '@/lib/metadata/queries';
@@ -21,7 +21,7 @@ export default function IntegrationsPage() {
 }
 
 async function Integrations() {
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
   const db = await getDb();
   const [keys, hooks, objs] = await Promise.all([

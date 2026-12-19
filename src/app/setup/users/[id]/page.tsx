@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { ResetPasswordForm, UserForm } from '@/components/setup/security-forms';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
 import type { Metadata } from 'next';
 
@@ -35,9 +35,13 @@ async function UserDetail({ params }: PageProps<'/setup/users/[id]'>) {
         {profile && (
           <p className="text-sm text-muted">
             Profile:{' '}
-            <Link href={`/setup/profiles/${profile.id}`} className="text-el hover:underline">
-              {profile.name}
-            </Link>
+            {isDeveloper(cu) ? (
+              <Link href={`/setup/profiles/${profile.id}`} className="text-el hover:underline">
+                {profile.name}
+              </Link>
+            ) : (
+              profile.name
+            )}
           </p>
         )}
       </div>

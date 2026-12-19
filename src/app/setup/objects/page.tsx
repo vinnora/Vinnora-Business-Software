@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { Plus } from 'lucide-react';
+import { LayoutPanelTop, Plus, Type } from 'lucide-react';
 import { ObjectIcon } from '@/components/icons';
 import { ObjectFilter } from '@/components/setup/object-filter';
-import { canOpenApp, requireSetupAccess } from '@/lib/auth/current';
+import { canOpenApp, isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { currentSetupApp } from '@/lib/setup/current-app';
 import { getDb } from '@/lib/db';
 import { fields } from '@/lib/db/schema';
@@ -13,7 +13,7 @@ import { listApps, listObjects } from '@/lib/metadata/queries';
 import { eq, sql } from 'drizzle-orm';
 import type { Metadata } from 'next';
 
-export const metadata: Metadata = { title: 'Object Manager' };
+export const metadata: Metadata = { title: 'Objects' };
 
 export default function ObjectManagerPage(props: PageProps<'/setup/objects'>) {
   return (
@@ -42,6 +42,43 @@ async function ObjectManager({ searchParams }: PageProps<'/setup/objects'>) {
     .groupBy(fields.objectId);
   const byObj = new Map(counts.map((c) => [c.objectId, c]));
   const rows = objs.filter((o) => (!app || objectSettingsInApp(app, o)) && (!q || `${o.label} ${o.pluralLabel} ${o.apiName} ${appsOf(o).map((a) => a.label).join(' ')}`.toLowerCase().includes(q)));
+
+  // Subscribers: the user controls of each object (page layout and field labels), not the object itself.
+  if (!isDeveloper(cu))
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <h1 className="text-2xl font-semibold">Page Layouts &amp; Labels</h1>
+            <p className="text-sm text-muted">Arrange where fields sit on each page, rename section headings and fields, and choose related lists{app ? ` in ${app.label}` : ''}.</p>
+          </div>
+          <div className="ml-auto">
+            <ObjectFilter defaultValue={q} />
+          </div>
+        </div>
+        <div className="card divide-y divide-line">
+          {rows.map((o) => {
+            const el = elementOf(o.element);
+            return (
+              <div key={o.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                <span className="grid h-7 w-7 place-items-center rounded text-white" style={{ background: el.primary }}>
+                  <ObjectIcon name={o.icon} className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1 font-medium">{o.pluralLabel}</span>
+                <Link href={`/setup/objects/${o.apiName}/layouts`} className="btn-secondary !py-1 text-sm">
+                  <LayoutPanelTop className="h-4 w-4" /> Page layout
+                </Link>
+                <Link href={`/setup/objects/${o.apiName}/labels`} className="btn-secondary !py-1 text-sm">
+                  <Type className="h-4 w-4" /> Field labels
+                </Link>
+              </div>
+            );
+          })}
+          {rows.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted">Nothing matches “{q}”.</p>}
+        </div>
+        <p className="text-xs text-muted">List columns are chosen on each list (Columns), and each app&apos;s Home dashboard from its Home page (Customise).</p>
+      </div>
+    );
 
   return (
     <div className="space-y-4">

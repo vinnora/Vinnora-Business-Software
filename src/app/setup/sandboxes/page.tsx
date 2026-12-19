@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { FlaskConical } from 'lucide-react';
 import { SandboxManager } from '@/components/setup/sandbox-manager';
-import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { hasSystemPermission, requireDeveloperSetup } from '@/lib/auth/current';
 import { listSandboxes, MAX_SANDBOXES, sandboxEmail } from '@/lib/sandbox/clone';
 import { deploymentHistory, KIND_LABELS, type Kind } from '@/lib/sandbox/deploy';
 import { formatDateTimeIN } from '@/lib/india';
@@ -22,7 +22,7 @@ export default function SandboxesPage() {
 const when = (d: Date) => formatDateTimeIN(d);
 
 async function Sandboxes() {
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
 
   if (cu.org.parentOrgId) {

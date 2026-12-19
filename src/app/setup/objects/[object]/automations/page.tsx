@@ -5,7 +5,7 @@ import { Suspense } from 'react';
 import { Plus, Sparkles, Zap } from 'lucide-react';
 import { AutomationToggle } from '@/components/setup/automation-toggle';
 import { CustomiseButton, TemplateToggle } from '@/components/setup/ready-made';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { ACTION_LABEL, OPERATOR_LABEL, TRIGGERS } from '@/lib/automation/catalog';
 import { AUTOMATION_TEMPLATES, templatesFor } from '@/lib/automation/templates';
 import { getDb } from '@/lib/db';
@@ -32,7 +32,7 @@ function StatePill({ on }: { on: boolean }) {
 
 async function Automations({ params }: PageProps<'/setup/objects/[object]/automations'>) {
   const { object } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const db = await getDb();

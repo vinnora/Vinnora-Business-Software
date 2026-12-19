@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { Lock, Plus } from 'lucide-react';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { FIELD_TYPE_MAP, type FieldType } from '@/lib/metadata/field-types';
 import { objectTitle } from '@/lib/metadata/page-title';
@@ -19,7 +19,7 @@ export default function FieldsPage(props: PageProps<'/setup/objects/[object]/fie
 
 async function Fields({ params }: PageProps<'/setup/objects/[object]/fields'>) {
   const { object } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const base = `/setup/objects/${obj.apiName}/fields`;

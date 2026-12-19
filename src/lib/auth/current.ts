@@ -8,6 +8,7 @@ import { orgs, profiles, users } from '@/lib/db/schema';
 import { ensureStandardApps } from '@/lib/metadata/upgrade';
 import { billingBlocked } from '@/lib/billing';
 import { appSubscribed } from '@/lib/pricing';
+import { workspaceSuspended } from '@/lib/platform/suspension';
 import { readSession } from './session';
 import { setRequestTimeZone } from '@/lib/time-zone';
 import { clientIp, DEFAULT_SESSION_HOURS, EMPTY_SHARING, ipAllowed, loadSharing } from './sharing';
@@ -45,6 +46,8 @@ export async function userContext(userId: string, orgId: string) {
     .limit(1);
   const row = rows[0];
   if (!row || !row.user.isActive) return null;
+  // Suspended by Vinnora (Settings → Subscribers): no sessions, API keys or web forms until reactivated.
+  if (await workspaceSuspended(row.org)) return null;
   const { passwordHash: _omit, ...user } = row.user;
   void _omit;
   // Whose records the user reaches beyond their own (role hierarchy, sharing rules, manual shares).
@@ -72,6 +75,25 @@ export async function requireSetupAccess() {
   const cu = await requireUser();
   if (!hasSystemPermission(cu, 'viewSetup') && !hasSystemPermission(cu, 'customizeApplication')) redirect('/');
   if (billingLocked(cu)) redirect('/profile/plan/checkout');
+  return cu;
+}
+
+/**
+ * Developers are the people of Vinnora's own workspace (VINNORA_DEVELOPER_ORG_ID) and its sandboxes.
+ * They get the developer controls: objects, fields, automations, rules, profiles, roles, sharing,
+ * security policy, sandboxes, deployment and the API. Subscribers get the user controls only (look and
+ * layout, users, templates, business settings, import and export), whatever their profile allows,
+ * so a subscriber can never give themselves developer controls.
+ */
+export function isDeveloper(cu: NonNullable<CurrentUser>): boolean {
+  const dev = process.env.VINNORA_DEVELOPER_ORG_ID?.trim();
+  return Boolean(dev) && (cu.org.id === dev || cu.org.parentOrgId === dev);
+}
+
+/** The current user if they may open a developer page of Settings, otherwise a redirect to Settings home. */
+export async function requireDeveloperSetup() {
+  const cu = await requireSetupAccess();
+  if (!isDeveloper(cu)) redirect('/setup');
   return cu;
 }
 

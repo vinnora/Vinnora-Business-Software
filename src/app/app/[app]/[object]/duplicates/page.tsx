@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ChevronLeft, Copy } from 'lucide-react';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { activeDuplicateRules, scanDuplicates } from '@/lib/data/duplicates';
 import { MAX_MERGE } from '@/lib/data/merge';
@@ -54,7 +54,7 @@ async function Duplicates({ params }: PageProps<'/app/[app]/[object]/duplicates'
       {!rules.length ? (
         <p className="card p-8 text-center text-sm text-muted">
           Duplicate rules decide which {obj.pluralLabel.toLowerCase()} count as the same (for example the same mobile number or a similar name).{' '}
-          {hasSystemPermission(cu, 'customizeApplication') ? (
+          {hasSystemPermission(cu, 'customizeApplication') && isDeveloper(cu) ? (
             <Link href={`/setup/objects/${obj.apiName}/duplicate-rules`} className="font-medium text-el hover:underline">
               Set up duplicate rules
             </Link>

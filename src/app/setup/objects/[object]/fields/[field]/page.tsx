@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { FieldEditor } from '@/components/setup/field-editor';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import type { FieldType } from '@/lib/metadata/field-types';
 import { fieldEditorData } from '@/lib/setup/editor-data';
@@ -19,7 +19,7 @@ export default function EditFieldPage(props: PageProps<'/setup/objects/[object]/
 
 async function EditField({ params }: PageProps<'/setup/objects/[object]/fields/[field]'>) {
   const { object, field } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   const f = obj?.byApi[field];
   if (!obj || !f || f.isSystem) notFound();

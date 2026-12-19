@@ -5,8 +5,13 @@
 
 export type SettingItem = { label: string; href: string; keywords?: string };
 
-/** Settings every app shares: the platform, objects, data, environments and integrations. */
-export const COMMON_SETTINGS: { title: string; items: SettingItem[] }[] = [
+export type SettingGroup = { title: string; items: SettingItem[] };
+
+/**
+ * User controls every app shares, for every administrator including subscribers: how the apps look
+ * and are laid out, users, templates and data.
+ */
+export const COMMON_SETTINGS: SettingGroup[] = [
   {
     title: 'Overview',
     items: [
@@ -15,26 +20,43 @@ export const COMMON_SETTINGS: { title: string; items: SettingItem[] }[] = [
     ],
   },
   {
-    title: 'Apps and Objects',
+    title: 'Look & Layout',
     items: [
+      { label: 'Home Dashboard', href: '/setup/home', keywords: 'home dashboard customise components charts order hide show colour' },
       { label: 'Navigation', href: '/setup/navigation', keywords: 'tabs navigation bar menu show hide order app name' },
-      { label: 'Email Templates', href: '/setup/email-templates', keywords: 'email template mail message sender from reply to recipient to cc bcc merge fields ready-made' },
-      { label: 'Object Manager', href: '/setup/objects', keywords: 'fields relationships alerts alert rules validation rules error success message toast dropdown picklist custom object new create automations automation workflow email whatsapp follow-up assign' },
+      { label: 'Page Layouts & Labels', href: '/setup/objects', keywords: 'page layout fields placement section heading headings rename label help text related lists columns highlights' },
     ],
   },
   {
-    title: 'Users & Security',
+    title: 'Templates',
+    items: [{ label: 'Email Templates', href: '/setup/email-templates', keywords: 'email template mail message sender from reply to recipient to cc bcc merge fields ready-made' }],
+  },
+  {
+    title: 'Users & Data',
     items: [
       { label: 'Users', href: '/setup/users', keywords: 'user add new invite deactivate reset password sign in login manager' },
+      { label: 'Import / Export', href: '/setup/import-export', keywords: 'import export csv excel xlsx spreadsheet upload download field mapping bulk update tally' },
+    ],
+  },
+];
+
+/**
+ * Developer controls: only Vinnora developers see these (isDeveloper). Objects and fields, logic,
+ * security model, environments and the API.
+ */
+export const DEVELOPER_SETTINGS: SettingGroup[] = [
+  {
+    title: 'Objects & Logic',
+    items: [{ label: 'Object Manager', href: '/setup/objects', keywords: 'fields relationships alerts alert rules validation rules error success message toast dropdown picklist custom object new create automations automation workflow email whatsapp follow-up assign duplicate rules access' }],
+  },
+  {
+    title: 'Security',
+    items: [
       { label: 'Profiles', href: '/setup/profiles', keywords: 'profile permission permissions system overall app access object access crud read create edit delete view all modify all field level security fls hide read only' },
       { label: 'Roles', href: '/setup/roles', keywords: 'role hierarchy manager reports to organisation chart territory' },
       { label: 'Sharing', href: '/setup/sharing', keywords: 'sharing organisation wide defaults owd private public read write sharing rules record access' },
       { label: 'Security Policy', href: '/setup/security', keywords: 'security password length complexity session timeout sign out ip address range whitelist allowed network login' },
     ],
-  },
-  {
-    title: 'Data',
-    items: [{ label: 'Import / Export', href: '/setup/import-export', keywords: 'import export csv excel xlsx spreadsheet upload download field mapping bulk update tally' }],
   },
   {
     title: 'Environments',
@@ -48,6 +70,23 @@ export const COMMON_SETTINGS: { title: string; items: SettingItem[] }[] = [
     items: [{ label: 'API & Webhooks', href: '/setup/integrations', keywords: 'api key rest webhook tally zoho shopify zapier make integration connect' }],
   },
 ];
+
+/**
+ * Vinnora's own back office: only administrators of Vinnora's live workspace see it (isPlatformAdmin).
+ * Every subscriber's workspace, plan and payments, and the controls to suspend or extend them.
+ */
+export const PLATFORM_SETTINGS: SettingGroup[] = [
+  {
+    title: 'Vinnora Platform',
+    items: [{ label: 'Subscribers', href: '/setup/subscribers', keywords: 'subscribers customers tenants workspaces companies plan payments renewals suspend reactivate extend trial expired console back office' }],
+  },
+];
+
+/** The user-control groups as shown to this person: developers reach objects through Object Manager instead. */
+export function commonSettingsFor(developer: boolean): SettingGroup[] {
+  if (!developer) return COMMON_SETTINGS;
+  return COMMON_SETTINGS.map((g) => ({ ...g, items: g.items.filter((i) => i.href !== '/setup/objects') })).filter((g) => g.items.length);
+}
 
 /** Settings of particular apps; which apps each belongs to is in SETTINGS_APPS (app-scope). */
 export const APP_SETTINGS: SettingItem[] = [

@@ -1,12 +1,19 @@
 /** Permission checks for Settings actions. Server-only. */
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
 
 export class SetupError extends Error {}
 
-/** The current user, if they may customise the application. */
+/** The current user, if they may customise the application (user controls: look and layout, labels). */
 export async function requireCustomize() {
   const cu = await requireUser();
   if (!hasSystemPermission(cu, 'customizeApplication')) throw new SetupError('You need the "Customise Application" permission to change this.');
+  return cu;
+}
+
+/** The current user, if they are a developer who may customise the application (developer controls). */
+export async function requireDeveloper() {
+  const cu = await requireCustomize();
+  if (!isDeveloper(cu)) throw new SetupError('Only Vinnora developers can change this.');
   return cu;
 }
 

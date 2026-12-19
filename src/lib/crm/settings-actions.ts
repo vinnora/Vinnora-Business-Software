@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apiKeys, orgs, users, webhooks, type OrgSettings } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
@@ -20,6 +20,13 @@ export type SettingsResult = { ok: true; message?: string } | { ok: false; error
 async function requireAdmin() {
   const cu = await requireUser();
   if (!hasSystemPermission(cu, 'customizeApplication')) throw new Error('Only administrators can change this');
+  return cu;
+}
+
+/** Developer controls (API keys, webhooks): an administrator who is also a Vinnora developer. */
+async function requireDeveloperAdmin() {
+  const cu = await requireAdmin();
+  if (!isDeveloper(cu)) throw new Error('Only Vinnora developers can change this');
   return cu;
 }
 
@@ -124,7 +131,7 @@ export async function resetWebFormAddress(): Promise<SettingsResult> {
 
 export async function createApiKey(name: string): Promise<SettingsResult & { key?: string }> {
   try {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const label = name.trim().slice(0, 80);
     if (label.length < 2) return { ok: false, error: 'Name the key after what will use it, e.g. Tally sync' };
     const key = `vnr_${randomBytes(24).toString('base64url')}`;
@@ -139,7 +146,7 @@ export async function createApiKey(name: string): Promise<SettingsResult & { key
 
 export async function revokeApiKey(id: string): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
     await db
       .update(apiKeys)
@@ -163,7 +170,7 @@ export interface WebhookInput {
 
 export async function createWebhook(input: WebhookInput): Promise<SettingsResult & { secret?: string }> {
   try {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const name = input.name.trim().slice(0, 80);
     if (name.length < 2) return { ok: false, error: 'Give the webhook a name' };
     const url = input.url.trim();
@@ -184,7 +191,7 @@ export async function createWebhook(input: WebhookInput): Promise<SettingsResult
 
 export async function setWebhookActive(id: string, isActive: boolean): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
     await db
       .update(webhooks)
@@ -197,7 +204,7 @@ export async function setWebhookActive(id: string, isActive: boolean): Promise<S
 
 export async function deleteWebhook(id: string): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
     await db.delete(webhooks).where(and(eq(webhooks.id, id), eq(webhooks.orgId, cu.org.id)));
     revalidatePath('/setup/integrations');
@@ -208,7 +215,7 @@ export async function deleteWebhook(id: string): Promise<SettingsResult> {
 /** Send a sample event now and report what the receiver answered. */
 export async function testWebhook(id: string): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
     const [hook] = await db
       .select()

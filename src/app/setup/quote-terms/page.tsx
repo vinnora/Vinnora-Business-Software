@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { QuoteTermsForm } from '@/components/setup/quote-terms-form';
 import { settingOutsideApp } from '@/components/setup/app-gate';
-import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { defaultTermsFor, quoteTermsOf } from '@/lib/crm/quote-terms';
 import type { Metadata } from 'next';
 
@@ -28,7 +28,7 @@ async function QuoteTerms() {
         <h1 className="text-2xl font-semibold">Quotation Terms</h1>
         <p className="text-sm text-muted">Standard terms &amp; conditions filled into every new quotation. You can still edit them on each quotation.</p>
       </div>
-      <QuoteTermsForm initial={t} suggested={defaultTermsFor(cu.org.settings?.businessType)} />
+      <QuoteTermsForm initial={t} suggested={defaultTermsFor(cu.org.settings?.businessType)} canEditChoices={isDeveloper(cu)} />
     </div>
   );
 }

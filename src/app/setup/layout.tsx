@@ -5,8 +5,9 @@ import { ChevronLeft } from 'lucide-react';
 import { UserMenu } from '@/components/user-menu';
 import { SetupNav, SetupNavMobile } from '@/components/setup/setup-nav';
 import { SandboxBadge } from '@/components/shell/sandbox-badge';
-import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { elementVars } from '@/lib/elements';
+import { isPlatformAdmin } from '@/lib/platform/access';
 import { currentSetupApp } from '@/lib/setup/current-app';
 
 export const metadata: Metadata = { title: { default: 'Settings · Vinnora', template: '%s · Vinnora' } };
@@ -40,7 +41,9 @@ async function SetupMenu({ mobile }: { mobile?: boolean }) {
   const cu = await requireSetupAccess();
   const app = await currentSetupApp(cu);
   const a = app ? { apiName: app.apiName, label: app.label } : null;
-  return mobile ? <SetupNavMobile app={a} /> : <SetupNav app={a} />;
+  const developer = isDeveloper(cu);
+  const platformAdmin = isPlatformAdmin(cu);
+  return mobile ? <SetupNavMobile app={a} developer={developer} platformAdmin={platformAdmin} /> : <SetupNav app={a} developer={developer} platformAdmin={platformAdmin} />;
 }
 
 async function SetupHeader() {
@@ -57,7 +60,7 @@ async function SetupHeader() {
           <div className="text-[11px] leading-tight text-white/70">{cu.org.name}</div>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          {cu.org.parentOrgId && <SandboxBadge name={cu.org.sandboxName ?? ''} canDeploy={hasSystemPermission(cu, 'customizeApplication')} />}
+          {cu.org.parentOrgId && <SandboxBadge name={cu.org.sandboxName ?? ''} canDeploy={hasSystemPermission(cu, 'customizeApplication') && isDeveloper(cu)} />}
           <UserMenu name={cu.user.name} email={cu.user.email} />
         </div>
       </div>

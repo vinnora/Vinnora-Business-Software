@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { getDb } from '@/lib/db';
 import { automations, type AutomationAction, type FilterCondition } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
-import { requireCustomize, SetupError } from '@/lib/setup/guard';
+import { requireDeveloper, SetupError } from '@/lib/setup/guard';
 import { CONDITION_OPERATORS, MAX_ACTIONS, MAX_CONDITIONS, type Trigger } from './catalog';
 import { automationFormData, type AutomationFormData } from './form-data';
 import { automationTemplate } from './templates';
@@ -132,7 +132,7 @@ function normalizeAutomation(obj: ObjectInfo, d: AutomationFormData, input: Auto
 
 export async function saveAutomation(objectApi: string, id: string | null, input: AutomationInput): Promise<Result<{ id: string }>> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await describeObject(cu.org.id, objectApi);
     if (!obj) throw new SetupError('Object not found');
     const d = await automationFormData(cu.org.id, obj);
@@ -163,7 +163,7 @@ export async function saveAutomation(objectApi: string, id: string | null, input
 
 /** The workspace's copy of a template, creating it (switched on or off) when there is none yet. */
 async function templateRow(objectApi: string, key: string, createActive: boolean) {
-  const cu = await requireCustomize();
+  const cu = await requireDeveloper();
   const obj = await describeObject(cu.org.id, objectApi);
   const t = automationTemplate(key);
   if (!obj || !t || t.object !== obj.apiName) throw new SetupError('Ready-made automation not found');
@@ -207,7 +207,7 @@ export async function customiseAutomationTemplate(objectApi: string, key: string
 
 export async function setAutomationActive(objectApi: string, id: string, isActive: boolean): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await describeObject(cu.org.id, objectApi);
     if (!obj || !UUID_RE.test(id)) throw new SetupError('Automation not found');
     const db = await getDb();
@@ -222,7 +222,7 @@ export async function setAutomationActive(objectApi: string, id: string, isActiv
 
 export async function deleteAutomation(objectApi: string, id: string): Promise<Result> {
   return run(async () => {
-    const cu = await requireCustomize();
+    const cu = await requireDeveloper();
     const obj = await describeObject(cu.org.id, objectApi);
     if (!obj || !UUID_RE.test(id)) throw new SetupError('Automation not found');
     const db = await getDb();

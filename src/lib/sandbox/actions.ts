@@ -4,7 +4,7 @@
 import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { hasSystemPermission, requireUser, userContext } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireUser, userContext } from '@/lib/auth/current';
 import { createSession } from '@/lib/auth/session';
 import { loadSampleData } from '@/lib/crm/sample-data';
 import { getDb } from '@/lib/db';
@@ -16,7 +16,7 @@ export type SandboxResult = { ok: true; message?: string } | { ok: false; error:
 
 async function requireAdmin() {
   const cu = await requireUser();
-  if (!hasSystemPermission(cu, 'customizeApplication')) throw new SandboxError('Only administrators can manage sandboxes');
+  if (!hasSystemPermission(cu, 'customizeApplication') || !isDeveloper(cu)) throw new SandboxError('Only Vinnora developers can manage sandboxes');
   return cu;
 }
 
@@ -122,7 +122,7 @@ export async function deploy(chosen: string[]): Promise<DeployResult> {
     const email = liveEmail(cu.user.email, cu.org.sandboxName);
     const liveUserId = email ? await counterpartUser(cu.org.parentOrgId, email) : null;
     const live = liveUserId ? await userContext(liveUserId, cu.org.parentOrgId) : null;
-    if (!live || !hasSystemPermission(live, 'customizeApplication')) throw new SandboxError('Only administrators of the live workspace can deploy to it');
+    if (!live || !hasSystemPermission(live, 'customizeApplication') || !isDeveloper(live)) throw new SandboxError('Only administrators of the live workspace can deploy to it');
     const items = await deployToLive(cu.org, chosen.slice(0, 500).map(String), { liveUserId: live.user.id, name: live.user.name });
     revalidatePath('/', 'layout');
     return { ok: true, items };

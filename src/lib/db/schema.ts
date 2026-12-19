@@ -47,6 +47,8 @@ export const orgs = pgTable('orgs', {
   parentOrgId: uuid('parent_org_id').references((): AnyPgColumn => orgs.id, { onDelete: 'cascade' }),
   /** A sandbox's short name, also added to its users' emails (priya@firm.com.uat). */
   sandboxName: text('sandbox_name'),
+  /** What Vinnora's own staff set from the subscriber console (src/lib/platform): suspension, notes and their log. Subscribers never write it. */
+  platform: jsonb('platform').$type<PlatformState>(),
   createdAt: createdAt(),
 });
 
@@ -874,6 +876,24 @@ export interface HomeLayout {
   order: string[];
   hidden: string[];
   extra: HomeExtra[];
+}
+
+/** Kept by Vinnora's staff about a subscriber's workspace (Settings → Subscribers). */
+export interface PlatformState {
+  /** Set while the workspace is suspended: nobody in it (or its sandboxes) can sign in or use the API. */
+  suspended?: { at: string; by: string; reason: string };
+  /** Staff notes about the subscriber. */
+  notes?: string;
+  /** What staff did to the workspace, newest last (the last 50). */
+  log?: PlatformEvent[];
+}
+
+export interface PlatformEvent {
+  at: string;
+  /** The staff member's name and email. */
+  by: string;
+  action: 'suspended' | 'reactivated' | 'plan' | 'notes';
+  detail: string;
 }
 
 export interface Subscription {

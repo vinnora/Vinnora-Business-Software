@@ -23,7 +23,7 @@ import { ServiceButtons, ServicePanels } from '@/components/service/record-extra
 import { LayoutEditor } from '@/components/setup/layout-editor';
 import { activeDocTemplate, DOC_TEMPLATE_APP, hasDocTemplates } from '@/lib/templates/documents';
 import { ShareButton } from '@/components/records/share-button';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
 import { fieldAccess, objectAccess, shareLevel } from '@/lib/data/access';
 import { listComments, listFiles } from '@/lib/data/collab';
 import { isPrintable } from '@/lib/crm/documents';
@@ -387,7 +387,7 @@ async function Activity({ appHref, objectApi, recordId, canEdit }: { appHref: st
       files={files}
       history={history}
       historyEnabled={obj.trackHistory}
-      historySettingsHref={hasSystemPermission(cu, 'customizeApplication') ? `/setup/objects/${obj.apiName}` : undefined}
+      historySettingsHref={hasSystemPermission(cu, 'customizeApplication') && isDeveloper(cu) ? `/setup/objects/${obj.apiName}` : undefined}
       fields={fields}
       appHref={appHref}
       timeline={timeline}

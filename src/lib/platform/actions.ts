@@ -1,0 +1,131 @@
+'use server';
+
+/**
+ * What Vinnora's staff can do to a subscriber's workspace from the subscriber console: suspend and
+ * reactivate it, set its plan without a payment (a trial, an offline payment, a goodwill extension)
+ * and keep notes. Every action checks the caller is an administrator of Vinnora's own workspace and
+ * is written to the workspace's log.
+ */
+import { and, eq, isNull } from 'drizzle-orm';
+import { revalidatePath } from 'next/cache';
+import { APP_KEYS, isAppKey, type AppKey } from '@/lib/app-catalog';
+import { getDb } from '@/lib/db';
+import { orgs, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
+import { formatDateIN } from '@/lib/india';
+import { appsLabel, isPlanKey, planOf, quote, subscribedApps, TERM_MONTHS, TERMS } from '@/lib/pricing';
+import { platformAdmin, vinnoraOrgId } from './access';
+
+export type Result = { ok: true; message: string } | { ok: false; error: string };
+
+type Admin = Awaited<ReturnType<typeof platformAdmin>>;
+type OrgRow = typeof orgs.$inferSelect;
+const LOG_KEPT = 50;
+const IST = 'Asia/Kolkata';
+
+class ConsoleError extends Error {}
+
+const logged = (platform: PlatformState | null, cu: Admin, action: PlatformEvent['action'], detail: string): PlatformEvent[] =>
+  [...(platform?.log ?? []), { at: new Date().toISOString(), by: `${cu.user.name} (${cu.user.email})`, action, detail }].slice(-LOG_KEPT);
+
+/** "Growth · CRM + Finance · Yearly · paid until 31/03/2027" */
+function describe(sub: Subscription | null): string {
+  if (!sub) return 'no plan (from before plans)';
+  const term = TERMS.find((t) => t.months === sub.months)?.label ?? `${sub.months} months`;
+  const until = sub.paidUntil ? ` · paid until ${formatDateIN(sub.paidUntil, IST)}` : '';
+  return `${planOf(sub).name} · ${appsLabel(subscribedApps(sub))} · ${term}${until}${sub.status === 'pending' ? ' · not paid yet' : ''}`;
+}
+
+/** Loads the live workspace under a row lock, applies `change` and saves what it returns. */
+async function change(orgId: string, make: (org: OrgRow, cu: Admin) => { set: Partial<Pick<OrgRow, 'platform' | 'subscription'>>; message: string }): Promise<Result> {
+  try {
+    const cu = await platformAdmin();
+    const db = await getDb();
+    const message = await db.transaction(async (tx) => {
+      const [org] = await tx.select().from(orgs).where(and(eq(orgs.id, orgId), isNull(orgs.parentOrgId))).for('update').limit(1);
+      if (!org) throw new ConsoleError('Workspace not found');
+      const out = make(org, cu);
+      await tx.update(orgs).set(out.set).where(eq(orgs.id, org.id));
+      return out.message;
+    });
+    revalidatePath('/setup/subscribers', 'layout');
+    return { ok: true, message };
+  } catch (e) {
+    // Only our own messages reach the screen; anything else is logged on the server.
+    if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
+    console.error('Subscriber console', e);
+    return { ok: false, error: 'Something went wrong. Nothing was changed.' };
+  }
+}
+
+export async function suspendWorkspace(orgId: string, reason: string): Promise<Result> {
+  const why = String(reason ?? '').trim().slice(0, 300);
+  return change(orgId, (org, cu) => {
+    if (org.id === vinnoraOrgId()) throw new ConsoleError("Vinnora's own workspace can't be suspended.");
+    if (org.platform?.suspended) throw new ConsoleError('This workspace is already suspended.');
+    if (why.length < 3) throw new ConsoleError('Give a reason, so the next person knows why.');
+    const at = new Date().toISOString();
+    return {
+      set: { platform: { ...org.platform, suspended: { at, by: cu.user.name, reason: why }, log: logged(org.platform, cu, 'suspended', why) } },
+      message: `${org.name} is suspended. Its users are signed out on their next click.`,
+    };
+  });
+}
+
+export async function reactivateWorkspace(orgId: string): Promise<Result> {
+  return change(orgId, (org, cu) => {
+    if (!org.platform?.suspended) throw new ConsoleError('This workspace is not suspended.');
+    const { suspended: was, ...rest } = org.platform;
+    return { set: { platform: { ...rest, log: logged(org.platform, cu, 'reactivated', `Was suspended: ${was.reason}`) } }, message: `${org.name} can sign in again.` };
+  });
+}
+
+export interface PlanInput {
+  plan: string;
+  apps: string[];
+  months: number;
+  /** YYYY-MM-DD: the last day the plan is paid for. Needed on a paid plan. */
+  paidUntil: string;
+  /** Why the plan is set by hand (trial, paid by bank transfer…). */
+  note: string;
+}
+
+/**
+ * Sets a workspace's plan, apps, term and paid-until date without a payment. An open checkout stays:
+ * if the subscriber pays it later, that payment's plan applies as usual.
+ */
+export async function setSubscriberPlan(orgId: string, input: PlanInput): Promise<Result> {
+  return change(orgId, (org, cu) => {
+    if (!isPlanKey(input.plan)) throw new ConsoleError('Choose a plan.');
+    const apps: AppKey[] = APP_KEYS.filter((k) => (input.apps ?? []).filter(isAppKey).includes(k));
+    if (!apps.length) throw new ConsoleError('Choose at least one app.');
+    if (!TERM_MONTHS.includes(input.months)) throw new ConsoleError('Choose monthly or yearly.');
+    const note = String(input.note ?? '').trim().slice(0, 300);
+    if (note.length < 3) throw new ConsoleError('Say why the plan is being set by hand (trial, paid by bank transfer…).');
+    const q = quote({ plan: input.plan, apps, months: input.months });
+    let paidUntil: string | undefined;
+    if (q.total > 0) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.paidUntil ?? '')) throw new ConsoleError('A paid plan needs a paid-until date.');
+      // The whole of that day, in India.
+      const end = new Date(`${input.paidUntil}T23:59:59+05:30`);
+      if (Number.isNaN(end.getTime())) throw new ConsoleError('The paid-until date is not a real date.');
+      if (end.getTime() > Date.now() + 5 * 366 * 86400_000) throw new ConsoleError('The paid-until date is more than five years away.');
+      paidUntil = end.toISOString();
+    }
+    const { paidUntil: _was, status: _status, ...kept } = org.subscription ?? { months: q.months, startedAt: new Date().toISOString() };
+    void _was;
+    void _status;
+    const subscription: Subscription = { ...kept, plan: input.plan, apps, months: q.months, pricePerMonth: q.perMonth, status: 'active', ...(paidUntil ? { paidUntil } : {}) };
+    const detail = `${describe(subscription)} (was: ${describe(org.subscription)}). ${note}`;
+    return { set: { subscription, platform: { ...org.platform, log: logged(org.platform, cu, 'plan', detail) } }, message: `Plan saved: ${describe(subscription)}.` };
+  });
+}
+
+export async function saveSubscriberNotes(orgId: string, notes: string): Promise<Result> {
+  const text = String(notes ?? '').trim().slice(0, 2000);
+  return change(orgId, (org, cu) => {
+    if ((org.platform?.notes ?? '') === text) throw new ConsoleError('Nothing changed.');
+    const { notes: _old, ...rest } = org.platform ?? {};
+    void _old;
+    return { set: { platform: { ...rest, ...(text ? { notes: text } : {}), log: logged(org.platform, cu, 'notes', text ? 'Notes updated' : 'Notes cleared') } }, message: 'Notes saved.' };
+  });
+}

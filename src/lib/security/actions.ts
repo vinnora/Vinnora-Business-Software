@@ -9,7 +9,7 @@ import bcrypt from 'bcryptjs';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
 import { clientIp, ipAllowed, passwordProblem, validIpEntry } from '@/lib/auth/sharing';
 import { objectAccess, recordAccess } from '@/lib/data/access';
 import { getDb } from '@/lib/db';
@@ -27,6 +27,12 @@ type CU = Awaited<ReturnType<typeof requireUser>>;
 async function requirePerm(...keys: string[]): Promise<CU> {
   const cu = await requireUser();
   if (!keys.some((k) => hasSystemPermission(cu, k))) throw new Error(`You need the "${SYSTEM_PERMISSIONS.find((p) => p.key === keys[0])?.label ?? keys[0]}" permission to change this.`);
+  return cu;
+}
+/** Developer controls (profiles, roles, sharing, security policy): the permission, and being a Vinnora developer. */
+async function requireDevPerm(...keys: string[]): Promise<CU> {
+  const cu = await requirePerm(...keys);
+  if (!isDeveloper(cu)) throw new Error('Only Vinnora developers can change this.');
   return cu;
 }
 /** Runs an action, turning thrown errors into a failed result. */
@@ -132,7 +138,7 @@ export async function resetUserPassword(id: string, password: string): Promise<R
 
 export async function createProfile(input: { name: string; description?: string; cloneFromId?: string }): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageProfiles');
+    const cu = await requireDevPerm('manageProfiles');
     const db = await getDb();
     const name = clean(input.name, 60);
     if (name.length < 2) return fail('Name the profile');
@@ -157,7 +163,7 @@ export async function createProfile(input: { name: string; description?: string;
 /** Overall permissions and app access of a profile. The Administrator profile keeps full rights. */
 export async function saveProfileSettings(id: string, input: { name: string; description?: string; systemPermissions: Record<string, boolean>; appAccess: string[] }): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageProfiles');
+    const cu = await requireDevPerm('manageProfiles');
     const db = await getDb();
     const [p] = await db.select().from(profiles).where(and(eq(profiles.id, id), eq(profiles.orgId, cu.org.id))).limit(1);
     if (!p) return fail('Profile not found');
@@ -188,7 +194,7 @@ function normalise(p: ObjectPermission): ObjectPermission {
 /** Object permissions of one profile, for the objects given (others unchanged). */
 export async function saveObjectPermissions(profileId: string, perms: Record<string, ObjectPermission>): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageProfiles');
+    const cu = await requireDevPerm('manageProfiles');
     const db = await getDb();
     const [p] = await db.select().from(profiles).where(and(eq(profiles.id, profileId), eq(profiles.orgId, cu.org.id))).limit(1);
     if (!p) return fail('Profile not found');
@@ -204,7 +210,7 @@ export async function saveObjectPermissions(profileId: string, perms: Record<str
 /** One object's access across several profiles (Object Manager → Access). */
 export async function saveObjectAccessByProfile(objectApi: string, byProfile: Record<string, ObjectPermission>): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageProfiles');
+    const cu = await requireDevPerm('manageProfiles');
     const db = await getDb();
     const profs = await db.select().from(profiles).where(eq(profiles.orgId, cu.org.id));
     for (const p of profs) {
@@ -222,7 +228,7 @@ export async function saveObjectAccessByProfile(objectApi: string, byProfile: Re
  */
 export async function saveFieldPermissions(objectApi: string, byProfile: Record<string, Record<string, FieldPermission>>): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageProfiles');
+    const cu = await requireDevPerm('manageProfiles');
     const db = await getDb();
     const obj = await describeObject(cu.org.id, objectApi);
     if (!obj) return fail('Object not found');
@@ -249,7 +255,7 @@ export async function saveFieldPermissions(objectApi: string, byProfile: Record<
 
 export async function deleteProfile(id: string): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageProfiles');
+    const cu = await requireDevPerm('manageProfiles');
     const db = await getDb();
     const [p] = await db.select().from(profiles).where(and(eq(profiles.id, id), eq(profiles.orgId, cu.org.id))).limit(1);
     if (!p) return fail('Profile not found');
@@ -266,7 +272,7 @@ export async function deleteProfile(id: string): Promise<Result> {
 
 export async function saveRole(id: string | null, input: { name: string; description?: string; parentRoleId?: string | null }): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageUsers', 'customizeApplication');
+    const cu = await requireDevPerm('manageUsers', 'customizeApplication');
     const db = await getDb();
     const name = clean(input.name, 60);
     if (name.length < 2) return fail('Name the role');
@@ -290,7 +296,7 @@ export async function saveRole(id: string | null, input: { name: string; descrip
 
 export async function deleteRole(id: string): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('manageUsers', 'customizeApplication');
+    const cu = await requireDevPerm('manageUsers', 'customizeApplication');
     const db = await getDb();
     if ((await db.select({ id: roles.id }).from(roles).where(and(eq(roles.orgId, cu.org.id), eq(roles.parentRoleId, id))).limit(1)).length) return fail('Move or delete the roles below it first');
     if ((await db.select({ id: users.id }).from(users).where(and(eq(users.orgId, cu.org.id), eq(users.roleId, id))).limit(1)).length) return fail('Move its users to another role first');
@@ -309,7 +315,7 @@ const SHARING = ['private', 'read', 'readwrite'] as const;
 /** Organisation-wide defaults: how open each object's records are to everyone. */
 export async function saveSharingDefaults(defaults: Record<string, string>): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('customizeApplication');
+    const cu = await requireDevPerm('customizeApplication');
     const db = await getDb();
     for (const [api, v] of Object.entries(defaults || {})) {
       if (!(SHARING as readonly string[]).includes(v)) continue;
@@ -322,7 +328,7 @@ export async function saveSharingDefaults(defaults: Record<string, string>): Pro
 
 export async function saveSharingRule(id: string | null, input: { objectApiName: string; name: string; ownerRoleId: string; shareWithRoleId: string; access: string; isActive?: boolean }): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('customizeApplication');
+    const cu = await requireDevPerm('customizeApplication');
     const db = await getDb();
     const name = clean(input.name, 80);
     if (name.length < 2) return fail('Name the rule');
@@ -341,7 +347,7 @@ export async function saveSharingRule(id: string | null, input: { objectApiName:
 
 export async function deleteSharingRule(id: string): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('customizeApplication');
+    const cu = await requireDevPerm('customizeApplication');
     const db = await getDb();
     await db.delete(sharingRules).where(and(eq(sharingRules.id, id), eq(sharingRules.orgId, cu.org.id)));
     return done('Sharing rule deleted.');
@@ -422,7 +428,7 @@ export async function recordSharing(objectApi: string, recordId: string) {
 
 export async function saveSecurityPolicy(input: SecurityPolicy): Promise<Result> {
   return run(async () => {
-    const cu = await requirePerm('customizeApplication');
+    const cu = await requireDevPerm('customizeApplication');
     const min = Math.round(Number(input.passwordMinLength) || 8);
     if (min < 8 || min > 64) return fail('Minimum password length must be between 8 and 64');
     const hours = Math.round(Number(input.sessionHours) || 168);

@@ -18,7 +18,7 @@ import { GlobalSearch } from '@/components/shell/global-search';
 import { ReminderBell } from '@/components/shell/reminder-bell';
 import { SandboxBadge } from '@/components/shell/sandbox-badge';
 import { HeaderTimer } from '@/components/service/service-ui';
-import { billingLocked, canOpenApp, hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { billingLocked, canOpenApp, hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
 import { BillingNotice } from '@/components/billing/billing-notice';
 import { dueReminders } from '@/lib/crm/reminders';
 import { siteOrigin } from '@/lib/crm/share-link';
@@ -175,7 +175,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
               <Link href={`/app/${app.apiName}/search`} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/15 md:hidden" title="Search" aria-label="Search">
                 <Search className="h-5 w-5" />
               </Link>
-              {cu.org.parentOrgId && <SandboxBadge name={cu.org.sandboxName ?? ''} canDeploy={hasSystemPermission(cu, 'customizeApplication')} />}
+              {cu.org.parentOrgId && <SandboxBadge name={cu.org.sandboxName ?? ''} canDeploy={hasSystemPermission(cu, 'customizeApplication') && isDeveloper(cu)} />}
               {objectAccess(cu, 'Timesheet').create && <HeaderTimer running={timer ? { since: String(timer.data.timerStartedAt ?? ''), label: String(timer.data.description || timer.name) } : null} />}
               {reminders && <ReminderBell items={reminders.items} total={reminders.total} appHref={`/app/${app.apiName}`} />}
               {canSetup && (

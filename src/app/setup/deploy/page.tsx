@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { Rocket } from 'lucide-react';
 import { DeployForm } from '@/components/setup/deploy-form';
-import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { hasSystemPermission, requireDeveloperSetup } from '@/lib/auth/current';
 import { compareWithLive, KIND_LABELS } from '@/lib/sandbox/deploy';
 import type { Metadata } from 'next';
 
@@ -19,7 +19,7 @@ export default function DeployPage() {
 
 /** In a sandbox: what differs from the live workspace, to deploy. */
 async function Deploy() {
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
 
   if (!cu.org.parentOrgId) {
