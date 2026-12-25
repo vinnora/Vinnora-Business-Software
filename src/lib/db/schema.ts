@@ -4,6 +4,7 @@
  * values in the `data` JSONB column. That one engine gives standard and custom objects the same
  * customisation (fields, layouts, rules, automation, permissions, list views).
  */
+import type { DashboardComponent } from '../dashboard/types';
 import { sql } from 'drizzle-orm';
 import { boolean, customType, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
@@ -833,6 +834,8 @@ export interface SecurityPolicy {
 }
 
 export interface OrgSettings {
+  /** Each app's home dashboard as an admin set it for everyone, by app api name. People who haven't arranged their own see this. */
+  homeDefaults?: Record<string, HomeLayout>;
   /** The company's logo (Company Details): a small PNG, JPEG or WebP data URL, shown in the app launcher. */
   logo?: string | null;
   /** Version of the standard metadata the workspace has (src/lib/metadata/upgrade.ts). */
@@ -904,11 +907,13 @@ export interface HomeExtra {
   object: string;
   kind: 'count' | 'recent';
 }
-/** Component keys: "health", "trend", "m:<metric>", "l:<list>" and "x:<extra id>". */
+/** Component keys: "health", "trend", "m:<metric>", "l:<list>", "x:<extra id>" and "c:<component id>". */
 export interface HomeLayout {
   order: string[];
   hidden: string[];
   extra: HomeExtra[];
+  /** The dashboard's charts and figures (src/lib/dashboard). Absent: the app's standard ones. */
+  components?: DashboardComponent[];
 }
 
 /** Kept by Vinnora's staff about a subscriber's workspace (Settings → Subscribers). */
@@ -1083,6 +1088,8 @@ export type LayoutWidget =
   | { id: string; type: 'path'; column: 'top' }
   | { id: string; type: 'appPanels'; column: 'top' }
   | { id: string; type: 'activity'; column: 'main' | 'side' }
+  /** Fleet routes: the start, the stops in between and the end, drawn like a map. */
+  | { id: string; type: 'routeMap'; column: 'main' | 'side' }
   /** The record a Link field points to, with a few of its fields (e.g. the customer on a deal). */
   | { id: string; type: 'relatedRecord'; column: 'main' | 'side'; field: string; fields: string[]; title?: string }
   /** Fixed text, e.g. instructions for whoever fills in the record. */

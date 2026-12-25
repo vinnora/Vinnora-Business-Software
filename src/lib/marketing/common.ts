@@ -11,6 +11,7 @@ import { objects, orgs, records, type MarketingSettings, type OrgSettings } from
 import { objectAccess } from '@/lib/data/access';
 import { decryptValue, encryptValue } from '@/lib/data/crypto';
 import { isId, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { applyPersonName, PERSON_OBJECTS } from '@/lib/metadata/field-rules';
 
 export type Values = Record<string, unknown>;
 export type Result = { ok: true; message: string; id?: string; href?: string } | { ok: false; error: string };
@@ -94,6 +95,15 @@ export async function insertRows(orgId: string, api: string, rows: { name: strin
   if (!rows.length) return [];
   const db = await getDb();
   const objId = await objectId(orgId, api);
+  // People (subscribers…) are stored as First Name + Last Name, like records saved in the app.
+  if (PERSON_OBJECTS.has(api)) {
+    rows = rows.map((r) => {
+      if (r.data.lastName) return r;
+      const v: Record<string, unknown> = { name: r.name };
+      applyPersonName(v, true);
+      return { ...r, data: { ...r.data, firstName: v.firstName ?? null, lastName: v.lastName ?? null } as Values };
+    });
+  }
   const out: string[] = [];
   for (let i = 0; i < rows.length; i += 500) {
     const chunk = rows.slice(i, i + 500);

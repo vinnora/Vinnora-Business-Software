@@ -3,6 +3,7 @@ import { cache } from 'react';
 import { and, asc, eq } from 'drizzle-orm';
 import { getDb } from '@/lib/db';
 import { fields, listViews, objects, pageLayouts, recordTypes, type FieldSettings, type LayoutDefinition } from '@/lib/db/schema';
+import { FIRST_NAME, isPersonObject, LAST_NAME } from './field-rules';
 import { SYSTEM_FIELDS } from './standard-objects';
 
 export interface FieldDef {
@@ -22,7 +23,12 @@ export interface FieldDef {
   sortOrder: number;
 }
 
-export type ObjectDef = typeof objects.$inferSelect & { fields: FieldDef[]; byApi: Record<string, FieldDef> };
+export type ObjectDef = typeof objects.$inferSelect & {
+  fields: FieldDef[];
+  byApi: Record<string, FieldDef>;
+  /** Has First Name and Last Name: the name is the two joined (see field-rules). */
+  person: boolean;
+};
 
 /** Object with its fields, including the name field and the system fields. Cached per request. */
 export const describeObject = cache(async (orgId: string, apiName: string): Promise<ObjectDef | null> => {
@@ -30,12 +36,14 @@ export const describeObject = cache(async (orgId: string, apiName: string): Prom
   const [obj] = await db.select().from(objects).where(and(eq(objects.orgId, orgId), eq(objects.apiName, apiName))).limit(1);
   if (!obj) return null;
   const rows = await db.select().from(fields).where(eq(fields.objectId, obj.id)).orderBy(asc(fields.sortOrder), asc(fields.createdAt));
+  // Person objects: Last Name is always required, First Name never, and the name is worked out from them.
+  const person = obj.nameFieldType !== 'autonumber' && isPersonObject((api) => rows.some((r) => r.apiName === api));
 
   const nameField: FieldDef = {
     apiName: 'name',
     label: obj.nameFieldLabel,
     type: obj.nameFieldType === 'autonumber' ? 'autonumber' : 'text',
-    required: obj.nameFieldType !== 'autonumber',
+    required: obj.nameFieldType !== 'autonumber' && !person,
     unique: false,
     isCustom: false,
     isSystem: true,
@@ -62,7 +70,7 @@ export const describeObject = cache(async (orgId: string, apiName: string): Prom
       apiName: r.apiName,
       label: r.label,
       type: r.type,
-      required: r.required,
+      required: person && r.apiName === LAST_NAME ? true : person && r.apiName === FIRST_NAME ? false : r.required,
       unique: r.unique,
       isCustom: r.isCustom,
       isSystem: false,
@@ -74,7 +82,7 @@ export const describeObject = cache(async (orgId: string, apiName: string): Prom
     })),
     ...sys,
   ];
-  return { ...obj, fields: list, byApi: Object.fromEntries(list.map((f) => [f.apiName, f])) };
+  return { ...obj, fields: list, byApi: Object.fromEntries(list.map((f) => [f.apiName, f])), person };
 });
 
 export const getObjectById = cache(async (orgId: string, objectId: string) => {

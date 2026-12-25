@@ -6,6 +6,11 @@ import type { FieldDef, ObjectDef } from '@/lib/metadata/describe';
 import { INLINE_EDIT_TYPES, isComputed } from '@/lib/metadata/field-types';
 import { isManagedField } from '@/lib/crm/scoring';
 import { fieldAccess } from './access';
+import { FIRST_NAME, GAP, LAST_NAME, personLayout, SALUTATION, withGap } from '@/lib/metadata/field-rules';
+
+/** The empty cell beside Salutation on person records (rendered as nothing). */
+const GAP_FIELD: FieldDef = { apiName: GAP, label: '', type: 'spacer', required: false, unique: false, isCustom: false, isSystem: true, isLocked: true, settings: {}, sortOrder: 0 };
+const GAP_INPUT: FormField = { apiName: GAP, label: '', type: 'spacer', required: false, editable: false, settings: {} };
 
 type CU = NonNullable<CurrentUser>;
 
@@ -25,11 +30,11 @@ export function fallbackLayout(obj: ObjectDef): LayoutDefinition {
 
 /** Sections with the fields this user may read, for the record detail view. */
 export function detailSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition) {
-  return layout.sections
-    .map((s) => ({
-      ...s,
-      fields: s.fields.map((col) => col.map((api) => obj.byApi[api]).filter((f): f is FieldDef => Boolean(f) && (f.isSystem || fieldAccess(cu, obj.apiName, f.apiName).read))),
-    }))
+  return (obj.person ? personLayout(layout) : layout).sections
+    .map((s) => {
+      const cols = s.fields.map((col) => col.map((api) => obj.byApi[api]).filter((f): f is FieldDef => Boolean(f) && (f.isSystem || fieldAccess(cu, obj.apiName, f.apiName).read)));
+      return { ...s, fields: obj.person ? withGap(cols, GAP_FIELD) : cols };
+    })
     .filter((s) => s.fields.some((c) => c.length));
 }
 
@@ -42,7 +47,8 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
     if (isNew && (isComputed(f.type) || (f.apiName === 'name' && obj.nameFieldType === 'autonumber'))) return null;
     const fa = fieldAccess(cu, obj.apiName, f.apiName);
     if (!f.isSystem && !fa.read) return null;
-    const computed = isComputed(f.type) || (f.apiName === 'name' && obj.nameFieldType === 'autonumber');
+    // A person's name is worked out from First Name and Last Name.
+    const computed = isComputed(f.type) || (f.apiName === 'name' && (obj.nameFieldType === 'autonumber' || obj.person));
     // Locked status fields on existing records stay editable; only computed values are read-only.
     const editable = !computed && !readOnly.has(f.apiName) && !isManagedField(obj.apiName, f.apiName) && (f.isSystem ? f.apiName === 'name' || f.apiName === 'ownerId' : fa.edit);
     const isRequired = (f.required || required.has(f.apiName)) && editable;
@@ -67,9 +73,12 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
       },
     };
   };
-  const sections = layout.sections
+  const sections = (obj.person ? personLayout(layout) : layout).sections
     .filter((s) => s.id !== 'system')
-    .map((s) => ({ id: s.id, label: s.label, columns: s.columns, fields: s.fields.map((col) => col.map((api) => (obj.byApi[api] ? toField(obj.byApi[api]) : null)).filter((x): x is FormField => Boolean(x))) }))
+    .map((s) => {
+      const cols = s.fields.map((col) => col.map((api) => (obj.byApi[api] ? toField(obj.byApi[api]) : null)).filter((x): x is FormField => Boolean(x)));
+      return { id: s.id, label: s.label, columns: s.columns, fields: obj.person ? withGap(cols, GAP_INPUT) : cols };
+    })
     .filter((s) => s.fields.some((c) => c.length));
   return isNew ? requiredFirst(obj, sections, toField) : sections;
 }
@@ -101,6 +110,16 @@ function requiredFirst(obj: ObjectDef, sections: FormSection[], toField: (f: Fie
     if (ctl && ctl.editable) add(ctl);
     top.push(f);
   };
+  // Person objects: Salutation and First Name come along with Last Name: Salutation on its own row,
+  // then First Name and Last Name side by side.
+  if (obj.person && inLayout.has(LAST_NAME)) {
+    if (inLayout.has(SALUTATION) && inLayout.has(FIRST_NAME)) {
+      add(inLayout.get(SALUTATION));
+      add(GAP_INPUT);
+    }
+    add(inLayout.get(FIRST_NAME));
+    add(inLayout.get(LAST_NAME));
+  }
   for (const f of [...ordered, ...missing]) if (f.required) add(f);
   if (!top.length) return sections;
   const moved = new Set(top.map((f) => f.apiName));

@@ -21,6 +21,7 @@ import { afterDelete, afterSave, beforeSave, type SaveChannel } from '@/lib/crm/
 import { isManagedField } from '@/lib/crm/scoring';
 import { planLimitReason } from '@/lib/plan-limits';
 import { financeOf } from '@/lib/finance/settings';
+import { applyCopyRules, applyPersonName, FIRST_NAME, LAST_NAME } from '@/lib/metadata/field-rules';
 
 type CU = NonNullable<CurrentUser>;
 type Row = typeof records.$inferSelect;
@@ -542,6 +543,10 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     }
   }
 
+  // A person's name is First Name + Last Name. A single name (imports, web forms, the API) is split.
+  const has = (api: string) => Boolean(obj.byApi[api]);
+  if (obj.person) applyPersonName(next, 'name' in input && !(FIRST_NAME in input) && !(LAST_NAME in input));
+
   // Defaults on create. On a line with a product, the fields the product supplies (GST rate, HSN,
   // unit) are defaulted only after the rules have had the chance to copy them from the product.
   const fromProduct: readonly string[] = !existing && obj.byApi.product && !isBlank(next.product) ? PRODUCT_SUPPLIED : [];
@@ -558,8 +563,13 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
     applyDefaults();
     if (isBlank(next.ownerId)) next.ownerId = cu.user.id;
   }
+  // Ticked copy boxes (Mobile is on WhatsApp, Shipping same as Billing) copy their fields, before the
+  // rules see the record and again after, in case a rule changed a source field.
+  applyCopyRules(next, has);
   await beforeSave(cu, obj, existing?.id ?? null, next, !existing, opts.channel ?? 'app', fieldErrors, before);
   if (fromProduct.length) applyDefaults(fromProduct);
+  applyCopyRules(next, has);
+  if (obj.person) applyPersonName(next, false);
 
   // Record type: chosen on create; it narrows dropdown values.
   let recordTypeId: string | null = existing?.recordTypeId ?? null;

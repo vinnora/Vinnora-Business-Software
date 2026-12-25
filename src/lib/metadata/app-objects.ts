@@ -495,6 +495,8 @@ const finance: StdObject[] = [
     description: 'A person who has to sign, approve or receive a copy of a sign request.',
     nameFieldLabel: 'Signer Name',
     fields: [
+      text('firstName', 'First Name'),
+      text('lastName', 'Last Name', { required: true }),
       parent('signRequest', 'Sign Request', 'SignRequest', 'Signers'),
       email('email', 'Email', { required: true }),
       phone('mobile', 'Mobile'),
@@ -1250,6 +1252,8 @@ const people: StdObject[] = [
     nameFieldLabel: 'Employee Name',
     defaultSharing: 'read',
     fields: [
+      text('firstName', 'First Name'),
+      text('lastName', 'Last Name', { required: true }),
       text('employeeCode', 'Employee ID', { unique: true }),
       link('user', 'Vinnora User', 'User'),
       link('department', 'Department', 'Department', { relationshipLabel: 'Employees' }),
@@ -1432,6 +1436,8 @@ const people: StdObject[] = [
     description: 'A candidate moving through screening, interviews and offer.',
     nameFieldLabel: 'Candidate Name',
     fields: [
+      text('firstName', 'First Name'),
+      text('lastName', 'Last Name', { required: true }),
       link('jobOpening', 'Job Opening', 'JobOpening', { required: true, relationshipLabel: 'Applicants' }),
       email('email', 'Email', { required: true }),
       phone('mobile', 'Mobile'),

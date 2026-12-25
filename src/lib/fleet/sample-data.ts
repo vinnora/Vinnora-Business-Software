@@ -44,9 +44,9 @@ interface SampleVehicle {
 }
 
 const ROUTES = [
-  { name: 'Vellore – Chittoor', fromPlace: 'Vellore', toPlace: 'Chittoor', routeType: 'Route Bus', distanceKm: 60, tripsPerDay: 6, fare: 4200 },
-  { name: 'Dharmapuri – Salem', fromPlace: 'Dharmapuri', toPlace: 'Salem', routeType: 'Route Bus', distanceKm: 66, tripsPerDay: 6, fare: 4600 },
-  { name: 'Chennai – Coimbatore (Night Service)', fromPlace: 'Chennai', toPlace: 'Coimbatore', routeType: 'Omni Bus', distanceKm: 505, tripsPerDay: 1, fare: 46000 },
+  { name: 'Vellore – Chittoor', fromPlace: 'Vellore', toPlace: 'Chittoor', routeType: 'Route Bus', distanceKm: 60, tripsPerDay: 6, stops: 'Katpadi, 8\nTN–AP Border, 32', fare: 4200 },
+  { name: 'Dharmapuri – Salem', fromPlace: 'Dharmapuri', toPlace: 'Salem', routeType: 'Route Bus', distanceKm: 66, tripsPerDay: 6, stops: 'Thoppur, 24\nOmalur, 50', fare: 4600 },
+  { name: 'Chennai – Coimbatore (Night Service)', fromPlace: 'Chennai', toPlace: 'Coimbatore', routeType: 'Omni Bus', distanceKm: 505, tripsPerDay: 1, stops: 'Vellore, 140\nKrishnagiri, 255\nSalem, 340\nErode, 405\nTiruppur, 455', fare: 46000 },
 ];
 
 const CREW = [

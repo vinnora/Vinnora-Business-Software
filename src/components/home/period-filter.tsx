@@ -9,9 +9,10 @@
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { X } from 'lucide-react';
-import { PERIODS, type PeriodKey } from '@/lib/fleet/period';
+import { DASHBOARD_PERIODS as PERIODS, type PeriodKey } from '@/lib/fleet/period';
 
-export function PeriodFilter({ period, from, to }: { period: PeriodKey; from: string; to: string }) {
+/** `period` empty: none chosen, so each chart keeps the period it was set up with. */
+export function PeriodFilter({ period, from, to }: { period: PeriodKey | ''; from: string; to: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, start] = useTransition();
@@ -29,7 +30,7 @@ export function PeriodFilter({ period, from, to }: { period: PeriodKey; from: st
 
   return (
     <div className={`ml-auto flex flex-wrap items-center justify-end gap-2 ${pending ? 'opacity-60' : ''}`}>
-      <div className="hidden rounded-lg bg-gray-100 p-1 2xl:flex" role="group" aria-label="Period">
+      <div className="hidden rounded-lg bg-gray-100 p-1 lg:flex" role="group" aria-label="Period">
         {PERIODS.filter(([k]) => !custom || k === 'custom').map(([k, label]) => (
           <button
             key={k}
@@ -44,7 +45,8 @@ export function PeriodFilter({ period, from, to }: { period: PeriodKey; from: st
           </button>
         ))}
       </div>
-      <select className="field-input !w-auto 2xl:hidden" value={custom || period === 'custom' ? 'custom' : period} onChange={(e) => (e.target.value === 'custom' ? setCustom(true) : pick(e.target.value as PeriodKey))} aria-label="Period">
+      <select className="field-input !w-auto lg:hidden" value={custom || period === 'custom' ? 'custom' : period} onChange={(e) => (e.target.value === 'custom' ? setCustom(true) : e.target.value ? pick(e.target.value as PeriodKey) : undefined)} aria-label="Period">
+        {!period && <option value="">Period…</option>}
         {PERIODS.map(([k, label]) => (
           <option key={k} value={k}>
             {label}

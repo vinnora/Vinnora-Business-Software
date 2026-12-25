@@ -336,6 +336,12 @@ export const FLEET_OBJECT_NAMES = FLEET_OBJECTS.map((o) => o.apiName);
  * running figures, what a fuel fill or expense needs, and the licence of a driver or conductor.
  */
 export const FLEET_FIELD_ADDITIONS: Record<string, StdField[]> = {
+  FleetRoute: [
+    area('stops', 'Stops in Between', {
+      settings: { lines: 6 },
+      helpText: 'One stop per line, in order from the start. Add its distance from the start after a comma, e.g. "Katpadi, 8". Shown on the route map.',
+    }),
+  ],
   Vehicle: [
     date('registrationDate', 'Registration Date'),
     text('rcOwner', 'RC Owner Name'),
