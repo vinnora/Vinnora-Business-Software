@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { audit } from '@/lib/audit/log';
 import { getCurrentUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { listAllRecords, RecordError } from '@/lib/data/records';
@@ -46,6 +47,14 @@ export async function GET(req: NextRequest) {
       };
     });
   const totals = rows.reduce((t, r) => t.map((x, i) => Math.round((x + r.nums[i]) * 100) / 100), [0, 0, 0, 0, 0, 0]);
+
+  const format = sp.get('format') === 'xlsx' ? 'xlsx' : 'csv';
+  await audit(cu, {
+    category: 'data',
+    action: 'records.exported',
+    summary: `Exported the sales register for ${month} (${rows.length} invoice${rows.length === 1 ? '' : 's'}) to ${format === 'xlsx' ? 'Excel' : 'CSV'}`,
+    details: { object: 'Invoice', report: 'sales-register', month, rows: rows.length, format },
+  });
 
   const base = `Sales-Register-${month}`;
   const headers = (ext: string, type: string) => ({

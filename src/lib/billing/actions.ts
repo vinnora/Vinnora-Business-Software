@@ -7,13 +7,14 @@
 import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { parseApps } from '@/lib/app-catalog';
+import { audit } from '@/lib/audit/log';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
-import { billingState, checkoutQuote, formatDay } from '@/lib/billing';
+import { billingState, checkoutQuote, formatDay, offerOf } from '@/lib/billing';
 import { activateOrder, applyOrder } from '@/lib/billing/activate';
 import { capturePayment, createOrder, fetchPayment, razorpayConfigured, razorpayKeyId, validCheckoutSignature } from '@/lib/billing/razorpay';
 import { getDb } from '@/lib/db';
 import { orgs, type Subscription } from '@/lib/db/schema';
-import { isPlanKey, TERM_MONTHS, type Selection } from '@/lib/pricing';
+import { appsLabel, quote, TERM_MONTHS, type Selection } from '@/lib/pricing';
 
 type Fail = { ok: false; error: string };
 
@@ -24,16 +25,28 @@ async function admin() {
   return cu;
 }
 
-function selection(raw: { plan: string; apps: string[]; months: number }): Selection | null {
+type RawSelection = { plan: string; apps: string[]; months: number; users: number };
+const MAX_USERS = 500;
+
+/** A paid selection from the browser. The first-year discount comes from the workspace, never from the request. */
+function selection(raw: RawSelection, cu: Awaited<ReturnType<typeof admin>>): Selection | null {
   const apps = parseApps(raw.apps);
-  if (!isPlanKey(raw.plan) || raw.plan === 'starter' || !apps.length || !TERM_MONTHS.includes(raw.months)) return null;
-  return { plan: raw.plan, apps, months: raw.months };
+  const users = Math.floor(Number(raw.users));
+  if (raw.plan !== 'standard' || !apps.length || !TERM_MONTHS.includes(raw.months) || !(users >= 1 && users <= MAX_USERS)) return null;
+  return { plan: 'standard', apps, months: raw.months, users, offer: offerOf(cu.org.subscription, cu.org.createdAt) };
 }
 
 async function saveSubscription(orgId: string, sub: Subscription) {
   const db = await getDb();
   await db.update(orgs).set({ subscription: sub }).where(eq(orgs.id, orgId));
 }
+
+/** "2-App Bundle · CRM + Finance · 4 logins · yearly", for the audit trail. */
+const planText = (s: { apps: string[]; months: number; users?: number }) => {
+  const q = quote({ plan: 'standard', apps: parseApps(s.apps), months: s.months, users: s.users ?? 1 });
+  return `${q.plan.name} · ${appsLabel(q.apps)} · ${q.users} login${q.users > 1 ? 's' : ''} · ${s.months === 12 ? 'yearly' : 'monthly'}`;
+};
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
 const devMode = () => process.env.NODE_ENV !== 'production';
 
@@ -42,10 +55,10 @@ export type CheckoutStart =
   | (Fail & { devActivate?: boolean });
 
 /** Creates the Razorpay order for `raw` and remembers it on the workspace. */
-export async function startCheckout(raw: { plan: string; apps: string[]; months: number }): Promise<CheckoutStart> {
+export async function startCheckout(raw: RawSelection): Promise<CheckoutStart> {
   const cu = await admin();
-  const sel = selection(raw);
-  if (!sel) return { ok: false, error: 'Choose a paid plan, at least one app and a billing term' };
+  const sel = selection(raw, cu);
+  if (!sel) return { ok: false, error: 'Choose at least one app, the number of logins and a billing term' };
   const sub = cu.org.subscription ?? { months: sel.months, startedAt: new Date().toISOString() };
   const c = checkoutQuote(sub, sel);
   if (c.coveredByCredit) {
@@ -59,21 +72,27 @@ export async function startCheckout(raw: { plan: string; apps: string[]; months:
   }
   let order;
   try {
-    order = await createOrder(c.amount * 100, `org_${cu.org.id.slice(0, 8)}_${Date.now().toString(36)}`, { orgId: cu.org.id, plan: sel.plan, apps: sel.apps.join(','), months: String(sel.months) });
+    order = await createOrder(c.amount * 100, `org_${cu.org.id.slice(0, 8)}_${Date.now().toString(36)}`, { orgId: cu.org.id, plan: sel.plan, apps: sel.apps.join(','), months: String(sel.months), users: String(sel.users) });
   } catch (e) {
     console.error('[billing] create order', e);
     return { ok: false, error: 'Could not reach the payment service. Try again in a minute.' };
   }
   await saveSubscription(cu.org.id, {
     ...sub,
-    order: { id: order.id, plan: sel.plan, apps: sel.apps, months: sel.months, subtotal: c.subtotal, credit: c.credit, gst: c.gst, amount: c.amount, createdAt: new Date().toISOString() },
+    order: orderOf(order.id, sel, c),
+  });
+  await audit(cu, {
+    category: 'billing',
+    action: 'plan.checkout-started',
+    summary: `Started paying for ${planText(sel)} (${rupees(c.amount)})`,
+    details: { orderId: order.id, ...sel, subtotal: c.subtotal, credit: c.credit, gst: c.gst, amount: c.amount },
   });
   return {
     ok: true,
     keyId: razorpayKeyId(),
     orderId: order.id,
     amount: c.amount * 100,
-    description: `${c.quote.plan.name} plan · ${sel.months === 12 ? 'yearly' : 'monthly'}`,
+    description: `${c.quote.plan.name} · ${c.quote.users} login${c.quote.users > 1 ? 's' : ''} · ${sel.months === 12 ? 'yearly' : 'monthly'}`,
     prefill: { name: cu.user.name, email: cu.user.email },
     company: cu.org.name,
   };
@@ -96,25 +115,52 @@ export async function confirmCheckout(r: { orderId: string; paymentId: string; s
   }
   const done = await activateOrder(cu.org.id, order.id, r.paymentId, order.amount);
   if (done === 'unknown-order') return { ok: false, error: 'The payment does not match this checkout' };
+  // 'already': the webhook got there first and recorded it.
+  if (done === 'activated') {
+    await audit(cu, {
+      category: 'billing',
+      action: 'plan.paid',
+      summary: `Paid ${rupees(order.amount)} for ${planText(order)}`,
+      details: { orderId: order.id, paymentId: r.paymentId, plan: order.plan, apps: order.apps, months: order.months, amount: order.amount, gst: order.gst, via: 'checkout' },
+    });
+  }
   revalidatePath('/', 'layout');
   return { ok: true };
 }
 
 /** Development without Razorpay keys: switch the plan as if it were paid. Never in production. */
-export async function activateWithoutPayment(raw: { plan: string; apps: string[]; months: number }): Promise<{ ok: true } | Fail> {
+export async function activateWithoutPayment(raw: RawSelection): Promise<{ ok: true } | Fail> {
   if (!devMode()) return { ok: false, error: 'Not available' };
   const cu = await admin();
-  const sel = selection(raw);
-  if (!sel) return { ok: false, error: 'Choose a paid plan, at least one app and a billing term' };
+  const sel = selection(raw, cu);
+  if (!sel) return { ok: false, error: 'Choose at least one app, the number of logins and a billing term' };
   const sub = cu.org.subscription ?? { months: sel.months, startedAt: new Date().toISOString() };
   const c = checkoutQuote(sub, sel);
   const id = `dev_${Date.now().toString(36)}`;
-  await saveSubscription(cu.org.id, applyOrder({ ...sub, order: { id, plan: sel.plan, apps: sel.apps, months: sel.months, subtotal: c.subtotal, credit: c.credit, gst: c.gst, amount: c.amount, createdAt: new Date().toISOString() } }, id));
+  await saveSubscription(cu.org.id, applyOrder({ ...sub, order: orderOf(id, sel, c) }, id));
+  await audit(cu, { category: 'billing', action: 'plan.activated-free', summary: `Switched to ${planText(sel)} without payment (development server)`, details: { ...sel, amount: c.amount } });
   revalidatePath('/', 'layout');
   return { ok: true };
 }
 
-/** A locked workspace can carry on with the free Starter plan (1 user) instead of paying. */
+/** The order remembered on the workspace until it is paid. */
+function orderOf(id: string, sel: Selection, c: ReturnType<typeof checkoutQuote>): NonNullable<Subscription['order']> {
+  return {
+    id,
+    plan: sel.plan,
+    apps: c.quote.apps,
+    months: sel.months,
+    users: c.quote.users,
+    ...(c.quote.offer ? { offer: c.quote.offer, offerSaving: c.quote.offerSaving } : {}),
+    subtotal: c.subtotal,
+    credit: c.credit,
+    gst: c.gst,
+    amount: c.amount,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/** A locked workspace can carry on with the free plan (one app, 2 users) instead of paying. */
 export async function continueOnStarter(): Promise<{ ok: true } | Fail> {
   const cu = await admin();
   const sub = cu.org.subscription;
@@ -122,7 +168,12 @@ export async function continueOnStarter(): Promise<{ ok: true } | Fail> {
   const { order: _o, paidUntil: _p, ...rest } = sub ?? { months: 1, startedAt: new Date().toISOString() };
   void _o;
   void _p;
-  await saveSubscription(cu.org.id, { ...rest, plan: 'starter', months: 1, pricePerMonth: 0, status: 'active', startedAt: new Date().toISOString() });
+  // The free plan has one app: the first one the workspace had.
+  const { trialEnds: _t, ...kept } = rest as Subscription;
+  void _t;
+  const app = parseApps(kept.apps ?? []).slice(0, 1);
+  await saveSubscription(cu.org.id, { ...kept, plan: 'starter', apps: app.length ? app : ['crm'], users: 2, months: 1, pricePerMonth: 0, status: 'active', startedAt: new Date().toISOString() });
+  await audit(cu, { category: 'billing', action: 'plan.starter-chosen', summary: 'Moved to the free plan instead of paying', details: { from: sub?.plan ?? null, app: app[0] ?? 'crm' } });
   revalidatePath('/', 'layout');
   return { ok: true };
 }

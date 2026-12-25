@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { audit, changes } from '@/lib/audit/log';
 import { RecordError, saveRecord } from '@/lib/data/records';
 import { getDb } from '@/lib/db';
 import { orgs, type DocumentSettings, type SavedDocTemplate } from '@/lib/db/schema';
@@ -19,6 +20,8 @@ export type TemplateResult = { ok: true; id?: string; message?: string } | { ok:
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+/** "SalesOrder" → "Sales Order", for the audit trail. */
+const docLabel = (object: string) => object.replace(/([a-z])([A-Z])/g, '$1 $2');
 
 async function docAdmin(object: string) {
   const cu = await requireSetupAccess();
@@ -89,6 +92,14 @@ export async function saveDocTemplate(object: string, draft: DocDraft, opts: { i
     templates: [...(d.templates ?? []).filter((x) => x.id !== id), saved],
     active: opts.activate ? { ...(d.active ?? {}), [object]: id } : d.active,
   }));
+  const before = existing.find((x) => x.id === id);
+  await audit(cu, {
+    category: 'settings',
+    action: 'doc-template.saved',
+    summary: `${before ? 'Updated' : 'Created'} ${docLabel(object)} template "${t.name}"${opts.activate ? ' and made it active' : ''}`,
+    href: `/setup/objects/${object}/templates`,
+    details: before ? changes({ ...before }, { ...saved }, ['name', 'sample', 'style', 'accent', 'font', 'logoUrl', 'footer', 'signatory', 'sender', 'recipient']) : { sample: saved.sample, style: saved.style },
+  });
   revalidatePath(`/setup/objects/${object}/templates`);
   return { ok: true, id, message: opts.activate ? `Saved. Every new print uses “${t.name}”.` : `Saved “${t.name}”.` };
 }
@@ -104,6 +115,8 @@ export async function setActiveDocTemplate(object: string, id: string): Promise<
     else delete active[object];
     return { ...d, active };
   });
+  const name = (cu.org.settings?.documents?.templates ?? []).find((x) => x.id === id)?.name;
+  await audit(cu, { category: 'settings', action: 'doc-template.activated', summary: name ? `Made "${name}" the active ${docLabel(object)} template` : `Went back to the standard ${docLabel(object)} template`, href: `/setup/objects/${object}/templates` });
   revalidatePath(`/setup/objects/${object}/templates`);
   return { ok: true };
 }
@@ -116,6 +129,8 @@ export async function deleteDocTemplate(object: string, id: string): Promise<Tem
     if (active[object] === id) delete active[object];
     return { ...d, templates: (d.templates ?? []).filter((x) => !(x.id === id && x.object === object)), active };
   });
+  const gone = (cu.org.settings?.documents?.templates ?? []).find((x) => x.id === id && x.object === object);
+  if (gone) await audit(cu, { category: 'settings', action: 'doc-template.deleted', summary: `Deleted ${docLabel(object)} template "${gone.name}"`, href: null });
   revalidatePath(`/setup/objects/${object}/templates`);
   return { ok: true };
 }
@@ -137,6 +152,7 @@ export async function addEmailTemplate(object: string, key: string): Promise<Tem
       cc: s.ccOwner ? '{{ownerId.email}}' : undefined,
       isActive: true,
     });
+    await audit(cu, { category: 'settings', action: 'email-template.added', summary: `Added ready-made email template "${s.name}" for ${docLabel(object)}`, href: `/setup/objects/${object}/templates`, details: { key, recordId: r.id } });
     revalidatePath(`/setup/objects/${object}/templates`);
     return { ok: true, id: r.id, message: `Added “${s.name}”.` };
   } catch (e) {

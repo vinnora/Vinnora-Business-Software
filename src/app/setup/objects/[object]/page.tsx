@@ -1,7 +1,7 @@
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { ObjectForm } from '@/components/setup/object-form';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { listApps } from '@/lib/metadata/queries';
 import { objectTitle } from '@/lib/metadata/page-title';
@@ -19,6 +19,8 @@ export default function ObjectDetailsPage(props: PageProps<'/setup/objects/[obje
 async function Details({ params }: PageProps<'/setup/objects/[object]'>) {
   const { object } = await params;
   const cu = await requireSetupAccess();
+  // Subscribers arrange the page and rename fields; the object itself is a developer control.
+  if (!isDeveloper(cu)) redirect(`/setup/objects/${encodeURIComponent(object)}/layouts`);
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const apps = await listApps(cu.org.id);

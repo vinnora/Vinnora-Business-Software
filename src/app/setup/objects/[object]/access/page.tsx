@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { FieldPermissionGrid, ObjectAccessByProfile, SharingDefaultsForm, SharingRulesManager } from '@/components/setup/security-forms';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { fieldSecurityRows } from '@/lib/security/fields';
 import { ADMIN_PROFILE, can, securityLists } from '@/lib/security/queries';
@@ -21,7 +21,7 @@ export default function ObjectAccessPage(props: PageProps<'/setup/objects/[objec
 /** Everything about who reaches this object's records: profiles, sharing default, rules and fields. */
 async function ObjectAccess({ params }: PageProps<'/setup/objects/[object]/access'>) {
   const { object } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const { profiles, roles, rules } = await securityLists(cu.org.id);

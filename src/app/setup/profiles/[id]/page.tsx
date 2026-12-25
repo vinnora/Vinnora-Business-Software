@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { FieldPermissionGrid, ObjectPermissionGrid, ProfileSettingsForm } from '@/components/setup/security-forms';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { describeObject } from '@/lib/metadata/describe';
 import { listApps } from '@/lib/metadata/queries';
 import { SYSTEM_PERMISSIONS } from '@/lib/metadata/seed';
@@ -31,7 +31,7 @@ async function Profile({ params, searchParams }: PageProps<'/setup/profiles/[id]
   const { id } = await params;
   const sp = await searchParams;
   const tab = TABS.some((t) => t.key === sp.tab) ? String(sp.tab) : 'settings';
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const { profiles, users } = await securityLists(cu.org.id);
   const p = profiles.find((x) => x.id === id);
   if (!p) notFound();

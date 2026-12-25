@@ -7,7 +7,7 @@ import { ListChecks } from 'lucide-react';
 import { buildTermsText, type QuoteTerms } from '@/lib/crm/quote-terms';
 import { saveQuoteTerms } from '@/lib/crm/settings-actions';
 
-export function QuoteTermsForm({ initial, suggested }: { initial: QuoteTerms; suggested: string }) {
+export function QuoteTermsForm({ initial, suggested, canEditChoices }: { initial: QuoteTerms; suggested: string; canEditChoices: boolean }) {
   const router = useRouter();
   const [v, setV] = useState(initial);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -41,6 +41,7 @@ export function QuoteTermsForm({ initial, suggested }: { initial: QuoteTerms; su
         </div>
       </section>
 
+      {canEditChoices && (
       <section className="card flex flex-wrap items-start gap-3 p-5">
         <ListChecks className="mt-0.5 h-5 w-5 text-el" />
         <div className="min-w-0 flex-1 text-sm">
@@ -56,6 +57,7 @@ export function QuoteTermsForm({ initial, suggested }: { initial: QuoteTerms; su
           </div>
         </div>
       </section>
+      )}
 
       <div className="flex items-center gap-3">
         <button

@@ -1,11 +1,20 @@
 /**
- * Vinnora pricing: a company picks the apps it needs (CRM, Finance, Operations, Marketing, People, Fleet)
- * and a team size. Prices are per company, not per user, so a team can add its field reps and juniors
- * without the bill growing with every login. Apps bought together get a combo discount; paying yearly
- * costs less a month. Client-safe: the pricing page, sign-up, the Plan page and the server-side limit
- * checks all read these numbers. Change them here and every screen follows.
+ * Vinnora pricing (from 25 Dec 2026). A company pays by the apps it takes and the logins it needs:
  *
- * Prices are in rupees a month, before 18% GST.
+ * - One app alone: the first 2 users free, then per user a month: Finance ₹299; CRM (Sales & Service),
+ *   Operations (Inventory & Manufacturing), Marketing and Fleet ₹499.
+ * - Any 2 apps: ₹899; any 3 apps: ₹999. The owner's login included; each further login ₹99.
+ * - All Apps: ₹1,199 for the whole suite, every login free and People included.
+ * - People (HR only): the first 2 users free, then ₹99 per login, alone or on top of the apps above;
+ *   free in All Apps. It is never one of a bundle's apps.
+ * - A choice that comes to nothing (one app, or People, for up to 2 users) is the free plan, with its caps.
+ * - Free: any one app for up to 2 users, with the caps in FREE_LIMITS.
+ * - Yearly is paid once a year at 10 months' price: 2 months free.
+ * - Founding customers (signed up while the offer is open) and existing customers (workspaces from
+ *   before this pricing) get 30% off their first year. See OFFERS.
+ *
+ * Prices are in rupees a month, before 18% GST. Client-safe: the pricing page, sign-up, the Plan page
+ * and the server-side checks all read these numbers. Change them here and every screen follows.
  */
 import { APP_CATALOG, APP_KEYS, isAppKey, type AppKey } from './app-catalog';
 
@@ -15,176 +24,198 @@ export const UPGRADE_URL = 'https://vinnora.com/pricing';
 /** Where people write for a suggestion or a demo. */
 export const CONTACT_EMAIL = 'contact@vinnora.com';
 
-export type PlanKey = 'starter' | 'growth' | 'scale';
-export const PLAN_KEYS: PlanKey[] = ['starter', 'growth', 'scale'];
+/** When this pricing started. Workspaces created before it are existing customers. */
+export const PRICING_FROM = '2026-12-25T00:00:00+05:30';
 
-/** Billing terms. Yearly is paid once a year at the lower monthly rate. */
+export const PRICES = {
+  /** Per user a month beyond the free users, for one app taken alone (People is priced separately). */
+  aloneFinance: 299,
+  aloneOther: 499,
+  /** Users of one app alone, or of People, who pay nothing. */
+  freeUsers: 2,
+  twoApps: 899,
+  threeApps: 999,
+  allApps: 1199,
+  /** Each login beyond the owner's, on CRM and the 2- and 3-app bundles. */
+  extraLogin: 99,
+  /** People, per login beyond the free users, except in All Apps. */
+  peoplePerLogin: 99,
+} as const;
+
+/** What one more user of an app taken alone costs a month, past the free users. */
+export const alonePerUser = (app: AppKey) => (app === 'finance' ? PRICES.aloneFinance : PRICES.aloneOther);
+
+/** Months paid for a yearly term. */
+export const YEARLY_BILLED_MONTHS = 10;
+/** Free trial of a paid plan for new sign-ups, in days. */
+export const TRIAL_DAYS = 60;
+
+export type OfferKind = 'founding' | 'existing';
+export const OFFERS: Record<OfferKind, { label: string; discount: number; months: number }> = {
+  founding: { label: 'Founding customer', discount: 0.3, months: 12 },
+  existing: { label: 'Existing customer', discount: 0.3, months: 12 },
+};
+export const isOfferKind = (k: unknown): k is OfferKind => k === 'founding' || k === 'existing';
+
+/** Billing terms. */
 export const TERMS = [
   { months: 1, label: 'Monthly' },
   { months: 12, label: 'Yearly' },
 ] as const;
 export const TERM_MONTHS: number[] = TERMS.map((t) => t.months);
 
+/** starter: the free plan. standard: paid. growth and scale are team-size plans from before this pricing. */
+export type PlanKey = 'starter' | 'standard';
+export const isPlanKey = (k: unknown): k is PlanKey => k === 'starter' || k === 'standard';
+/** Team-size plans sold before this pricing; workspaces on them keep their user limit until they change plan. */
+const LEGACY_PLANS: Record<string, { name: string; users: number }> = { growth: { name: 'Growth', users: 5 }, scale: { name: 'Scale', users: 15 } };
+
 export interface PlanLimits {
-  users: number;
+  /** Active users. Null = unlimited. */
+  users: number | null;
   /** Customers and contacts together. Null = unlimited. */
   contacts: number | null;
   /** Quotations created per calendar month. Null = unlimited. */
   quotesPerMonth: number | null;
+  /** Apps. Null = as many as paid for. */
+  apps: number | null;
 }
 
-/** A team size. What it costs depends on the apps chosen (APP_PRICES). */
+export const FREE_LIMITS: PlanLimits = { users: 2, contacts: 100, quotesPerMonth: 15, apps: 1 };
+
 export interface Plan {
-  key: PlanKey;
+  key: PlanKey | 'legacy';
+  /** "Free", "CRM", "2-App Bundle", "All Apps", or a legacy plan's name. */
   name: string;
-  tagline: string;
   limits: PlanLimits;
-  features: string[];
 }
 
-export const PLANS: Record<PlanKey, Plan> = {
-  starter: {
-    key: 'starter',
-    name: 'Starter',
-    tagline: 'For solo founders and freelancers',
-    limits: { users: 1, contacts: 100, quotesPerMonth: 15 },
-    features: ['1 user', 'Up to 100 customers and contacts', '15 GST quotations a month', 'Free forever, no card needed'],
-  },
-  growth: {
-    key: 'growth',
-    name: 'Growth',
-    tagline: 'For small teams',
-    limits: { users: 5, contacts: null, quotesPerMonth: null },
-    features: ['Up to 5 users', 'Unlimited customers, contacts and quotations', 'Your own document and email templates', 'Tally and Excel export'],
-  },
-  scale: {
-    key: 'scale',
-    name: 'Scale',
-    tagline: 'For growing teams with roles',
-    limits: { users: 15, contacts: null, quotesPerMonth: null },
-    features: ['Up to 15 users', 'Everything in Growth', 'Roles, sharing rules and field security', 'Priority support on WhatsApp'],
-  },
+export type BundleKey = 'free' | 'people' | 'single' | 'two' | 'three' | 'all';
+
+const BUNDLE_NAMES: Record<BundleKey, string> = {
+  free: 'Free',
+  people: 'People',
+  single: 'Single App',
+  two: '2-App Bundle',
+  three: '3-App Bundle',
+  all: 'All Apps',
 };
-
-export const isPlanKey = (k: unknown): k is PlanKey => typeof k === 'string' && (PLAN_KEYS as string[]).includes(k);
-
-interface Rate {
-  /** Price a month when billed monthly. */
-  monthly: number;
-  /** Price a month when billed yearly. */
-  yearly: number;
-}
-
-/** Each app's price for the whole company, by team size. Starter is free for every app. */
-export const APP_PRICES: Record<AppKey, Record<Exclude<PlanKey, 'starter'>, Rate>> = {
-  crm: { growth: { monthly: 699, yearly: 499 }, scale: { monthly: 1499, yearly: 1199 } },
-  finance: { growth: { monthly: 799, yearly: 599 }, scale: { monthly: 1699, yearly: 1299 } },
-  operations: { growth: { monthly: 999, yearly: 749 }, scale: { monthly: 1999, yearly: 1599 } },
-  marketing: { growth: { monthly: 599, yearly: 449 }, scale: { monthly: 1299, yearly: 999 } },
-  people: { growth: { monthly: 499, yearly: 349 }, scale: { monthly: 1099, yearly: 849 } },
-  fleet: { growth: { monthly: 599, yearly: 449 }, scale: { monthly: 1299, yearly: 999 } },
-};
-
-export function appRate(app: AppKey, plan: PlanKey): Rate {
-  return plan === 'starter' ? { monthly: 0, yearly: 0 } : APP_PRICES[app][plan];
-}
-
-/** Apps that cost less together. The best one that fits the chosen apps applies. */
-export interface Combo {
-  key: string;
-  name: string;
-  apps: AppKey[];
-  /** Off the combined price of the combo's apps. */
-  discount: number;
-  pitch: string;
-  /** Offered as a ready-made bundle at sign-up. */
-  featured?: boolean;
-}
-
-export const COMBOS: Combo[] = [
-  { key: 'make', name: 'Make & Account', apps: ['operations', 'finance'], discount: 0.2, pitch: 'Manufacturers: production and stock with the books and GST invoices that follow.' },
-  { key: 'sell', name: 'Sell & Bill', apps: ['crm', 'finance'], discount: 0.15, pitch: 'From enquiry to invoice to payment, in one place.' },
-  { key: 'grow', name: 'Find & Win', apps: ['marketing', 'crm'], discount: 0.15, pitch: 'Campaigns that feed enquiries straight to your sales team.' },
-  { key: 'fleet-books', name: 'Fleet + Finance', apps: ['fleet', 'finance'], discount: 0.15, pitch: 'Transporters and bus operators: every vehicle\'s trips and costs, with invoices, vendor bills and the books.', featured: true },
-  { key: 'make-move', name: 'Manufacturing + Inventory + Fleet', apps: ['operations', 'fleet'], discount: 0.15, pitch: 'Plants that deliver with their own lorries: production and stock in Operations, the vehicles in Fleet.', featured: true },
-  { key: 'crm', name: 'CRM (Sales & Service)', apps: ['crm'], discount: 0, pitch: 'Enquiries, quotations, orders and the service after the sale.', featured: true },
-  { key: 'suite', name: 'All Apps', apps: [...APP_KEYS], discount: 0.3, pitch: 'Not sure which? Take the whole pack: every app, the whole business on one system.', featured: true },
-];
 
 export interface Selection {
-  apps: AppKey[];
   plan: PlanKey;
+  apps: AppKey[];
   months: number;
+  /** Logins (active users) paid for. All Apps has no limit; this is then just the team size. */
+  users: number;
+  /** A first-year discount the workspace qualifies for, while it lasts. */
+  offer?: OfferKind | null;
 }
 
 export interface QuoteLine {
-  app: AppKey;
-  /** Per month on the chosen term, before the combo discount. */
-  perMonth: number;
-  /** Per month if billed monthly. */
-  monthly: number;
+  label: string;
+  /** Rupees a month. */
+  amount: number;
 }
 
 export interface Quote {
   plan: Plan;
+  bundle: BundleKey;
   apps: AppKey[];
+  users: number;
   months: number;
   termLabel: string;
   lines: QuoteLine[];
-  combo: Combo | null;
-  /** Per month on the chosen term, before the combo discount. */
-  listPerMonth: number;
-  /** What the combo takes off a month. */
-  comboSaving: number;
-  /** Per month on the chosen term, after the combo. */
+  /** Rupees a month, before any discount. */
   perMonth: number;
-  /** For the whole term, before GST. */
+  /** Months charged for the term: 1, or 10 for a year. */
+  billedMonths: number;
+  /** The term's price before the offer. */
+  list: number;
+  offer: OfferKind | null;
+  /** What the offer takes off the term. */
+  offerSaving: number;
+  /** For the whole term, before GST, after the offer. */
   total: number;
-  /** What the same period would cost paying month by month (combo included). */
+  /** What the same 12 months would cost paying monthly (yearly terms only, else equal to list). */
   totalIfMonthly: number;
   termSaving: number;
   gst: number;
   totalWithGst: number;
 }
 
-function bestCombo(apps: AppKey[], rateOf: (a: AppKey) => number): { combo: Combo | null; saving: number } {
-  let best: { combo: Combo | null; saving: number } = { combo: null, saving: 0 };
-  for (const c of COMBOS) {
-    if (!c.apps.every((a) => apps.includes(a))) continue;
-    const saving = Math.round(c.apps.reduce((s, a) => s + rateOf(a), 0) * c.discount);
-    if (saving > best.saving) best = { combo: c, saving };
-  }
-  return best;
+/** Apps that count toward a bundle: everything but People. */
+const bundleApps = (apps: AppKey[]) => apps.filter((a) => a !== 'people');
+
+/** The bundle a set of apps falls into. 4 or more bundle apps are priced as All Apps (see normaliseApps). */
+export function bundleOf(apps: AppKey[], plan: PlanKey = 'standard'): BundleKey {
+  if (plan === 'starter') return 'free';
+  const b = bundleApps(apps);
+  if (b.length >= 4 || APP_KEYS.every((k) => apps.includes(k))) return 'all';
+  if (b.length === 3) return 'three';
+  if (b.length === 2) return 'two';
+  if (b.length === 1) return 'single';
+  return 'people';
+}
+
+/** Choosing 4 or more apps besides People costs the same as All Apps, which also brings People and free logins: take All Apps. */
+export function normaliseApps(apps: AppKey[]): AppKey[] {
+  const picked = APP_KEYS.filter((k) => apps.includes(k));
+  return bundleApps(picked).length >= 4 ? [...APP_KEYS] : picked;
 }
 
 export function quote(sel: Selection): Quote {
-  const plan = PLANS[sel.plan] ?? PLANS.growth;
   const term = TERMS.find((t) => t.months === sel.months) ?? TERMS[1];
-  const apps = APP_KEYS.filter((k) => sel.apps.includes(k));
+  const apps = sel.plan === 'starter' ? APP_KEYS.filter((k) => sel.apps.includes(k)).slice(0, 1) : normaliseApps(sel.apps);
+  const bundle = bundleOf(apps, sel.plan);
+  const users = Math.max(1, Math.floor(sel.users || 1));
+  const names = (list: AppKey[]) => list.map((a) => APP_CATALOG[a].name).join(' + ');
+  const lines: QuoteLine[] = [];
+  const extraLogins = (n: number) => n > 0 && lines.push({ label: `${n} more login${n > 1 ? 's' : ''} × ${rupees(PRICES.extraLogin)}`, amount: n * PRICES.extraLogin });
+
+  switch (bundle) {
+    case 'free':
+      break;
+    case 'all':
+      lines.push({ label: `All Apps · every login free, People included`, amount: PRICES.allApps });
+      break;
+    case 'single': {
+      const app = bundleApps(apps)[0];
+      const paying = Math.max(0, users - PRICES.freeUsers);
+      lines.push({ label: `${APP_CATALOG[app].name} · first ${PRICES.freeUsers} users free${paying ? `, ${paying} × ${rupees(alonePerUser(app))}` : ''}`, amount: paying * alonePerUser(app) });
+      break;
+    }
+    case 'two':
+    case 'three':
+      lines.push({ label: `${BUNDLE_NAMES[bundle]} (${names(bundleApps(apps))}) · owner’s login included`, amount: bundle === 'two' ? PRICES.twoApps : PRICES.threeApps });
+      extraLogins(users - 1);
+      break;
+    case 'people':
+      break;
+  }
+  if (bundle !== 'all' && bundle !== 'free' && apps.includes('people')) {
+    const paying = Math.max(0, users - PRICES.freeUsers);
+    lines.push({ label: `People · first ${PRICES.freeUsers} users free${paying ? `, ${paying} × ${rupees(PRICES.peoplePerLogin)}` : ''}`, amount: paying * PRICES.peoplePerLogin });
+  }
+
+  const perMonth = lines.reduce((s, l) => s + l.amount, 0);
   const yearly = term.months === 12;
-  const lines = apps.map((app) => {
-    const r = appRate(app, plan.key);
-    return { app, perMonth: yearly ? r.yearly : r.monthly, monthly: r.monthly };
-  });
-  const listPerMonth = lines.reduce((s, l) => s + l.perMonth, 0);
-  const { combo, saving } = bestCombo(apps, (a) => lines.find((l) => l.app === a)!.perMonth);
-  const perMonth = listPerMonth - saving;
-  const monthlyList = lines.reduce((s, l) => s + l.monthly, 0);
-  const monthlyCombo = bestCombo(apps, (a) => lines.find((l) => l.app === a)!.monthly).saving;
-  const total = perMonth * term.months;
-  const totalIfMonthly = (monthlyList - monthlyCombo) * term.months;
+  const billedMonths = yearly ? YEARLY_BILLED_MONTHS : 1;
+  const list = perMonth * billedMonths;
+  const offer = list > 0 && sel.offer && isOfferKind(sel.offer) ? sel.offer : null;
+  const offerSaving = offer ? Math.round(list * OFFERS[offer].discount) : 0;
+  const total = list - offerSaving;
+  const totalIfMonthly = perMonth * term.months;
   const gst = Math.round(total * GST_RATE);
-  return { plan, apps, months: term.months, termLabel: term.label, lines, combo, listPerMonth, comboSaving: saving, perMonth, total, totalIfMonthly, termSaving: totalIfMonthly - total, gst, totalWithGst: total + gst };
+  const name = bundle === 'single' ? APP_CATALOG[bundleApps(apps)[0]].name : BUNDLE_NAMES[bundle];
+  const plan: Plan = { key: sel.plan, name, limits: limitsFor(sel.plan, bundle, users, perMonth) };
+  return { plan, bundle, apps, users, months: term.months, termLabel: term.label, lines, perMonth, billedMonths, list, offer, offerSaving, total, totalIfMonthly, termSaving: totalIfMonthly - list, gst, totalWithGst: total + gst };
 }
 
-/** What a year costs less by paying yearly, for these apps on this plan. */
-export function yearlySaving(apps: AppKey[], plan: PlanKey): number {
-  const y = quote({ apps, plan, months: 12 });
-  return y.totalIfMonthly - y.total;
+function limitsFor(plan: PlanKey, bundle: BundleKey, users: number, perMonth: number): PlanLimits {
+  // Nothing to pay (one app, or People, for up to 2 users) is the free plan, caps included.
+  if (plan === 'starter' || perMonth === 0) return FREE_LIMITS;
+  return { users: bundle === 'all' ? null : users, contacts: null, quotesPerMonth: null, apps: null };
 }
-
-/** The biggest yearly discount across apps and plans, in percent. */
-export const BEST_YEARLY_DISCOUNT = Math.max(...APP_KEYS.flatMap((a) => (['growth', 'scale'] as const).map((p) => Math.round((1 - APP_PRICES[a][p].yearly / APP_PRICES[a][p].monthly) * 100))));
 
 /** The subscription stored on a workspace (older ones have no apps, or were per user). */
 export interface StoredSubscription {
@@ -196,13 +227,18 @@ export interface StoredSubscription {
 }
 
 /**
- * The plan a workspace is on. Workspaces from before plans existed, and per-user subscriptions
- * from before the switch to company pricing, keep a paid tier big enough for the users they bought.
+ * The plan a workspace is on, with its limits. Team-size plans from before this pricing keep their
+ * user limit; workspaces from before plans existed get the old Growth limit.
  */
 export function planOf(sub: StoredSubscription | null | undefined): Plan {
-  if (sub && isPlanKey(sub.plan)) return PLANS[sub.plan];
-  if (sub?.users && sub.users > PLANS.growth.limits.users) return PLANS.scale;
-  return PLANS.growth;
+  if (sub?.plan === 'starter') return { key: 'starter', name: 'Free', limits: FREE_LIMITS };
+  if (sub?.plan === 'standard') {
+    const apps = subscribedApps(sub);
+    const q = quote({ plan: 'standard', apps, months: 1, users: Math.max(1, sub.users ?? 1) });
+    return q.plan;
+  }
+  const legacy = LEGACY_PLANS[sub?.plan ?? ''] ?? (sub?.users && sub.users > 5 ? LEGACY_PLANS.scale : LEGACY_PLANS.growth);
+  return { key: 'legacy', name: legacy.name, limits: { users: Math.max(legacy.users, sub?.users ?? 0), contacts: null, quotesPerMonth: null, apps: null } };
 }
 
 /** The apps a workspace pays for. Workspaces from before app pricing have them all. */
@@ -219,12 +255,6 @@ export function appSubscribed(sub: StoredSubscription | null | undefined, apiNam
   return !isAppKey(apiName) || subscribedApps(sub).includes(apiName);
 }
 
-/** The next plan up, or null on the top plan. */
-export function nextPlan(key: PlanKey): Plan | null {
-  const i = PLAN_KEYS.indexOf(key);
-  return i >= 0 && i < PLAN_KEYS.length - 1 ? PLANS[PLAN_KEYS[i + 1]] : null;
-}
-
 /** "₹1,23,456" — Indian digit grouping, no decimals. */
 export function rupees(n: number): string {
   return `₹${Math.round(n).toLocaleString('en-IN')}`;
@@ -234,3 +264,20 @@ export const priceLabel = (n: number) => (n === 0 ? 'Free' : rupees(n));
 
 /** "CRM + Finance". */
 export const appsLabel = (apps: AppKey[]) => apps.map((a) => APP_CATALOG[a].name).join(' + ');
+
+/** Ready-made picks for sign-up and the pricing page. Any apps can be chosen; these are starting points. */
+export interface Bundle {
+  key: string;
+  name: string;
+  apps: AppKey[];
+  pitch: string;
+}
+
+export const SUGGESTED_BUNDLES: Bundle[] = [
+  { key: 'crm', name: 'CRM (Sales & Service)', apps: ['crm'], pitch: 'Enquiries, quotations, orders and the service after the sale.' },
+  { key: 'sell', name: 'Sell & Bill', apps: ['crm', 'finance'], pitch: 'From enquiry to invoice to payment, in one place.' },
+  { key: 'make', name: 'Make & Account', apps: ['operations', 'finance'], pitch: 'Manufacturers: production and stock with the books and GST invoices that follow.' },
+  { key: 'fleet-books', name: 'Fleet + Finance', apps: ['fleet', 'finance'], pitch: 'Transporters and bus operators: every vehicle’s trips and costs, with invoices, vendor bills and the books.' },
+  { key: 'make-move', name: 'Make, Account & Move', apps: ['operations', 'finance', 'fleet'], pitch: 'Plants that deliver with their own lorries: production, stock, the books and the vehicles.' },
+  { key: 'suite', name: 'All Apps', apps: [...APP_KEYS], pitch: 'The whole business on one system: every app, every login free, People included.' },
+];

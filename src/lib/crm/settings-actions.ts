@@ -4,7 +4,8 @@
 import { randomBytes } from 'node:crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { audit, changes } from '@/lib/audit/log';
+import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apiKeys, orgs, users, webhooks, type OrgSettings } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
@@ -23,6 +24,13 @@ async function requireAdmin() {
   return cu;
 }
 
+/** Developer controls (API keys, webhooks): an administrator who is also a Vinnora developer. */
+async function requireDeveloperAdmin() {
+  const cu = await requireAdmin();
+  if (!isDeveloper(cu)) throw new Error('Only Vinnora developers can change this');
+  return cu;
+}
+
 const guard = async (fn: () => Promise<SettingsResult>): Promise<SettingsResult> => {
   try {
     return await fn();
@@ -31,14 +39,17 @@ const guard = async (fn: () => Promise<SettingsResult>): Promise<SettingsResult>
   }
 };
 
+/** Returns the settings before and after, for the audit trail. */
 async function patchSettings(orgId: string, patch: (s: OrgSettings) => OrgSettings) {
   const db = await getDb();
   const [row] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId)).limit(1);
-  await db
-    .update(orgs)
-    .set({ settings: patch(row?.settings ?? {}) })
-    .where(eq(orgs.id, orgId));
+  const before = row?.settings ?? {};
+  const after = patch(before);
+  await db.update(orgs).set({ settings: after }).where(eq(orgs.id, orgId));
+  return { before: before as Record<string, unknown>, after: after as Record<string, unknown> };
 }
+/** Before → after inside one settings section, e.g. sales. */
+const section = (s: { before: Record<string, unknown>; after: Record<string, unknown> }, key: string) => changes((s.before[key] ?? {}) as Record<string, unknown>, (s.after[key] ?? {}) as Record<string, unknown>);
 
 /* ------------------------------------------------------------------ */
 /* Leads                                                               */
@@ -66,11 +77,12 @@ export async function saveLeadSettings(input: LeadSettingsInput): Promise<Settin
       : [];
     const userIds = ids.filter((id) => valid.includes(id));
     if (input.routing && !userIds.length) return { ok: false, error: 'Choose at least one person to receive enquiries' };
-    await patchSettings(cu.org.id, (s) => ({
+    const saved = await patchSettings(cu.org.id, (s) => ({
       ...s,
       leadScoring: { enabled: Boolean(input.scoring) },
       leadRouting: { enabled: Boolean(input.routing), userIds, scope: input.scope === 'external' ? 'external' : 'all', next: s.leadRouting?.next ?? 0 },
     }));
+    await audit(cu, { category: 'settings', action: 'lead-settings.saved', summary: 'Changed enquiry scoring and routing settings', href: '/setup/leads', details: changes(saved.before, saved.after, ['leadScoring', 'leadRouting']) });
     revalidatePath('/setup/leads');
     return { ok: true, message: 'Enquiry settings saved.' };
   });
@@ -99,10 +111,11 @@ export async function saveWebForm(input: WebFormInput): Promise<SettingsResult> 
     const fields = [...new Set([...WEB_FORM_REQUIRED, ...input.fields])].filter((f) => allowed.has(f) || f === 'name').slice(0, 20);
     const title = input.title.trim().slice(0, 120) || 'Get in touch';
     const thankYou = input.thankYou.trim().slice(0, 500) || 'Thank you! We will get back to you shortly.';
-    await patchSettings(cu.org.id, (s) => ({
+    const saved = await patchSettings(cu.org.id, (s) => ({
       ...s,
       webForm: { enabled: Boolean(input.enabled), token: s.webForm?.token || newToken(), title, intro: input.intro.trim().slice(0, 500), fields, thankYou },
     }));
+    await audit(cu, { category: 'settings', action: 'web-form.saved', summary: `Changed the web enquiry form "${title}"`, href: '/setup/web-form', details: section(saved, 'webForm') });
     revalidatePath('/setup/web-form');
     return { ok: true, message: 'Web form saved.' };
   });
@@ -113,6 +126,7 @@ export async function resetWebFormAddress(): Promise<SettingsResult> {
   return guard(async () => {
     const cu = await requireAdmin();
     await patchSettings(cu.org.id, (s) => (s.webForm ? { ...s, webForm: { ...s.webForm, token: newToken() } } : s));
+    await audit(cu, { category: 'settings', action: 'web-form.address-reset', summary: 'Gave the web enquiry form a new address', href: '/setup/web-form' });
     revalidatePath('/setup/web-form');
     return { ok: true, message: 'The form has a new address. Update the link or embed code on your website.' };
   });
@@ -124,12 +138,13 @@ export async function resetWebFormAddress(): Promise<SettingsResult> {
 
 export async function createApiKey(name: string): Promise<SettingsResult & { key?: string }> {
   try {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const label = name.trim().slice(0, 80);
     if (label.length < 2) return { ok: false, error: 'Name the key after what will use it, e.g. Tally sync' };
     const key = `vnr_${randomBytes(24).toString('base64url')}`;
     const db = await getDb();
     await db.insert(apiKeys).values({ orgId: cu.org.id, name: label, prefix: key.slice(0, 10), keyHash: hashApiKey(key), userId: cu.user.id });
+    await audit(cu, { category: 'security', action: 'api-key.created', summary: `Created API key "${label}"`, href: '/setup/integrations' });
     revalidatePath('/setup/integrations');
     return { ok: true, key };
   } catch (e) {
@@ -139,12 +154,14 @@ export async function createApiKey(name: string): Promise<SettingsResult & { key
 
 export async function revokeApiKey(id: string): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
-    await db
+    const [row] = await db
       .update(apiKeys)
       .set({ revokedAt: new Date() })
-      .where(and(eq(apiKeys.id, id), eq(apiKeys.orgId, cu.org.id), isNull(apiKeys.revokedAt)));
+      .where(and(eq(apiKeys.id, id), eq(apiKeys.orgId, cu.org.id), isNull(apiKeys.revokedAt)))
+      .returning({ name: apiKeys.name });
+    if (row) await audit(cu, { category: 'security', action: 'api-key.revoked', summary: `Revoked API key "${row.name}"`, href: '/setup/integrations' });
     revalidatePath('/setup/integrations');
     return { ok: true, message: 'Key revoked. Apps using it can no longer connect.' };
   });
@@ -163,7 +180,7 @@ export interface WebhookInput {
 
 export async function createWebhook(input: WebhookInput): Promise<SettingsResult & { secret?: string }> {
   try {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const name = input.name.trim().slice(0, 80);
     if (name.length < 2) return { ok: false, error: 'Give the webhook a name' };
     const url = input.url.trim();
@@ -175,6 +192,7 @@ export async function createWebhook(input: WebhookInput): Promise<SettingsResult
     const secret = newWebhookSecret();
     const db = await getDb();
     await db.insert(webhooks).values({ orgId: cu.org.id, name, url, objects: objectsList, events, secret });
+    await audit(cu, { category: 'security', action: 'webhook.created', summary: `Created webhook "${name}" to ${url}`, href: '/setup/integrations', details: { url, objects: objectsList, events } });
     revalidatePath('/setup/integrations');
     return { ok: true, secret };
   } catch (e) {
@@ -184,12 +202,14 @@ export async function createWebhook(input: WebhookInput): Promise<SettingsResult
 
 export async function setWebhookActive(id: string, isActive: boolean): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
-    await db
+    const [row] = await db
       .update(webhooks)
       .set({ isActive })
-      .where(and(eq(webhooks.id, id), eq(webhooks.orgId, cu.org.id)));
+      .where(and(eq(webhooks.id, id), eq(webhooks.orgId, cu.org.id)))
+      .returning({ name: webhooks.name });
+    if (row) await audit(cu, { category: 'security', action: isActive ? 'webhook.activated' : 'webhook.deactivated', summary: `${isActive ? 'Turned on' : 'Turned off'} webhook "${row.name}"`, href: '/setup/integrations' });
     revalidatePath('/setup/integrations');
     return { ok: true };
   });
@@ -197,9 +217,10 @@ export async function setWebhookActive(id: string, isActive: boolean): Promise<S
 
 export async function deleteWebhook(id: string): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
-    await db.delete(webhooks).where(and(eq(webhooks.id, id), eq(webhooks.orgId, cu.org.id)));
+    const [row] = await db.delete(webhooks).where(and(eq(webhooks.id, id), eq(webhooks.orgId, cu.org.id))).returning({ name: webhooks.name, url: webhooks.url });
+    if (row) await audit(cu, { category: 'security', action: 'webhook.deleted', summary: `Deleted webhook "${row.name}"`, href: null, details: { url: row.url } });
     revalidatePath('/setup/integrations');
     return { ok: true, message: 'Webhook deleted.' };
   });
@@ -208,7 +229,7 @@ export async function deleteWebhook(id: string): Promise<SettingsResult> {
 /** Send a sample event now and report what the receiver answered. */
 export async function testWebhook(id: string): Promise<SettingsResult> {
   return guard(async () => {
-    const cu = await requireAdmin();
+    const cu = await requireDeveloperAdmin();
     const db = await getDb();
     const [hook] = await db
       .select()
@@ -240,7 +261,8 @@ export async function saveQuoteTerms(input: QuoteTermsInput): Promise<SettingsRe
     if (!Number.isFinite(validityDays) || validityDays < 1 || validityDays > 365) return { ok: false, error: 'Validity must be between 1 and 365 days' };
     const jurisdiction = String(input.jurisdiction ?? '').trim().slice(0, 80);
     const terms = String(input.terms ?? '').trim().slice(0, 4000);
-    await patchSettings(cu.org.id, (s) => ({ ...s, quoteTerms: { validityDays, jurisdiction, terms } }));
+    const saved = await patchSettings(cu.org.id, (s) => ({ ...s, quoteTerms: { validityDays, jurisdiction, terms } }));
+    await audit(cu, { category: 'settings', action: 'quote-terms.saved', summary: 'Changed the quotation terms', href: '/setup/quote-terms', details: section(saved, 'quoteTerms') });
     revalidatePath('/setup/quote-terms');
     return { ok: true, message: 'Quotation terms saved. New quotations will use them.' };
   });
@@ -256,6 +278,7 @@ export async function saveBusinessType(type: string): Promise<SettingsResult> {
     if (!isBusinessType(type)) return { ok: false, error: 'Choose goods or services' };
     const db = await getDb();
     await db.transaction(async (tx) => applyBusinessType(tx as never, cu.org.id, type));
+    await audit(cu, { category: 'settings', action: 'business-type.changed', summary: `Switched the business type to ${BUSINESS_PRESETS[type].label}`, href: '/setup/business-type', details: { type } });
     revalidatePath('/', 'layout');
     return { ok: true, message: `Switched to ${BUSINESS_PRESETS[type].label}. Deal stages, units and quotation presets are updated.` };
   });
@@ -272,6 +295,7 @@ export async function addSampleData(): Promise<SettingsResult> {
     const r = await loadSampleData(cu);
     revalidatePath('/', 'layout');
     if (!r.created) return { ok: false, error: r.failures[0] ?? 'No sample records could be added' };
+    await audit(cu, { category: 'settings', action: 'sample-data.added', summary: `Added ${r.created} sample records`, href: '/setup/sample-data', details: { created: r.created, failed: r.failures.length } });
     const skipped = r.failures.length ? ` ${r.failures.length} could not be added: ${r.failures.slice(0, 3).join(' · ')}` : '';
     return { ok: true, message: `Added ${r.created} sample records.${skipped}` };
   });
@@ -285,6 +309,7 @@ export async function addFleetSampleData(): Promise<SettingsResult> {
     const r = await loadFleetSampleData(cu);
     revalidatePath('/', 'layout');
     if (!r.created) return { ok: false, error: r.failures[0] ?? 'No sample fleet records could be added' };
+    await audit(cu, { category: 'settings', action: 'sample-data.added', summary: `Added ${r.created} sample fleet records`, href: '/setup/sample-data', details: { created: r.created, failed: r.failures.length, byObject: r.byObject } });
     const skipped = r.failures.length ? ` ${r.failures.length} could not be added: ${r.failures.slice(0, 3).join(' · ')}` : '';
     return { ok: true, message: `Added ${r.created} sample fleet records: ${r.byObject.map((o) => `${o.count} ${o.label}`).join(', ')}.${skipped}` };
   });
@@ -294,6 +319,7 @@ export async function deleteSampleData(): Promise<SettingsResult> {
   return guard(async () => {
     const cu = await requireAdmin();
     const n = await removeSampleData(cu);
+    if (n) await audit(cu, { category: 'settings', action: 'sample-data.removed', summary: `Removed ${n} sample records`, href: '/setup/sample-data', details: { removed: n } });
     revalidatePath('/', 'layout');
     return { ok: true, message: n ? `Removed ${n} sample records.` : 'There was no sample data to remove.' };
   });
@@ -338,7 +364,7 @@ export async function saveSalesSettings(input: SalesSettingsInput): Promise<Sett
       .map((r) => ({ keywords: r.keywords.trim().slice(0, 300), reply: r.reply.trim().slice(0, 1000) }))
       .filter((r) => r.keywords && r.reply)
       .slice(0, 30);
-    await patchSettings(cu.org.id, (s) => ({
+    const saved = await patchSettings(cu.org.id, (s) => ({
       ...s,
       sales: {
         ...s.sales,
@@ -356,6 +382,7 @@ export async function saveSalesSettings(input: SalesSettingsInput): Promise<Sett
         portal: { coupons: Boolean(input.portalCoupons), editQuantities: Boolean(input.portalQuantities), payOnAccept: Boolean(input.payOnAccept) },
       },
     }));
+    await audit(cu, { category: 'settings', action: 'sales-settings.saved', summary: 'Changed the sales settings', href: '/setup/sales', details: section(saved, 'sales') });
     revalidatePath('/setup/sales');
     return { ok: true, message: 'Sales settings saved.' };
   });
@@ -373,7 +400,7 @@ export async function saveInventorySettings(input: InventorySettingsInput): Prom
     const cu = await requireAdmin();
     const days = Math.round(Number(input.expiryAlertDays));
     const today = new Date().toISOString().slice(0, 10);
-    await patchSettings(cu.org.id, (s) => {
+    const saved = await patchSettings(cu.org.id, (s) => {
       const was = s.inventory ?? {};
       const perpetual = Boolean(input.perpetual);
       return {
@@ -388,6 +415,7 @@ export async function saveInventorySettings(input: InventorySettingsInput): Prom
         },
       };
     });
+    await audit(cu, { category: 'settings', action: 'inventory-settings.saved', summary: 'Changed the inventory settings', href: '/setup/inventory', details: section(saved, 'inventory') });
     revalidatePath('/setup/inventory');
     return { ok: true, message: 'Inventory settings saved.' };
   });
@@ -407,7 +435,7 @@ export async function saveHrSettings(input: HrSettingsInput): Promise<SettingsRe
     const cu = await requireAdmin();
     const { PT_STATES } = await import('@/lib/hr/payroll');
     const day = Math.round(Number(input.payDay));
-    await patchSettings(cu.org.id, (s) => ({
+    const saved = await patchSettings(cu.org.id, (s) => ({
       ...s,
       hr: {
         ...(s.hr ?? {}),
@@ -418,6 +446,7 @@ export async function saveHrSettings(input: HrSettingsInput): Promise<SettingsRe
         careers: Boolean(input.careers),
       },
     }));
+    await audit(cu, { category: 'settings', action: 'hr-settings.saved', summary: 'Changed the People settings', href: '/setup/people', details: section(saved, 'hr') });
     revalidatePath('/setup/people');
     return { ok: true, message: 'People settings saved.' };
   });

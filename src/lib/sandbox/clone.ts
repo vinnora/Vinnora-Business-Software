@@ -66,7 +66,8 @@ export async function cloneWorkspace(liveOrgId: string, name: string): Promise<{
     if (settings.webForm) settings.webForm = { ...settings.webForm, enabled: false, token: randomBytes(16).toString('hex') };
 
     const orgId = randomUUID();
-    const { id: _id, createdAt: _c, ...orgCols } = live;
+    // Vinnora's staff notes and suspension belong to the live workspace only.
+    const { id: _id, createdAt: _c, platform: _p, ...orgCols } = live;
     await tx.insert(orgs).values({ ...orgCols, id: orgId, settings, parentOrgId: live.id, sandboxName: name });
 
     const fresh = <T extends { id: string }>(rows: T[]) => new Map(rows.map((r) => [r.id, randomUUID()]));

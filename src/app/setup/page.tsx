@@ -2,10 +2,10 @@ import Link from 'next/link';
 import { Suspense } from 'react';
 import { Box, History, ShieldCheck, TextCursorInput, Zap, type LucideIcon } from 'lucide-react';
 import { isStdApp, objectSettingsInApp, SETTINGS_APPS } from '@/lib/app-scope';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { listObjects } from '@/lib/metadata/queries';
 import { currentSetupApp } from '@/lib/setup/current-app';
-import { APP_SETTINGS, COMMON_SETTINGS } from '@/lib/settings-catalog';
+import { APP_SETTINGS, commonSettingsFor, DEVELOPER_SETTINGS, type SettingGroup } from '@/lib/settings-catalog';
 import { recentSettings, type SettingKind } from '@/lib/setup/recent';
 import { formatDateTimeIN } from '@/lib/india';
 import type { Metadata } from 'next';
@@ -41,7 +41,8 @@ function timeAgo(d: Date, now = Date.now()) {
 
 async function Home() {
   const cu = await requireSetupAccess();
-  const [recent, current, objs] = await Promise.all([recentSettings(cu.org, 40), currentSetupApp(cu), listObjects(cu.org.id)]);
+  const developer = isDeveloper(cu);
+  const [recent, current, objs] = await Promise.all([developer ? recentSettings(cu.org, 40) : Promise.resolve([]), currentSetupApp(cu), listObjects(cu.org.id)]);
   // Recent changes on this app's objects only.
   const byApi = new Map(objs.map((o) => [o.apiName, o]));
   const items = recent
@@ -61,6 +62,17 @@ async function Home() {
         </p>
       </div>
 
+      {/* Development only: how to make this workspace the developer workspace. */}
+      {!developer && process.env.NODE_ENV === 'development' && !process.env.VINNORA_DEVELOPER_ORG_ID?.trim() && (
+        <div className="card border-violet-200 bg-violet-50/60 p-4 text-sm">
+          <p className="font-semibold text-violet-900">Developer controls are off</p>
+          <p className="mt-1 text-violet-900/80">
+            No developer workspace is set, so you see Settings as a subscriber does. To make this workspace Vinnora&apos;s developer workspace, add this line to <code>.env.local</code> and restart the dev server:
+          </p>
+          <code className="mt-2 block select-all rounded bg-white px-2 py-1.5 font-mono text-xs">VINNORA_DEVELOPER_ORG_ID={cu.org.parentOrgId ?? cu.org.id}</code>
+        </div>
+      )}
+
       {/* Where each setting lives: per app first, then what every app shares. */}
       <section className="space-y-3">
         {apps.length > 0 && <h2 className="font-semibold">{apps[0].label} settings</h2>}
@@ -78,7 +90,7 @@ async function Home() {
                 ))}
                 <li>
                   <Link href="/setup/objects" className="text-el hover:underline">
-                    Objects in {a.label}
+                    {developer ? `Objects in ${a.label}` : `Page layouts & labels in ${a.label}`}
                   </Link>
                 </li>
                 <li>
@@ -91,26 +103,24 @@ async function Home() {
           ))}
         </div>
         <h2 className="pt-2 font-semibold">Common to all apps</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {COMMON_SETTINGS.filter((g) => g.title !== 'Overview').map((g) => (
-            <div key={g.title} className="card p-4">
-              <div className="mb-2 font-semibold">{g.title}</div>
-              <ul className="space-y-1 text-sm">
-                {g.items.map((i) => (
-                  <li key={i.href}>
-                    <Link href={i.href} className="text-el hover:underline">
-                      {i.label}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-        <p className="text-xs text-muted">Per object (fields, page layout, rules, automations, access): Object Manager → the object. Per record page: open a record and choose Edit page.</p>
+        <GroupCards groups={commonSettingsFor(developer).filter((g) => g.title !== 'Overview')} />
+        <p className="text-xs text-muted">
+          {developer
+            ? 'Per object (fields, page layout, rules, automations, access): Object Manager → the object. Per record page: open a record and choose Edit page.'
+            : 'Per record page: open a record and choose Edit page. List columns: open a list and choose Columns. Each person can also arrange their own Home dashboard and list columns.'}
+        </p>
       </section>
 
-      <section className="space-y-3">
+      {developer && (
+        <section className="space-y-3">
+          <h2 className="flex items-center gap-2 font-semibold">
+            Developer controls <span className="rounded bg-violet-50 px-1.5 py-0.5 text-xs font-normal text-violet-700">Vinnora only</span>
+          </h2>
+          <GroupCards groups={DEVELOPER_SETTINGS} />
+        </section>
+      )}
+
+      {developer && <section className="space-y-3">
         <div className="flex items-center gap-2">
           <History className="h-4 w-4 text-muted" />
           <h2 className="font-semibold">Recently created &amp; updated</h2>
@@ -142,7 +152,28 @@ async function Home() {
             })}
           </div>
         )}
-      </section>
+      </section>}
+    </div>
+  );
+}
+
+function GroupCards({ groups }: { groups: SettingGroup[] }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {groups.map((g) => (
+        <div key={g.title} className="card p-4">
+          <div className="mb-2 font-semibold">{g.title}</div>
+          <ul className="space-y-1 text-sm">
+            {g.items.map((i) => (
+              <li key={i.href}>
+                <Link href={i.href} className="text-el hover:underline">
+                  {i.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </div>
   );
 }

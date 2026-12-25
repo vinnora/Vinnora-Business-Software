@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { SharingDefaultsForm, SharingRulesManager } from '@/components/setup/security-forms';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { can, objectsWithApps, securityLists } from '@/lib/security/queries';
 import type { Metadata } from 'next';
 
@@ -15,7 +15,7 @@ export default function SharingPage() {
 }
 
 async function Sharing() {
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const [{ roles, rules }, objs] = await Promise.all([securityLists(cu.org.id), objectsWithApps(cu.org.id)]);
   const canEdit = can(cu, 'customizeApplication');
   return (

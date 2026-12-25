@@ -4,7 +4,8 @@
 import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { hasSystemPermission, requireUser, userContext } from '@/lib/auth/current';
+import { audit } from '@/lib/audit/log';
+import { hasSystemPermission, isDeveloper, requireUser, userContext } from '@/lib/auth/current';
 import { createSession } from '@/lib/auth/session';
 import { loadSampleData } from '@/lib/crm/sample-data';
 import { getDb } from '@/lib/db';
@@ -16,7 +17,7 @@ export type SandboxResult = { ok: true; message?: string } | { ok: false; error:
 
 async function requireAdmin() {
   const cu = await requireUser();
-  if (!hasSystemPermission(cu, 'customizeApplication')) throw new SandboxError('Only administrators can manage sandboxes');
+  if (!hasSystemPermission(cu, 'customizeApplication') || !isDeveloper(cu)) throw new SandboxError('Only Vinnora developers can manage sandboxes');
   return cu;
 }
 
@@ -49,6 +50,7 @@ export async function createSandbox(rawName: string): Promise<SandboxResult> {
       const r = await loadSampleData(sbx);
       note = ` with ${r.created} sample records`;
     }
+    await audit(cu, { category: 'settings', action: 'sandbox.created', summary: `Created sandbox ${name}`, href: '/setup/sandboxes', details: { sandboxOrgId: orgId } });
     revalidatePath('/setup/sandboxes');
     return { ok: true, message: `Sandbox ${name} is ready${note}. Sign in to it as ${sandboxEmail(cu.user.email, name)} with your usual password, or use Open.` };
   } catch (e) {
@@ -69,6 +71,7 @@ export async function deleteSandbox(sandboxOrgId: string): Promise<SandboxResult
       await tx.delete(profiles).where(eq(profiles.orgId, sbx.id));
       await tx.delete(orgs).where(eq(orgs.id, sbx.id));
     });
+    await audit(cu, { category: 'settings', action: 'sandbox.deleted', summary: `Deleted sandbox ${sbx.sandboxName}`, href: null });
     revalidatePath('/setup/sandboxes');
     return { ok: true, message: `Sandbox ${sbx.sandboxName} deleted.` };
   } catch (e) {
@@ -79,25 +82,30 @@ export async function deleteSandbox(sandboxOrgId: string): Promise<SandboxResult
 /** Switch the session to the same person's user in the sandbox. */
 export async function openSandbox(sandboxOrgId: string): Promise<SandboxResult> {
   let target: { userId: string; orgId: string } | null = null;
+  let cu: Awaited<ReturnType<typeof requireAdmin>>;
+  let sandboxName = '';
   try {
-    const cu = await requireAdmin();
+    cu = await requireAdmin();
     const sbx = await findSandbox(cu.org.id, sandboxOrgId);
     if (!sbx?.sandboxName) throw new SandboxError('Sandbox not found');
     const userId = await counterpartUser(sbx.id, sandboxEmail(cu.user.email, sbx.sandboxName));
     if (!userId) throw new SandboxError(`You don't have a user in sandbox ${sbx.sandboxName}`);
     target = { userId, orgId: sbx.id };
+    sandboxName = sbx.sandboxName;
   } catch (e) {
     return fail(e);
   }
   await createSession(target);
+  await audit(cu, { category: 'sign-in', action: 'sandbox.opened', summary: `Opened sandbox ${sandboxName}`, href: '/setup/sandboxes' });
   redirect('/');
 }
 
 /** From a sandbox, switch back to the same person's user in the live workspace. */
 export async function backToLive(): Promise<SandboxResult> {
   let target: { userId: string; orgId: string } | null = null;
+  let cu: Awaited<ReturnType<typeof requireUser>>;
   try {
-    const cu = await requireUser();
+    cu = await requireUser();
     if (!cu.org.parentOrgId || !cu.org.sandboxName) throw new SandboxError('You are already in the live workspace');
     const email = liveEmail(cu.user.email, cu.org.sandboxName);
     const userId = email ? await counterpartUser(cu.org.parentOrgId, email) : null;
@@ -107,6 +115,7 @@ export async function backToLive(): Promise<SandboxResult> {
     return fail(e);
   }
   await createSession(target);
+  await audit(cu, { category: 'sign-in', action: 'sandbox.left', summary: `Left sandbox ${cu.org.sandboxName} for the live workspace`, href: null });
   redirect('/setup/sandboxes');
 }
 
@@ -122,8 +131,11 @@ export async function deploy(chosen: string[]): Promise<DeployResult> {
     const email = liveEmail(cu.user.email, cu.org.sandboxName);
     const liveUserId = email ? await counterpartUser(cu.org.parentOrgId, email) : null;
     const live = liveUserId ? await userContext(liveUserId, cu.org.parentOrgId) : null;
-    if (!live || !hasSystemPermission(live, 'customizeApplication')) throw new SandboxError('Only administrators of the live workspace can deploy to it');
+    if (!live || !hasSystemPermission(live, 'customizeApplication') || !isDeveloper(live)) throw new SandboxError('Only administrators of the live workspace can deploy to it');
     const items = await deployToLive(cu.org, chosen.slice(0, 500).map(String), { liveUserId: live.user.id, name: live.user.name });
+    const ok = items.filter((i) => i.result !== 'failed');
+    // Recorded in the live workspace, which the deploy changed.
+    await audit(live, { category: 'settings', action: 'sandbox.deployed', summary: `Deployed ${ok.length} change${ok.length === 1 ? '' : 's'} from sandbox ${cu.org.sandboxName}`, href: '/setup/sandboxes', details: { deployed: ok.map((i) => `${i.kind}: ${i.label} (${i.result})`), failed: items.filter((i) => i.result === 'failed').map((i) => `${i.kind}: ${i.label}`) } });
     revalidatePath('/', 'layout');
     return { ok: true, items };
   } catch (e) {

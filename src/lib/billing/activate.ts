@@ -6,7 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import { termEnd } from '@/lib/billing';
 import { getDb } from '@/lib/db';
 import { orgs, type Subscription, type SubscriptionPayment } from '@/lib/db/schema';
-import { isPlanKey, quote } from '@/lib/pricing';
+import { isOfferKind, isPlanKey, OFFERS, quote } from '@/lib/pricing';
 import { parseApps } from '@/lib/app-catalog';
 
 export type Activation = 'activated' | 'already' | 'unknown-order';
@@ -32,25 +32,30 @@ export async function activateOrder(orgId: string, orderId: string, paymentId: s
 /** The subscription after paying its open order: a new term from now. */
 export function applyOrder(sub: Subscription, paymentId: string, now = new Date()): Subscription {
   const order = sub.order!;
-  const plan = isPlanKey(order.plan) ? order.plan : 'growth';
+  const plan = isPlanKey(order.plan) ? order.plan : 'standard';
   const apps = parseApps(order.apps.join(','));
-  const q = quote({ plan, apps, months: order.months });
+  const offer = isOfferKind(order.offer) ? order.offer : null;
+  const q = quote({ plan, apps, months: order.months, users: order.users ?? sub.users ?? 1, offer });
   const periodEnd = termEnd(now, q.months);
+  // The first payment with a first-year discount starts its year.
+  const offerState = offer ? (sub.offer?.kind === offer && sub.offer.until ? sub.offer : { kind: offer, until: termEnd(now, OFFERS[offer].months).toISOString() }) : sub.offer;
   const payment: SubscriptionPayment = {
     paymentId,
     orderId: order.id,
     plan,
     apps,
     months: q.months,
+    users: q.users,
     value: q.total,
     amount: order.amount,
     gst: order.gst,
     paidAt: now.toISOString(),
     periodEnd: periodEnd.toISOString(),
   };
-  const { order: _paid, ...rest } = sub;
+  const { order: _paid, trialEnds: _trial, ...rest } = sub;
   void _paid;
-  return { ...rest, plan, apps, months: q.months, pricePerMonth: q.perMonth, status: 'active', startedAt: now.toISOString(), paidUntil: periodEnd.toISOString(), payments: [...(sub.payments ?? []), payment].slice(-24) };
+  void _trial;
+  return { ...rest, ...(offerState ? { offer: offerState } : {}), plan, apps: q.apps, users: q.users, months: q.months, pricePerMonth: q.perMonth, status: 'active', startedAt: now.toISOString(), paidUntil: periodEnd.toISOString(), payments: [...(sub.payments ?? []), payment].slice(-24) };
 }
 
 /** The workspace whose open order this is (for webhooks, which only carry the order id). */

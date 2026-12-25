@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { DuplicateRuleForm } from '@/components/setup/duplicate-rule-form';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { duplicateRules } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
@@ -23,7 +23,7 @@ const MATCHABLE = new Set(['text', 'email', 'phone', 'url', 'gstin', 'pan', 'pin
 
 async function Rule({ params }: PageProps<'/setup/objects/[object]/duplicate-rules/[id]'>) {
   const { object, id } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const db = await getDb();

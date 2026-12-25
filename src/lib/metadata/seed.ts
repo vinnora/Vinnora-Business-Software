@@ -44,7 +44,7 @@ export const SYSTEM_PERMISSIONS: { key: string; label: string; description: stri
   { key: 'approveDiscounts', label: 'Approve Discounts', description: 'Approve quotations above the discount limit.' },
   { key: 'manageAccounting', label: 'Manage Accounting', description: "Change Finance settings and lock dates, post in locked periods and approve sales over a customer's credit limit." },
   { key: 'viewEncryptedData', label: 'View Encrypted Data', description: 'See Encrypted Text fields in full instead of masked.' },
-  { key: 'viewAuditTrail', label: 'View Audit Trail', description: 'See the record of Settings changes.' },
+  { key: 'viewAuditTrail', label: 'View Audit Trail', description: 'See the audit trail: who changed Settings, users, security and data, and who signed in.' },
 ];
 
 const ALL_SYSTEM = Object.fromEntries(SYSTEM_PERMISSIONS.map((p) => [p.key, true]));

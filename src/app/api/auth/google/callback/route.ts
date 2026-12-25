@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
 
   const user = await userByEmail(profile.email);
   if (user) {
-    const problem = await startSession(user);
+    const problem = await startSession(user, 'google');
     if (problem) return back(problem.includes('network') ? 'network' : 'inactive');
     const res = NextResponse.redirect(new URL(safeNext(state.next), req.url));
     res.cookies.delete({ name: GOOGLE_STATE_COOKIE, path: '/api/auth/google' });

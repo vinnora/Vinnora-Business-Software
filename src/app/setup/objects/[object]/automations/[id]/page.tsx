@@ -2,7 +2,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { AutomationForm } from '@/components/setup/automation-form';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { ACTION_LABEL } from '@/lib/automation/catalog';
 import { automationFormData } from '@/lib/automation/form-data';
 import { getDb } from '@/lib/db';
@@ -24,7 +24,7 @@ export default function AutomationPage(props: PageProps<'/setup/objects/[object]
 
 async function Automation({ params }: PageProps<'/setup/objects/[object]/automations/[id]'>) {
   const { object, id } = await params;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const obj = await describeObject(cu.org.id, object);
   if (!obj) notFound();
   const db = await getDb();

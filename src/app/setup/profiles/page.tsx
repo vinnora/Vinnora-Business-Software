@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { NewProfileForm } from '@/components/setup/security-forms';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
 import type { Metadata } from 'next';
 
@@ -16,7 +16,7 @@ export default function ProfilesPage() {
 }
 
 async function Profiles() {
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const { users, profiles } = await securityLists(cu.org.id);
   const count = (id: string) => users.filter((u) => u.isActive && u.profileId === id).length;
   return (

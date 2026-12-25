@@ -3,7 +3,7 @@ import { headers } from 'next/headers';
 import { Suspense } from 'react';
 import { KeyRound, Network, Share2, ShieldCheck, Users } from 'lucide-react';
 import { SecurityPolicyForm } from '@/components/setup/security-forms';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { clientIp } from '@/lib/auth/sharing';
 import { can, securityLists } from '@/lib/security/queries';
 import type { Metadata } from 'next';
@@ -23,7 +23,7 @@ export default function SecurityPage() {
  * workspace-wide policy (passwords, sessions, sign-in addresses) edited here.
  */
 async function Security() {
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const { users, profiles, roles, rules } = await securityLists(cu.org.id);
   const layers = [
     { href: '/setup/users', icon: Users, title: 'Users', text: `${users.filter((u) => u.isActive).length} active. Each user has a profile, a role and a manager.` },

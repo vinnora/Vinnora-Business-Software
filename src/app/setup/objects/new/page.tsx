@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { ObjectForm } from '@/components/setup/object-form';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { listApps } from '@/lib/metadata/queries';
 import type { Metadata } from 'next';
 
@@ -23,7 +23,7 @@ export default function NewObjectPage(props: PageProps<'/setup/objects/new'>) {
 /** ?app=<apiName> ticks "add to app" for that app (used from a new app's getting-started panel). */
 async function Form({ searchParams }: PageProps<'/setup/objects/new'>) {
   const sp = await searchParams;
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const apps = await listApps(cu.org.id);
   return <ObjectForm apps={apps.map((a) => ({ apiName: a.apiName, label: a.label }))} preselectApp={typeof sp.app === 'string' ? sp.app : undefined} />;
 }

@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { RoleManager } from '@/components/setup/security-forms';
-import { requireSetupAccess } from '@/lib/auth/current';
+import { requireDeveloperSetup } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
 import type { Metadata } from 'next';
 
@@ -15,7 +15,7 @@ export default function RolesPage() {
 }
 
 async function Roles() {
-  const cu = await requireSetupAccess();
+  const cu = await requireDeveloperSetup();
   const { users, roles } = await securityLists(cu.org.id);
   const members: Record<string, string[]> = {};
   for (const u of users) if (u.isActive && u.roleId) (members[u.roleId] ||= []).push(u.name);

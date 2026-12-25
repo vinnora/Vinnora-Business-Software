@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { audit } from '@/lib/audit/log';
 import { getCurrentUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { columnFields } from '@/lib/data/layout-view';
@@ -123,7 +124,16 @@ export async function GET(req: NextRequest) {
     ...(result.truncated ? { 'X-Export-Truncated': String(MAX_ROWS) } : {}),
   });
 
-  if (sp.get('format') === 'xlsx') {
+  const format = sp.get('format') === 'xlsx' ? 'xlsx' : 'csv';
+  const n = result.records.length;
+  await audit(cu, {
+    category: 'data',
+    action: 'records.exported',
+    summary: `Exported ${n} ${n === 1 ? obj.label : obj.pluralLabel} to ${format === 'xlsx' ? 'Excel' : 'CSV'}`,
+    details: { object: obj.apiName, rows: n, format, fields: cols.map((c) => c.apiName), view: chosen.length ? null : (view?.name ?? null), search: one('q') ?? null, truncated: result.truncated },
+  });
+
+  if (format === 'xlsx') {
     const rows: XCell[][] = result.records.map((r) => [{ t: 's', v: r.id }, ...cols.map((c) => cellOf(c, r).x)]);
     const buf = writeXlsx(obj.pluralLabel, header, rows);
     return new Response(new Uint8Array(buf), { headers: headers('xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') });

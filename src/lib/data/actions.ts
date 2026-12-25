@@ -6,7 +6,8 @@ import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { validationRules } from '@/lib/db/schema';
-import { deleteRecord, DuplicateError, RecordError, saveRecord, type SaveMessage } from './records';
+import { audit } from '@/lib/audit/log';
+import { deleteRecord, DuplicateError, getRecord, RecordError, saveRecord, type SaveMessage } from './records';
 
 export type SaveState =
   | {
@@ -94,6 +95,9 @@ export async function deleteRecordAction(form: FormData) {
   const object = String(form.get('object') || '');
   const id = String(form.get('id') || '');
   if (!SAFE_SEGMENT.test(app) || !SAFE_SEGMENT.test(object)) throw new Error('Invalid request');
+  const { object: obj, record } = await getRecord(cu, object, id);
   await deleteRecord(cu, object, id);
+  const name = String(record.values.name ?? '');
+  await audit(cu, { category: 'data', action: 'record.deleted', summary: `Deleted ${obj.label}${name ? ` "${name}"` : ''}`, details: { object: obj.apiName, id, name } });
   redirect(`/app/${app}/${object}`);
 }

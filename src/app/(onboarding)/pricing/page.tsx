@@ -3,11 +3,12 @@ import Link from 'next/link';
 import { Suspense } from 'react';
 import { PricingExplorer } from '@/components/pricing/pricing-explorer';
 import { parseApps } from '@/lib/app-catalog';
-import { isPlanKey, TERM_MONTHS, type Selection } from '@/lib/pricing';
+import { foundingOfferOpen } from '@/lib/platform/offer';
+import { isPlanKey, TERM_MONTHS, TRIAL_DAYS, type Selection } from '@/lib/pricing';
 
 export const metadata: Metadata = { title: 'Apps and pricing' };
 
-/** The public landing page: what each app does, combos and prices. Deep links: ?apps=operations,finance&plan=growth&months=12. */
+/** The public landing page: what each app does, bundles and prices. Deep links: ?apps=operations,finance&plan=standard&months=12&users=4. */
 export default function PricingPage(props: PageProps<'/pricing'>) {
   return (
     <>
@@ -18,7 +19,7 @@ export default function PricingPage(props: PageProps<'/pricing'>) {
           <br />
           <span className="text-[#E4572E]">Pay only for the apps you use.</span>
         </h1>
-        <p className="mt-3 text-muted">One price for your company, not per user. Start free, take two apps together for a combo price, and save more by paying yearly. Prices exclude 18% GST.</p>
+        <p className="mt-3 text-muted">Start free with any one app, or try a paid plan free for {TRIAL_DAYS} days. Take 2 or 3 apps for a bundle price, or the whole suite with every login free. Pay yearly and get 2 months free. Prices exclude 18% GST.</p>
         <div className="mt-5 flex flex-wrap gap-3">
           <Link href="/signup" className="btn-primary !bg-slate-900">
             Create your workspace
@@ -43,6 +44,7 @@ async function Explorer({ searchParams }: { searchParams: PageProps<'/pricing'>[
   const apps = parseApps(one('apps'));
   const months = Number(one('months'));
   const plan = one('plan');
-  const initial: Selection = { apps: apps.length ? apps : ['crm'], plan: isPlanKey(plan) ? plan : 'growth', months: TERM_MONTHS.includes(months) ? months : 12 };
+  const users = Math.floor(Number(one('users')));
+  const initial: Selection = { apps: apps.length ? apps : ['crm'], plan: isPlanKey(plan) ? plan : 'standard', months: TERM_MONTHS.includes(months) ? months : 12, users: users >= 1 && users <= 500 ? users : 1, offer: (await foundingOfferOpen()) ? 'founding' : null };
   return <PricingExplorer initial={initial} />;
 }
