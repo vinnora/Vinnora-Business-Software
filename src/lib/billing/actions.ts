@@ -7,13 +7,14 @@
 import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { parseApps } from '@/lib/app-catalog';
+import { audit } from '@/lib/audit/log';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { billingState, checkoutQuote, formatDay } from '@/lib/billing';
 import { activateOrder, applyOrder } from '@/lib/billing/activate';
 import { capturePayment, createOrder, fetchPayment, razorpayConfigured, razorpayKeyId, validCheckoutSignature } from '@/lib/billing/razorpay';
 import { getDb } from '@/lib/db';
 import { orgs, type Subscription } from '@/lib/db/schema';
-import { isPlanKey, TERM_MONTHS, type Selection } from '@/lib/pricing';
+import { appsLabel, isPlanKey, PLANS, TERM_MONTHS, type Selection } from '@/lib/pricing';
 
 type Fail = { ok: false; error: string };
 
@@ -34,6 +35,11 @@ async function saveSubscription(orgId: string, sub: Subscription) {
   const db = await getDb();
   await db.update(orgs).set({ subscription: sub }).where(eq(orgs.id, orgId));
 }
+
+/** "Growth · CRM + Finance · yearly", for the audit trail. */
+const planText = (s: { plan: string; apps: string[]; months: number }) =>
+  `${isPlanKey(s.plan) ? PLANS[s.plan].name : s.plan} · ${appsLabel(parseApps(s.apps))} · ${s.months === 12 ? 'yearly' : 'monthly'}`;
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
 const devMode = () => process.env.NODE_ENV !== 'production';
 
@@ -68,6 +74,12 @@ export async function startCheckout(raw: { plan: string; apps: string[]; months:
     ...sub,
     order: { id: order.id, plan: sel.plan, apps: sel.apps, months: sel.months, subtotal: c.subtotal, credit: c.credit, gst: c.gst, amount: c.amount, createdAt: new Date().toISOString() },
   });
+  await audit(cu, {
+    category: 'billing',
+    action: 'plan.checkout-started',
+    summary: `Started paying for ${planText(sel)} (${rupees(c.amount)})`,
+    details: { orderId: order.id, ...sel, subtotal: c.subtotal, credit: c.credit, gst: c.gst, amount: c.amount },
+  });
   return {
     ok: true,
     keyId: razorpayKeyId(),
@@ -96,6 +108,15 @@ export async function confirmCheckout(r: { orderId: string; paymentId: string; s
   }
   const done = await activateOrder(cu.org.id, order.id, r.paymentId, order.amount);
   if (done === 'unknown-order') return { ok: false, error: 'The payment does not match this checkout' };
+  // 'already': the webhook got there first and recorded it.
+  if (done === 'activated') {
+    await audit(cu, {
+      category: 'billing',
+      action: 'plan.paid',
+      summary: `Paid ${rupees(order.amount)} for ${planText(order)}`,
+      details: { orderId: order.id, paymentId: r.paymentId, plan: order.plan, apps: order.apps, months: order.months, amount: order.amount, gst: order.gst, via: 'checkout' },
+    });
+  }
   revalidatePath('/', 'layout');
   return { ok: true };
 }
@@ -110,6 +131,7 @@ export async function activateWithoutPayment(raw: { plan: string; apps: string[]
   const c = checkoutQuote(sub, sel);
   const id = `dev_${Date.now().toString(36)}`;
   await saveSubscription(cu.org.id, applyOrder({ ...sub, order: { id, plan: sel.plan, apps: sel.apps, months: sel.months, subtotal: c.subtotal, credit: c.credit, gst: c.gst, amount: c.amount, createdAt: new Date().toISOString() } }, id));
+  await audit(cu, { category: 'billing', action: 'plan.activated-free', summary: `Switched to ${planText(sel)} without payment (development server)`, details: { ...sel, amount: c.amount } });
   revalidatePath('/', 'layout');
   return { ok: true };
 }
@@ -123,6 +145,7 @@ export async function continueOnStarter(): Promise<{ ok: true } | Fail> {
   void _o;
   void _p;
   await saveSubscription(cu.org.id, { ...rest, plan: 'starter', months: 1, pricePerMonth: 0, status: 'active', startedAt: new Date().toISOString() });
+  await audit(cu, { category: 'billing', action: 'plan.starter-chosen', summary: 'Moved to the free Starter plan instead of paying', details: { from: sub?.plan ?? null } });
   revalidatePath('/', 'layout');
   return { ok: true };
 }

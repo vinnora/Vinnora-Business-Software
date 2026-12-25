@@ -6,6 +6,7 @@ import { objectInApp, PAGE_LABELS, pageInApp } from '@/lib/app-scope';
 import { passwordProblem } from '@/lib/auth/sharing';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
+import { audit, changes } from '@/lib/audit/log';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apps, objects, orgs, users } from '@/lib/db/schema';
@@ -54,6 +55,7 @@ export async function updateMyProfile(input: MyProfileInput): Promise<Result> {
     .limit(1);
   if (dup) return fail('Another account already uses this email');
   await db.update(users).set({ name, email, phone: phone || null, title: title || null }).where(eq(users.id, cu.user.id));
+  await audit(cu, { category: 'users', action: 'user.own-profile-updated', summary: `${name} updated their own details`, href: '/profile', details: changes(cu.user, { name, email, phone: phone || null, title: title || null }) });
   revalidatePath('/', 'layout');
   return { ok: true, message: 'Your details are saved.' };
 }
@@ -68,6 +70,7 @@ export async function changePassword(current: string, next: string): Promise<Res
   if (!u || !(await bcrypt.compare(String(current ?? ''), u.hash))) return fail('Your current password is incorrect');
   if (await bcrypt.compare(next, u.hash)) return fail('Choose a password different from the current one');
   await db.update(users).set({ passwordHash: await bcrypt.hash(next, 12) }).where(eq(users.id, cu.user.id));
+  await audit(cu, { category: 'security', action: 'password.changed', summary: `${cu.user.name} changed their password`, href: '/profile' });
   return { ok: true, message: 'Password changed.' };
 }
 
@@ -136,22 +139,31 @@ export async function updateCompany(input: CompanyInput): Promise<Result> {
   const logo = typeof input.logo === 'string' ? input.logo : '';
   if (logo && !(LOGO_DATA_URL.test(logo) && logo.length <= LOGO_MAX)) return fail('The logo must be a PNG, JPEG or WebP image under 200 KB');
   const db = await getDb();
+  const fields = {
+    name,
+    legalName: clean(input.legalName, 160) || null,
+    gstin: gstin || null,
+    pan: pan || null,
+    stateCode,
+    address: clean(input.address, 500) || null,
+    city: clean(input.city, 80) || null,
+    pincode: pincode || null,
+    fiscalYearStartMonth: month,
+    timezone,
+  };
   await db
     .update(orgs)
-    .set({
-      name,
-      legalName: clean(input.legalName, 160) || null,
-      gstin: gstin || null,
-      pan: pan || null,
-      stateCode,
-      address: clean(input.address, 500) || null,
-      city: clean(input.city, 80) || null,
-      pincode: pincode || null,
-      fiscalYearStartMonth: month,
-      timezone,
-      settings: sql`coalesce(${orgs.settings}, '{}'::jsonb) || ${JSON.stringify({ payment, logo: logo || null })}::jsonb`,
-    })
+    .set({ ...fields, settings: sql`coalesce(${orgs.settings}, '{}'::jsonb) || ${JSON.stringify({ payment, logo: logo || null })}::jsonb` })
     .where(eq(orgs.id, cu.org.id));
+  const was = cu.org as unknown as Record<string, unknown>;
+  const ws = (cu.org.settings ?? {}) as { payment?: unknown; logo?: string | null };
+  await audit(cu, {
+    category: 'settings',
+    action: 'company.updated',
+    summary: `Updated the company details of ${name}`,
+    href: '/profile/company',
+    details: changes({ ...was, payment: ws.payment ?? null, logo: Boolean(ws.logo) }, { ...fields, payment, logo: Boolean(logo) }),
+  });
   revalidatePath('/', 'layout');
   return { ok: true, message: 'Company details saved.' };
 }
@@ -190,6 +202,8 @@ export async function saveApp(apiName: string, input: AppInput): Promise<Result>
     .where(and(eq(apps.orgId, cu.org.id), eq(apps.apiName, apiName)))
     .returning({ id: apps.id });
   if (!row) return fail('App not found');
+  const description = clean(input.description, 300) || null;
+  await audit(cu, { category: 'settings', action: 'app.saved', summary: `Changed the ${label} app`, href: '/setup/navigation', details: changes({ label: app.label, description: app.description, navItems: app.navItems }, { label, description, navItems }) });
   revalidatePath('/', 'layout');
   return { ok: true, message: 'App saved.' };
 }
@@ -212,6 +226,7 @@ export async function updateIndustry(industry: string): Promise<Result> {
     await tx.update(orgs).set({ industry }).where(eq(orgs.id, cu.org.id));
     return installIndustryPack(tx as never, cu.org.id, industry);
   });
+  await audit(cu, { category: 'settings', action: 'industry.changed', summary: `Changed the industry from ${cu.org.industry ?? 'none'} to ${industry}`, href: '/profile/plan', details: { from: cu.org.industry ?? null, to: industry, added } });
   revalidatePath('/', 'layout');
   return { ok: true, message: added.length ? `Industry saved. Added ${added.join(' and ')} to your workspace.` : 'Industry saved.' };
 }

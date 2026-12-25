@@ -1,7 +1,9 @@
 'use server';
 
 /** Changes made from list views: one cell (grid editing, board moves) or many records at once. */
+import { audit } from '@/lib/audit/log';
 import { requireUser } from '@/lib/auth/current';
+import { describeObject } from '@/lib/metadata/describe';
 import { deleteRecord, DuplicateError, getRecord, RecordError, saveRecord } from './records';
 
 const SAFE = /^[A-Za-z0-9_]+$/;
@@ -61,8 +63,20 @@ export async function bulkUpdateField(object: string, ids: string[], field: stri
       out.failed.push({ id, name, error: f.error });
     }
   }
+  if (out.done) {
+    const obj = await describeObject(cu.org.id, object);
+    const label = obj?.byApi[field]?.label ?? field;
+    await audit(cu, {
+      category: 'data',
+      action: 'records.bulk-updated',
+      summary: `Set ${label} on ${plural(out.done, obj)}`,
+      details: { object, field, count: out.done, failed: out.failed.length },
+    });
+  }
   return out;
 }
+
+const plural = (n: number, obj: { label: string; pluralLabel: string } | null) => `${n} ${n === 1 ? (obj?.label ?? 'record') : (obj?.pluralLabel ?? 'records')}`;
 
 /** Move many records to the recycle bin. */
 export async function bulkDelete(object: string, ids: string[]): Promise<BulkResult> {
@@ -78,6 +92,10 @@ export async function bulkDelete(object: string, ids: string[]): Promise<BulkRes
       if (!(e instanceof RecordError)) throw e;
       out.failed.push({ id, name: '', error: e.message });
     }
+  }
+  if (out.done) {
+    const obj = await describeObject(cu.org.id, object);
+    await audit(cu, { category: 'data', action: 'records.bulk-deleted', summary: `Deleted ${plural(out.done, obj)}`, details: { object, count: out.done, failed: out.failed.length } });
   }
   return out;
 }

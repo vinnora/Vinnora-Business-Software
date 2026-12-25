@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { parseApps } from '@/lib/app-catalog';
+import { audit } from '@/lib/audit/log';
 import { sendEmail } from '@/lib/automation/senders';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { getDb } from '@/lib/db';
@@ -16,11 +17,12 @@ import { seedWorkspace } from '@/lib/metadata/seed';
 import { isBusinessType } from '@/lib/crm/business-type';
 import { applyBusinessType } from '@/lib/crm/business-type-apply';
 import { isValidGSTIN, stateCodeOf } from '@/lib/india';
+import { getCurrentUser } from './current';
 import { forgetGoogleSignup, pendingGoogleSignup } from './google';
 import { checkResetToken, resetToken } from './password-reset';
 import { destroySession } from './session';
 import { passwordProblem } from './sharing';
-import { safeNext, startSession, userByEmail } from './sign-in';
+import { auditSignIn, safeNext, startSession, userByEmail } from './sign-in';
 
 /** `step`: the sign-up step (0 account, 1 business, 2 apps and plan) the error belongs to. */
 export type AuthState = { error?: string; message?: string; fields?: Record<string, string>; step?: number } | undefined;
@@ -73,7 +75,7 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
   // Google users get an unusable random password; "Forgot password" can set a real one later.
   const passwordHash = await bcrypt.hash(google ? randomBytes(32).toString('hex') : raw.password, 12);
   const db = await getDb();
-  await db.transaction(async (tx) => {
+  const admin = await db.transaction(async (tx) => {
     const [org] = await tx
       .insert(orgs)
       .values({
@@ -89,7 +91,14 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
       .returning({ id: orgs.id });
     const { adminProfileId } = await seedWorkspace(tx as never, org.id, industry);
     await applyBusinessType(tx as never, org.id, sells);
-    await tx.insert(users).values({ orgId: org.id, name: d.name, email: d.email, passwordHash, profileId: adminProfileId, title: 'Administrator' });
+    const [u] = await tx.insert(users).values({ orgId: org.id, name: d.name, email: d.email, passwordHash, profileId: adminProfileId, title: 'Administrator' }).returning({ id: users.id });
+    return { orgId: org.id, userId: u.id, name: d.name, email: d.email };
+  });
+  await audit(admin, {
+    category: 'sign-in',
+    action: 'workspace.created',
+    summary: `Created the workspace ${d.company}${google ? ' (signed up with Google)' : ''}`,
+    details: { company: d.company, industry, apps, plan, months, method: google ? 'google' : 'password' },
   });
 
   if (google) await forgetGoogleSignup();
@@ -104,13 +113,19 @@ export async function login(_prev: AuthState, form: FormData): Promise<AuthState
   const user = await userByEmail(email);
   // Same message (and a hash comparison either way) whether the email or the password is wrong.
   const ok = await bcrypt.compare(password, user?.passwordHash ?? '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali');
-  if (!user || !ok) return { error: 'Email or password is incorrect', fields: { email } };
-  const problem = await startSession(user);
+  if (!user || !ok) {
+    // Unknown emails belong to no workspace, so only a wrong password for a real user is recorded.
+    if (user) await auditSignIn(user, 'password', { reason: 'wrong-password', message: 'Wrong password' });
+    return { error: 'Email or password is incorrect', fields: { email } };
+  }
+  const problem = await startSession(user, 'password');
   if (problem) return { error: problem, fields: { email } };
   redirect(safeNext(String(form.get('next') ?? '')));
 }
 
 export async function logout() {
+  const cu = await getCurrentUser();
+  if (cu) await audit(cu, { category: 'sign-in', action: 'sign-out', summary: 'Signed out' });
   await destroySession();
   redirect('/login');
 }
@@ -137,6 +152,10 @@ export async function requestPasswordReset(_prev: AuthState, form: FormData): Pr
     // Without an email service in development, the link goes to the server log instead.
     if (r.status !== 'done' && process.env.NODE_ENV !== 'production') console.info(`[password reset] ${user.email}: ${link}`);
     if (r.status === 'failed') console.error(`[password reset] ${r.message}`);
+    await audit(
+      { orgId: user.orgId, userId: user.id, name: user.name, email: user.email },
+      { category: 'sign-in', action: 'password.reset-requested', summary: 'Asked for a password reset link', details: { emailSent: r.status === 'done' } },
+    );
   }
   return { message: SENT, fields: { email } };
 }
@@ -155,7 +174,7 @@ export async function resetPassword(_prev: AuthState, form: FormData): Promise<A
   const userId = await checkResetToken(token, hashOf);
   if (!userId) return { error: 'This link has expired or was already used. Ask for a new one.' };
   const db = await getDb();
-  const [row] = await db.select({ isActive: users.isActive, settings: orgs.settings }).from(users).innerJoin(orgs, eq(orgs.id, users.orgId)).where(eq(users.id, userId)).limit(1);
+  const [row] = await db.select({ isActive: users.isActive, orgId: users.orgId, name: users.name, email: users.email, settings: orgs.settings }).from(users).innerJoin(orgs, eq(orgs.id, users.orgId)).where(eq(users.id, userId)).limit(1);
   if (!row?.isActive) return { error: 'Your user has been deactivated. Ask your administrator.' };
   const weak = passwordProblem(password, row.settings?.security);
   if (weak) return { error: weak };
@@ -164,5 +183,6 @@ export async function resetPassword(_prev: AuthState, form: FormData): Promise<A
     .update(users)
     .set({ passwordHash: await bcrypt.hash(password, 12) })
     .where(eq(users.id, userId));
+  await audit({ orgId: row.orgId, userId, name: row.name, email: row.email }, { category: 'sign-in', action: 'password.reset', summary: 'Reset the password from an emailed link' });
   redirect('/login?reset=1');
 }

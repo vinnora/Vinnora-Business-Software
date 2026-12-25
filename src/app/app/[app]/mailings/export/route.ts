@@ -1,4 +1,5 @@
 /** Campaign numbers as a spreadsheet (CSV): sent, delivered, opened, clicked, leads, orders, revenue. */
+import { audit } from '@/lib/audit/log';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { campaignsCsv } from '@/lib/marketing/stats';
@@ -14,11 +15,21 @@ export async function GET(req: Request) {
   const day = new Date().toISOString().slice(0, 10);
   if (survey) {
     if (!isId(survey) || !objectAccess(cu, 'SurveyResponse').read || !(await rawRecord(cu.org.id, 'Survey', survey))) return new Response('Not found', { status: 404 });
-    return csv(await resultsCsv(cu.org.id, survey), `survey-answers-${day}.csv`);
+    const body = await resultsCsv(cu.org.id, survey);
+    await logged(cu, 'SurveyResponse', 'survey answers', body, { survey });
+    return csv(body, `survey-answers-${day}.csv`);
   }
   const object = OBJECTS.find((o) => o === q.get('object'));
   if (!object || !objectAccess(cu, object).read) return new Response('Not found', { status: 404 });
-  return csv(await campaignsCsv(cu.org.id, object), `${object.replace(/Campaign$/, '').toLowerCase()}-campaigns-${day}.csv`);
+  const body = await campaignsCsv(cu.org.id, object);
+  await logged(cu, object, `${object.replace(/Campaign$/, '').replace('Whatsapp', 'WhatsApp')} campaign numbers`, body);
+  return csv(body, `${object.replace(/Campaign$/, '').toLowerCase()}-campaigns-${day}.csv`);
+}
+
+/** Audit trail: one export, with the row count (lines less the header). */
+async function logged(cu: Awaited<ReturnType<typeof requireUser>>, object: string, what: string, body: string, extra?: Record<string, unknown>) {
+  const rows = Math.max(0, body.split('\n').filter((l) => l.trim()).length - 1);
+  await audit(cu, { category: 'data', action: 'records.exported', summary: `Exported ${what} (${rows} row${rows === 1 ? '' : 's'}) to CSV`, details: { object, rows, format: 'csv', ...extra } });
 }
 
 const csv = (body: string, name: string) => new Response(`﻿${body}`, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' } });

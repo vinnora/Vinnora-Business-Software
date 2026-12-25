@@ -1,7 +1,9 @@
 'use server';
 
+import { audit } from '@/lib/audit/log';
 import { getCurrentUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
+import { describeObject } from '@/lib/metadata/describe';
 import { parseCsv } from './csv';
 import { importBatch, ImportError } from './run';
 import { MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, type BatchResult, type ImportOptions, type ParseResult } from './types';
@@ -53,15 +55,28 @@ export async function runImportBatch(object: string, mapping: string[], rows: st
     matchBy: typeof options?.matchBy === 'string' ? options.matchBy : '',
     allowDuplicates: Boolean(options?.allowDuplicates),
   };
+  const from = Math.max(2, Number(firstRow) || 2);
   try {
     const results = await importBatch(
       cu,
       object,
       mapping.map((m) => (typeof m === 'string' ? m : '')),
       rows.map((r) => (Array.isArray(r) ? r.map((c) => (c == null ? '' : String(c))) : [])),
-      Math.max(2, Number(firstRow) || 2),
+      from,
       opts,
     );
+    // One entry per batch (the wizard sends ~100 rows at a time), when it wrote anything.
+    const count = (s: string) => results.filter((r) => r.status === s).length;
+    const [created, updated, failed] = [count('created'), count('updated'), count('failed')];
+    if (created + updated) {
+      const label = (await describeObject(cu.org.id, object))?.pluralLabel ?? object;
+      await audit(cu, {
+        category: 'data',
+        action: 'records.imported',
+        summary: `Imported ${label} (file rows ${from}–${from + rows.length - 1}): ${created} created, ${updated} updated${failed ? `, ${failed} failed` : ''}`,
+        details: { object, mode: opts.mode, firstRow: from, rows: rows.length, created, updated, failed },
+      });
+    }
     return { ok: true, results };
   } catch (e) {
     if (e instanceof ImportError) return { ok: false, error: e.message };

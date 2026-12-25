@@ -36,6 +36,7 @@ export const COMMON_SETTINGS: SettingGroup[] = [
     items: [
       { label: 'Users', href: '/setup/users', keywords: 'user add new invite deactivate reset password sign in login manager' },
       { label: 'Import / Export', href: '/setup/import-export', keywords: 'import export csv excel xlsx spreadsheet upload download field mapping bulk update tally' },
+      { label: 'Audit Trail', href: '/setup/audit-trail', keywords: 'audit trail log history who changed what activity sign in login security changes compliance download' },
     ],
   },
 ];

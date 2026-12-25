@@ -22,6 +22,7 @@ import {
   type LayoutDefinition,
   type PicklistValue,
 } from '@/lib/db/schema';
+import { audit, changes } from '@/lib/audit/log';
 import { alertTemplate } from '@/lib/automation/templates';
 import { compile, FormulaError, referencedFields } from '@/lib/formula/engine';
 import { describeObject } from '@/lib/metadata/describe';
@@ -146,6 +147,7 @@ export async function createObject(input: ObjectInput): Promise<Result<{ apiName
         await tx.update(apps).set({ navItems: nav }).where(eq(apps.id, app.id));
       }
     });
+    await audit(cu, { category: 'settings', action: 'object.created', summary: `Created object "${v.label}"`, href: `/setup/objects/${apiName}`, details: { apiName, nameFieldType: v.nameFieldType, apps: input.addToApps ?? [] } });
     revalidatePath('/setup/objects');
     return { apiName };
   });
@@ -157,24 +159,25 @@ export async function updateObject(apiName: string, input: ObjectInput): Promise
     const obj = await loadObject(cu.org.id, apiName);
     const v = validateObjectInput(input);
     const db = await getDb();
+    const next = {
+      label: v.label,
+      pluralLabel: v.pluralLabel,
+      description: v.description,
+      nameFieldLabel: v.nameFieldLabel,
+      // Switching an object with records between text and auto-number names is not supported.
+      ...(obj.isCustom ? { nameFieldType: v.nameFieldType, autoNumberFormat: v.autoNumberFormat } : v.nameFieldType === 'autonumber' ? { autoNumberFormat: v.autoNumberFormat } : {}),
+      icon: clean(input.icon, 30) || obj.icon,
+      defaultSharing: v.defaultSharing,
+      allowActivities: input.allowActivities ?? obj.allowActivities,
+      allowReports: input.allowReports ?? obj.allowReports,
+      allowSearch: input.allowSearch ?? obj.allowSearch,
+      trackHistory: input.trackHistory ?? obj.trackHistory,
+    };
     await db
       .update(objects)
-      .set({
-        label: v.label,
-        pluralLabel: v.pluralLabel,
-        description: v.description,
-        nameFieldLabel: v.nameFieldLabel,
-        // Switching an object with records between text and auto-number names is not supported.
-        ...(obj.isCustom ? { nameFieldType: v.nameFieldType, autoNumberFormat: v.autoNumberFormat } : v.nameFieldType === 'autonumber' ? { autoNumberFormat: v.autoNumberFormat } : {}),
-        icon: clean(input.icon, 30) || obj.icon,
-        defaultSharing: v.defaultSharing,
-        allowActivities: input.allowActivities ?? obj.allowActivities,
-        allowReports: input.allowReports ?? obj.allowReports,
-        allowSearch: input.allowSearch ?? obj.allowSearch,
-        trackHistory: input.trackHistory ?? obj.trackHistory,
-        updatedAt: new Date(),
-      })
+      .set({ ...next, updatedAt: new Date() })
       .where(eq(objects.id, obj.id));
+    await audit(cu, { category: 'settings', action: 'object.updated', summary: `Updated object "${v.label}"`, href: `/setup/objects/${apiName}`, details: changes(obj, next) });
     revalidateObject(apiName);
     return {};
   });
@@ -200,6 +203,7 @@ export async function deleteObject(apiName: string, confirmation: string): Promi
         if (app.navItems.includes(apiName)) await tx.update(apps).set({ navItems: app.navItems.filter((n) => n !== apiName) }).where(eq(apps.id, app.id));
       }
     });
+    await audit(cu, { category: 'settings', action: 'object.deleted', summary: `Deleted object "${obj.label}" with all its records`, href: null, details: { apiName } });
     revalidatePath('/setup/objects');
     return {};
   });
@@ -402,6 +406,7 @@ export async function createField(objectApi: string, input: FieldInput): Promise
         }
       }
     }
+    await audit(cu, { category: 'settings', action: 'field.created', summary: `Created field "${label}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/fields/${apiName}`, details: { apiName, type: input.type, ...(settings.referenceTo ? { referenceTo: settings.referenceTo } : {}) } });
     revalidateObject(objectApi);
     return { apiName };
   });
@@ -421,19 +426,21 @@ export async function updateField(objectApi: string, fieldApi: string, input: Om
     const nextNumber = (f.settings as { nextNumber?: number }).nextNumber;
     const computed = ['formula', 'rollup', 'autonumber'].includes(type);
     const db = await getDb();
+    const next = {
+      label,
+      helpText: clean(input.helpText, 500) || null,
+      description: clean(input.description, 1000) || null,
+      // Locked standard fields keep their required setting; Parent Links are always required.
+      required: f.isLocked || type === 'masterdetail' ? f.required : !computed && Boolean(input.required),
+      unique: f.isLocked ? f.unique : !computed && Boolean(input.unique),
+      settings: nextNumber ? { ...settings, nextNumber } : settings,
+    };
     await db
       .update(fields)
-      .set({
-        label,
-        helpText: clean(input.helpText, 500) || null,
-        description: clean(input.description, 1000) || null,
-        // Locked standard fields keep their required setting; Parent Links are always required.
-        required: f.isLocked || type === 'masterdetail' ? f.required : !computed && Boolean(input.required),
-        unique: f.isLocked ? f.unique : !computed && Boolean(input.unique),
-        settings: nextNumber ? { ...settings, nextNumber } : settings,
-        updatedAt: new Date(),
-      })
+      .set({ ...next, updatedAt: new Date() })
       .where(eq(fields.id, f.id));
+    const before = { label: f.label, helpText: f.helpText ?? null, description: f.description ?? null, required: f.required, unique: f.unique, settings: f.settings };
+    await audit(cu, { category: 'settings', action: 'field.updated', summary: `Updated field "${label}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/fields/${fieldApi}`, details: changes(before, next) });
     revalidateObject(objectApi);
     return {};
   });
@@ -449,6 +456,7 @@ export async function saveFieldLabels(objectApi: string, labels: Record<string, 
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
     const changes = Object.entries(labels ?? {}).slice(0, 500);
+    const renamed: Record<string, { from: { label: string; helpText: string | null }; to: { label: string; helpText: string | null } }> = {};
     for (const [fieldApi, input] of changes) {
       const f = obj.byApi[fieldApi];
       if (!f?.id) continue;
@@ -457,7 +465,10 @@ export async function saveFieldLabels(objectApi: string, labels: Record<string, 
       const helpText = clean(input?.helpText, 500) || null;
       if (label === f.label && helpText === (f.helpText || null)) continue;
       await db.update(fields).set({ label, helpText, updatedAt: new Date() }).where(and(eq(fields.id, f.id), eq(fields.orgId, cu.org.id)));
+      renamed[fieldApi] = { from: { label: f.label, helpText: f.helpText || null }, to: { label, helpText } };
     }
+    const n = Object.keys(renamed).length;
+    if (n) await audit(cu, { category: 'settings', action: 'field.labels-saved', summary: `Changed ${n} field label${n > 1 ? 's' : ''} on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/labels`, details: renamed });
     revalidateObject(objectApi);
     revalidatePath('/app', 'layout');
     return {};
@@ -515,6 +526,7 @@ export async function deleteField(objectApi: string, fieldApi: string): Promise<
         }
       }
     });
+    await audit(cu, { category: 'settings', action: 'field.deleted', summary: `Deleted field "${f.label}" on ${obj.pluralLabel}`, href: null, details: { apiName: fieldApi, type: f.type } });
     revalidateObject(objectApi);
     return {};
   });
@@ -587,6 +599,7 @@ export async function saveObjectLayout(objectApi: string, def: LayoutDefinition)
       .where(and(eq(pageLayouts.objectId, obj.id), eq(pageLayouts.isDefault, true)))
       .returning({ id: pageLayouts.id });
     if (!row) await db.insert(pageLayouts).values({ orgId: cu.org.id, objectId: obj.id, name: `${obj.label} Layout`, layout, isDefault: true });
+    await audit(cu, { category: 'settings', action: 'layout.saved', summary: `Saved the ${obj.label} page layout`, href: `/setup/objects/${objectApi}/layouts`, details: { sections: layout.sections.length, relatedLists: layout.relatedLists.length } });
     revalidateObject(objectApi);
     revalidatePath('/app', 'layout');
     return {};
@@ -622,7 +635,8 @@ export async function saveRecordType(objectApi: string, id: string | null, input
     }
     const db = await getDb();
     const apiName = customFieldApiName(label).replace(/^c_/, '');
-    return db.transaction(async (tx) => {
+    const [before] = id ? await db.select().from(recordTypes).where(and(eq(recordTypes.id, id), eq(recordTypes.objectId, obj.id))).limit(1) : [];
+    const saved = await db.transaction(async (tx) => {
       if (input.isDefault) await tx.update(recordTypes).set({ isDefault: false }).where(eq(recordTypes.objectId, obj.id));
       if (id) {
         const [row] = await tx
@@ -643,6 +657,9 @@ export async function saveRecordType(objectApi: string, id: string | null, input
       revalidateObject(objectApi);
       return { id: row.id };
     });
+    const after = { label, description: clean(input.description, 500) || null, isActive: input.isActive, isDefault: input.isDefault && input.isActive, picklistValues: pv };
+    await audit(cu, { category: 'settings', action: 'record-type.saved', summary: `${id ? 'Updated' : 'Created'} record type "${label}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}`, details: before ? changes(before, after) : after });
+    return saved;
   });
 }
 
@@ -687,12 +704,15 @@ export async function saveValidationRule(objectApi: string, id: string | null, i
     const values = normalizeRule(obj, input);
     const db = await getDb();
     if (id) {
+      const [before] = await db.select().from(validationRules).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id))).limit(1);
       const [row] = await db.update(validationRules).set({ ...values, updatedAt: new Date() }).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id))).returning({ id: validationRules.id });
       if (!row) throw new SetupError('Rule not found');
+      await audit(cu, { category: 'settings', action: 'validation-rule.saved', summary: `Updated alert rule "${values.name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/alert-rules/${row.id}`, details: before && changes(before, values) });
       revalidateObject(objectApi);
       return { id: row.id };
     }
     const [row] = await db.insert(validationRules).values({ orgId: cu.org.id, objectId: obj.id, ...values }).returning({ id: validationRules.id });
+    await audit(cu, { category: 'settings', action: 'validation-rule.saved', summary: `Created alert rule "${values.name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/alert-rules/${row.id}`, details: { messageType: values.messageType, isActive: values.isActive, formula: values.formula } });
     revalidateObject(objectApi);
     return { id: row.id };
   });
@@ -703,10 +723,12 @@ export async function setValidationRuleActive(objectApi: string, id: string, isA
     const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
-    await db
+    const [row] = await db
       .update(validationRules)
       .set({ isActive, updatedAt: new Date() })
-      .where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id), eq(validationRules.orgId, cu.org.id)));
+      .where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id), eq(validationRules.orgId, cu.org.id)))
+      .returning({ name: validationRules.name });
+    if (row) await audit(cu, { category: 'settings', action: `validation-rule.${isActive ? 'activated' : 'deactivated'}`, summary: `${isActive ? 'Activated' : 'Deactivated'} alert rule "${row.name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/alert-rules/${id}` });
     revalidateObject(objectApi);
     return {};
   });
@@ -724,7 +746,7 @@ async function alertTemplateRow(objectApi: string, key: string, createActive: bo
     .from(validationRules)
     .where(and(eq(validationRules.orgId, cu.org.id), eq(validationRules.objectId, obj.id), eq(validationRules.templateKey, key)))
     .limit(1);
-  if (row) return { id: row.id, created: false, db, obj, cu };
+  if (row) return { id: row.id, created: false, db, obj, cu, t };
   let values;
   try {
     values = normalizeRule(obj, { name: t.name, description: t.description, isActive: createActive, messageType: t.messageType, display: t.display, formula: t.formula, errorMessage: t.message, errorField: t.errorField ?? null });
@@ -733,7 +755,7 @@ async function alertTemplateRow(objectApi: string, key: string, createActive: bo
     throw e;
   }
   const [created] = await db.insert(validationRules).values({ orgId: cu.org.id, objectId: obj.id, ...values, templateKey: key }).returning({ id: validationRules.id });
-  return { id: created.id, created: true, db, obj, cu };
+  return { id: created.id, created: true, db, obj, cu, t };
 }
 
 /** Switch a ready-made alert rule on or off. */
@@ -741,6 +763,7 @@ export async function setAlertTemplate(objectApi: string, key: string, isActive:
   return run(async () => {
     const r = await alertTemplateRow(objectApi, key, isActive);
     if (!r.created) await r.db.update(validationRules).set({ isActive, updatedAt: new Date() }).where(and(eq(validationRules.id, r.id), eq(validationRules.orgId, r.cu.org.id)));
+    await audit(r.cu, { category: 'settings', action: `validation-rule.${isActive ? 'activated' : 'deactivated'}`, summary: `Switched ${isActive ? 'on' : 'off'} ready-made alert rule "${r.t.name}" on ${r.obj.pluralLabel}`, href: `/setup/objects/${objectApi}/alert-rules/${r.id}`, details: { templateKey: key } });
     revalidateObject(objectApi);
     return {};
   });
@@ -750,6 +773,7 @@ export async function setAlertTemplate(objectApi: string, key: string, isActive:
 export async function customiseAlertTemplate(objectApi: string, key: string): Promise<Result<{ id: string }>> {
   return run(async () => {
     const r = await alertTemplateRow(objectApi, key, false);
+    if (r.created) await audit(r.cu, { category: 'settings', action: 'validation-rule.copied', summary: `Copied ready-made alert rule "${r.t.name}" to ${r.obj.pluralLabel} (switched off)`, href: `/setup/objects/${objectApi}/alert-rules/${r.id}`, details: { templateKey: key } });
     revalidateObject(objectApi);
     return { id: r.id };
   });
@@ -760,7 +784,8 @@ export async function deleteValidationRule(objectApi: string, id: string): Promi
     const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
-    await db.delete(validationRules).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id)));
+    const [row] = await db.delete(validationRules).where(and(eq(validationRules.id, id), eq(validationRules.objectId, obj.id))).returning({ name: validationRules.name });
+    if (row) await audit(cu, { category: 'settings', action: 'validation-rule.deleted', summary: `Deleted alert rule "${row.name}" on ${obj.pluralLabel}`, href: null });
     revalidateObject(objectApi);
     return {};
   });
@@ -795,12 +820,15 @@ export async function saveDuplicateRule(objectApi: string, id: string | null, in
     const values = { name, isActive: Boolean(input.isActive), action: input.action === 'block' ? 'block' : 'warn', conditions };
     const db = await getDb();
     if (id) {
+      const [before] = await db.select().from(duplicateRules).where(and(eq(duplicateRules.id, id), eq(duplicateRules.objectId, obj.id))).limit(1);
       const [row] = await db.update(duplicateRules).set({ ...values, updatedAt: new Date() }).where(and(eq(duplicateRules.id, id), eq(duplicateRules.objectId, obj.id))).returning({ id: duplicateRules.id });
       if (!row) throw new SetupError('Rule not found');
+      await audit(cu, { category: 'settings', action: 'duplicate-rule.saved', summary: `Updated duplicate rule "${name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/duplicate-rules/${row.id}`, details: before && changes(before, values) });
       revalidateObject(objectApi);
       return { id: row.id };
     }
     const [row] = await db.insert(duplicateRules).values({ orgId: cu.org.id, objectId: obj.id, ...values }).returning({ id: duplicateRules.id });
+    await audit(cu, { category: 'settings', action: 'duplicate-rule.saved', summary: `Created duplicate rule "${name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/duplicate-rules/${row.id}`, details: { action: values.action, isActive: values.isActive, conditions } });
     revalidateObject(objectApi);
     return { id: row.id };
   });
@@ -811,7 +839,8 @@ export async function deleteDuplicateRule(objectApi: string, id: string): Promis
     const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, objectApi);
     const db = await getDb();
-    await db.delete(duplicateRules).where(and(eq(duplicateRules.id, id), eq(duplicateRules.objectId, obj.id)));
+    const [row] = await db.delete(duplicateRules).where(and(eq(duplicateRules.id, id), eq(duplicateRules.objectId, obj.id))).returning({ name: duplicateRules.name });
+    if (row) await audit(cu, { category: 'settings', action: 'duplicate-rule.deleted', summary: `Deleted duplicate rule "${row.name}" on ${obj.pluralLabel}`, href: null });
     revalidateObject(objectApi);
     return {};
   });
@@ -873,9 +902,12 @@ export async function saveListView(objectApi: string, id: string | null, input: 
       if (!v) throw new SetupError('List view not found');
       if (v.ownerId ? v.ownerId !== cu.user.id : !canShare) throw new SetupError('You can only change your own list views');
       await db.update(listViews).set(values).where(eq(listViews.id, id));
+      // Only shared list views are recorded; personal ones change nobody else's view.
+      if (!v.ownerId || !values.ownerId) await audit(cu, { category: 'settings', action: 'list-view.saved', summary: `Updated shared list view "${name}" on ${obj.pluralLabel}`, href: null, details: changes(v, values, ['name', 'scope', 'columns', 'filters', 'sortField', 'sortDir', 'ownerId']) });
       return { id };
     }
     const [row] = await db.insert(listViews).values({ orgId: cu.org.id, objectId: obj.id, ...values }).returning({ id: listViews.id });
+    if (!values.ownerId) await audit(cu, { category: 'settings', action: 'list-view.saved', summary: `Created shared list view "${name}" on ${obj.pluralLabel}`, href: null, details: { scope: values.scope, columns } });
     return { id: row.id };
   });
 }
@@ -890,6 +922,7 @@ export async function deleteListView(objectApi: string, id: string): Promise<Res
     if (!v) throw new SetupError('List view not found');
     if (v.ownerId ? v.ownerId !== cu.user.id : !canShare) throw new SetupError('You can only delete your own list views');
     await db.delete(listViews).where(eq(listViews.id, id));
+    if (!v.ownerId) await audit(cu, { category: 'settings', action: 'list-view.deleted', summary: `Deleted shared list view "${v.name}" on ${obj.pluralLabel}`, href: null });
     return {};
   });
 }

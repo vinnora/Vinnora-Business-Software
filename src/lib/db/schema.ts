@@ -70,6 +70,39 @@ export const deployments = pgTable(
   (t) => [index('deployments_org').on(t.orgId, t.createdAt)],
 );
 
+/**
+ * Audit trail (src/lib/audit): who changed what in a workspace. That covers Settings, users and
+ * security, sign-ins, data imports, exports and deletions, billing, and what Vinnora's staff did.
+ * Field-by-field record edits stay in record_history. Rows are only ever inserted.
+ */
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: id(),
+    /** The workspace the change happened in. */
+    orgId: orgId(),
+    /** settings | users | security | sign-in | data | billing | support | platform */
+    category: text('category').notNull(),
+    /** Machine name, e.g. field.created, user.deactivated, sign-in.failed. */
+    action: text('action').notNull(),
+    /** One readable line: "Created field GST Number on Accounts". */
+    summary: text('summary').notNull(),
+    /** Where to look at what changed, when it still exists. */
+    href: text('href'),
+    details: jsonb('details').$type<Record<string, unknown>>(),
+    /** No foreign key: the trail outlives a deleted user. */
+    actorId: uuid('actor_id'),
+    /** Name and email at the time, kept for the same reason. */
+    actorName: text('actor_name').notNull(),
+    actorEmail: text('actor_email'),
+    /** Set when a Vinnora staff member did it while signed in as the user, with the subscriber's consent. */
+    supportBy: text('support_by'),
+    ip: text('ip'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('audit_events_org').on(t.orgId, t.createdAt), index('audit_events_org_category').on(t.orgId, t.category, t.createdAt)],
+);
+
 export const profiles = pgTable(
   'profiles',
   {

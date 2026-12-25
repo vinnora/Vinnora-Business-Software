@@ -2,6 +2,7 @@
 
 import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
+import { audit, changes } from '@/lib/audit/log';
 import { getDb } from '@/lib/db';
 import { automations, type AutomationAction, type FilterCondition } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
@@ -141,16 +142,16 @@ export async function saveAutomation(objectApi: string, id: string | null, input
     let savedId: string;
     if (id) {
       if (!UUID_RE.test(id)) throw new SetupError('Automation not found');
-      const [row] = await db
-        .update(automations)
-        .set(values)
-        .where(and(eq(automations.id, id), eq(automations.objectId, obj.id), eq(automations.orgId, cu.org.id)))
-        .returning({ id: automations.id });
+      const where = and(eq(automations.id, id), eq(automations.objectId, obj.id), eq(automations.orgId, cu.org.id));
+      const [before] = await db.select().from(automations).where(where).limit(1);
+      const [row] = await db.update(automations).set(values).where(where).returning({ id: automations.id });
       if (!row) throw new SetupError('Automation not found');
       savedId = row.id;
+      await audit(cu, { category: 'settings', action: 'automation.saved', summary: `Updated automation "${values.name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/automations/${savedId}`, details: before && changes(before, values, ['name', 'isActive', 'trigger', 'conditions', 'onlyWhenNewlyMet', 'actions']) });
     } else {
       const [row] = await db.insert(automations).values({ orgId: cu.org.id, objectId: obj.id, ...values }).returning({ id: automations.id });
       savedId = row.id;
+      await audit(cu, { category: 'settings', action: 'automation.saved', summary: `Created automation "${values.name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/automations/${savedId}`, details: { trigger: values.trigger, isActive: values.isActive, actions: values.actions.map((a) => a.type) } });
     }
     revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
     return { id: savedId };
@@ -173,7 +174,7 @@ async function templateRow(objectApi: string, key: string, createActive: boolean
     .from(automations)
     .where(and(eq(automations.orgId, cu.org.id), eq(automations.objectId, obj.id), eq(automations.templateKey, key)))
     .limit(1);
-  if (row) return { id: row.id, created: false, db, obj, cu };
+  if (row) return { id: row.id, created: false, db, obj, cu, t };
   const d = await automationFormData(cu.org.id, obj);
   let values;
   try {
@@ -183,7 +184,7 @@ async function templateRow(objectApi: string, key: string, createActive: boolean
     throw e;
   }
   const [created] = await db.insert(automations).values({ orgId: cu.org.id, objectId: obj.id, ...values, templateKey: key }).returning({ id: automations.id });
-  return { id: created.id, created: true, db, obj, cu };
+  return { id: created.id, created: true, db, obj, cu, t };
 }
 
 /** Switch a ready-made automation on or off. */
@@ -191,6 +192,7 @@ export async function setAutomationTemplate(objectApi: string, key: string, isAc
   return run(async () => {
     const r = await templateRow(objectApi, key, isActive);
     if (!r.created) await r.db.update(automations).set({ isActive, updatedAt: new Date() }).where(and(eq(automations.id, r.id), eq(automations.orgId, r.cu.org.id)));
+    await audit(r.cu, { category: 'settings', action: `automation.${isActive ? 'activated' : 'deactivated'}`, summary: `Switched ${isActive ? 'on' : 'off'} ready-made automation "${r.t.name}" on ${r.obj.pluralLabel}`, href: `/setup/objects/${objectApi}/automations/${r.id}`, details: { templateKey: key } });
     revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
     return {};
   });
@@ -200,6 +202,7 @@ export async function setAutomationTemplate(objectApi: string, key: string, isAc
 export async function customiseAutomationTemplate(objectApi: string, key: string): Promise<Result<{ id: string }>> {
   return run(async () => {
     const r = await templateRow(objectApi, key, false);
+    if (r.created) await audit(r.cu, { category: 'settings', action: 'automation.copied', summary: `Copied ready-made automation "${r.t.name}" to ${r.obj.pluralLabel} (switched off)`, href: `/setup/objects/${objectApi}/automations/${r.id}`, details: { templateKey: key } });
     revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
     return { id: r.id };
   });
@@ -211,10 +214,12 @@ export async function setAutomationActive(objectApi: string, id: string, isActiv
     const obj = await describeObject(cu.org.id, objectApi);
     if (!obj || !UUID_RE.test(id)) throw new SetupError('Automation not found');
     const db = await getDb();
-    await db
+    const [row] = await db
       .update(automations)
       .set({ isActive, updatedAt: new Date() })
-      .where(and(eq(automations.id, id), eq(automations.objectId, obj.id), eq(automations.orgId, cu.org.id)));
+      .where(and(eq(automations.id, id), eq(automations.objectId, obj.id), eq(automations.orgId, cu.org.id)))
+      .returning({ name: automations.name });
+    if (row) await audit(cu, { category: 'settings', action: `automation.${isActive ? 'activated' : 'deactivated'}`, summary: `${isActive ? 'Activated' : 'Deactivated'} automation "${row.name}" on ${obj.pluralLabel}`, href: `/setup/objects/${objectApi}/automations/${id}` });
     revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
     return {};
   });
@@ -226,7 +231,8 @@ export async function deleteAutomation(objectApi: string, id: string): Promise<R
     const obj = await describeObject(cu.org.id, objectApi);
     if (!obj || !UUID_RE.test(id)) throw new SetupError('Automation not found');
     const db = await getDb();
-    await db.delete(automations).where(and(eq(automations.id, id), eq(automations.objectId, obj.id), eq(automations.orgId, cu.org.id)));
+    const [row] = await db.delete(automations).where(and(eq(automations.id, id), eq(automations.objectId, obj.id), eq(automations.orgId, cu.org.id))).returning({ name: automations.name });
+    if (row) await audit(cu, { category: 'settings', action: 'automation.deleted', summary: `Deleted automation "${row.name}" on ${obj.pluralLabel}`, href: null });
     revalidatePath(`/setup/objects/${objectApi}/automations`, 'layout');
     return {};
   });

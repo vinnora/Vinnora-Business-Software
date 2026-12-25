@@ -4,11 +4,13 @@
  * What Vinnora's staff can do to a subscriber's workspace from the subscriber console: suspend and
  * reactivate it, set its plan without a payment (a trial, an offline payment, a goodwill extension)
  * and keep notes. Every action checks the caller is an administrator of Vinnora's own workspace and
- * is written to the workspace's log.
+ * is written to the workspace's log. Suspension and plan changes also go to the subscriber's own audit
+ * trail, as "Vinnora staff" (the staffer's name is in the details, never their email).
  */
 import { and, eq, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { APP_KEYS, isAppKey, type AppKey } from '@/lib/app-catalog';
+import { audit, type AuditEntry } from '@/lib/audit/log';
 import { getDb } from '@/lib/db';
 import { orgs, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
 import { formatDateIN } from '@/lib/india';
@@ -35,20 +37,26 @@ function describe(sub: Subscription | null): string {
   return `${planOf(sub).name} · ${appsLabel(subscribedApps(sub))} · ${term}${until}${sub.status === 'pending' ? ' · not paid yet' : ''}`;
 }
 
-/** Loads the live workspace under a row lock, applies `change` and saves what it returns. */
-async function change(orgId: string, make: (org: OrgRow, cu: Admin) => { set: Partial<Pick<OrgRow, 'platform' | 'subscription'>>; message: string }): Promise<Result> {
+type Made = { set: Partial<Pick<OrgRow, 'platform' | 'subscription'>>; message: string; audit?: Omit<AuditEntry, 'category'> };
+
+/**
+ * Loads the live workspace under a row lock, applies `change` and saves what it returns. `audit`, when
+ * given, is written to the subscriber's audit trail once saved.
+ */
+async function change(orgId: string, make: (org: OrgRow, cu: Admin) => Made): Promise<Result> {
   try {
     const cu = await platformAdmin();
     const db = await getDb();
-    const message = await db.transaction(async (tx) => {
+    const out = await db.transaction(async (tx) => {
       const [org] = await tx.select().from(orgs).where(and(eq(orgs.id, orgId), isNull(orgs.parentOrgId))).for('update').limit(1);
       if (!org) throw new ConsoleError('Workspace not found');
-      const out = make(org, cu);
-      await tx.update(orgs).set(out.set).where(eq(orgs.id, org.id));
-      return out.message;
+      const made = make(org, cu);
+      await tx.update(orgs).set(made.set).where(eq(orgs.id, org.id));
+      return made;
     });
+    if (out.audit) await audit({ orgId, userId: null, name: 'Vinnora staff', email: null }, { ...out.audit, category: 'platform', details: { ...out.audit.details, staff: cu.user.name } });
     revalidatePath('/setup/subscribers', 'layout');
-    return { ok: true, message };
+    return { ok: true, message: out.message };
   } catch (e) {
     // Only our own messages reach the screen; anything else is logged on the server.
     if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
@@ -67,6 +75,7 @@ export async function suspendWorkspace(orgId: string, reason: string): Promise<R
     return {
       set: { platform: { ...org.platform, suspended: { at, by: cu.user.name, reason: why }, log: logged(org.platform, cu, 'suspended', why) } },
       message: `${org.name} is suspended. Its users are signed out on their next click.`,
+      audit: { action: 'workspace.suspended', summary: `Suspended the workspace: ${why}`, details: { reason: why } },
     };
   });
 }
@@ -75,7 +84,11 @@ export async function reactivateWorkspace(orgId: string): Promise<Result> {
   return change(orgId, (org, cu) => {
     if (!org.platform?.suspended) throw new ConsoleError('This workspace is not suspended.');
     const { suspended: was, ...rest } = org.platform;
-    return { set: { platform: { ...rest, log: logged(org.platform, cu, 'reactivated', `Was suspended: ${was.reason}`) } }, message: `${org.name} can sign in again.` };
+    return {
+      set: { platform: { ...rest, log: logged(org.platform, cu, 'reactivated', `Was suspended: ${was.reason}`) } },
+      message: `${org.name} can sign in again.`,
+      audit: { action: 'workspace.reactivated', summary: 'Reactivated the workspace', details: { wasSuspendedFor: was.reason, suspendedAt: was.at } },
+    };
   });
 }
 
@@ -116,7 +129,11 @@ export async function setSubscriberPlan(orgId: string, input: PlanInput): Promis
     void _status;
     const subscription: Subscription = { ...kept, plan: input.plan, apps, months: q.months, pricePerMonth: q.perMonth, status: 'active', ...(paidUntil ? { paidUntil } : {}) };
     const detail = `${describe(subscription)} (was: ${describe(org.subscription)}). ${note}`;
-    return { set: { subscription, platform: { ...org.platform, log: logged(org.platform, cu, 'plan', detail) } }, message: `Plan saved: ${describe(subscription)}.` };
+    return {
+      set: { subscription, platform: { ...org.platform, log: logged(org.platform, cu, 'plan', detail) } },
+      message: `Plan saved: ${describe(subscription)}.`,
+      audit: { action: 'plan.set-by-vinnora', summary: `Set the plan to ${describe(subscription)}`, details: { from: describe(org.subscription), to: describe(subscription) } },
+    };
   });
 }
 

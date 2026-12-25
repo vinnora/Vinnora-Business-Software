@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { audit } from '@/lib/audit/log';
 import { getCurrentUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { str } from '@/lib/finance/system';
@@ -23,5 +24,6 @@ export async function GET() {
       out.push([r.v.name, str(r.v.data.make), str(r.v.data.model), m, c.contract.toFixed(2), c.service.toFixed(2), (c.contract + c.service).toFixed(2)].map(cell).join(','));
     }
   }
+  await audit(cu, { category: 'data', action: 'records.exported', summary: `Exported fleet costs (${rows.length} vehicle${rows.length === 1 ? '' : 's'}) to CSV`, details: { object: 'Vehicle', report: 'fleet-costs', rows: out.length - 1, vehicles: rows.length, format: 'csv' } });
   return new NextResponse(`${out.join('\r\n')}\r\n`, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="fleet-costs.csv"', 'cache-control': 'no-store' } });
 }
