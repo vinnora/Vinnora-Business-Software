@@ -4,8 +4,8 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Ban, CheckCircle2 } from 'lucide-react';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
-import { reactivateWorkspace, saveSubscriberNotes, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
-import { PLAN_KEYS, PLANS, priceLabel, quote, TERMS, type PlanKey } from '@/lib/pricing';
+import { reactivateWorkspace, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
+import { FREE_LIMITS, priceLabel, quote, TERMS, type PlanKey } from '@/lib/pricing';
 
 function useSave() {
   const router = useRouter();
@@ -89,13 +89,14 @@ export function SuspendCard({ orgId, name, suspended, own }: { orgId: string; na
 }
 
 /** Set the plan, apps, term and paid-until date by hand: a trial, an offline payment or an extension. */
-export function PlanForm({ orgId, initial }: { orgId: string; initial: { plan: PlanKey; apps: AppKey[]; months: number; paidUntil: string } }) {
+export function PlanForm({ orgId, initial }: { orgId: string; initial: { plan: PlanKey; apps: AppKey[]; months: number; users: number; paidUntil: string } }) {
   const [p, setP] = useState({ ...initial, note: '' });
   const s = useSave();
   const set = (patch: Partial<typeof p>) => (s.clear(), setP({ ...p, ...patch }));
-  const q = quote({ plan: p.plan, apps: p.apps, months: p.months });
-  const paid = q.total > 0;
-  const toggle = (k: AppKey) => set({ apps: p.apps.includes(k) ? p.apps.filter((a) => a !== k) : APP_KEYS.filter((a) => a === k || p.apps.includes(a)) });
+  const q = quote({ plan: p.plan, apps: p.apps, months: p.months, users: p.users });
+  const paid = q.list > 0;
+  const free = p.plan === 'starter';
+  const toggle = (k: AppKey) => set({ apps: free ? [k] : p.apps.includes(k) ? p.apps.filter((a) => a !== k) : APP_KEYS.filter((a) => a === k || p.apps.includes(a)) });
   return (
     <section className="card space-y-4 p-5">
       <div>
@@ -105,14 +106,18 @@ export function PlanForm({ orgId, initial }: { orgId: string; initial: { plan: P
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
           <span className="mb-1 block text-sm font-medium">Plan</span>
-          <select className="field-input" value={p.plan} onChange={(e) => set({ plan: e.target.value as PlanKey })}>
-            {PLAN_KEYS.map((k) => (
-              <option key={k} value={k}>
-                {PLANS[k].name} (up to {PLANS[k].limits.users} user{PLANS[k].limits.users === 1 ? '' : 's'})
-              </option>
-            ))}
+          <select className="field-input" value={p.plan} onChange={(e) => set({ plan: e.target.value as PlanKey, ...(e.target.value === 'starter' ? { apps: p.apps.slice(0, 1) } : {}) })}>
+            <option value="starter">Free (one app, up to {FREE_LIMITS.users} users)</option>
+            <option value="standard">Paid (apps and logins below)</option>
           </select>
         </label>
+        {!free && (
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">Logins</span>
+            <input type="number" min={1} max={500} className="field-input" value={p.users} onChange={(e) => set({ users: Math.max(1, Math.min(500, Math.floor(Number(e.target.value)) || 1)) })} />
+            <span className="mt-1 block text-xs text-muted">{q.bundle === 'all' ? 'All Apps: every login is free, so this is not a limit.' : 'Active users the workspace may have.'}</span>
+          </label>
+        )}
         <label className="block">
           <span className="mb-1 block text-sm font-medium">Billing term</span>
           <select className="field-input" value={p.months} onChange={(e) => set({ months: Number(e.target.value) })}>
@@ -129,7 +134,7 @@ export function PlanForm({ orgId, initial }: { orgId: string; initial: { plan: P
         <div className="flex flex-wrap gap-x-5 gap-y-2">
           {APP_KEYS.map((k) => (
             <label key={k} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="h-4 w-4 accent-[var(--el-primary)]" checked={p.apps.includes(k)} onChange={() => toggle(k)} />
+              <input type={free ? 'radio' : 'checkbox'} className="h-4 w-4 accent-[var(--el-primary)]" checked={p.apps.includes(k)} onChange={() => toggle(k)} />
               {APP_CATALOG[k].name}
             </label>
           ))}
@@ -144,7 +149,7 @@ export function PlanForm({ orgId, initial }: { orgId: string; initial: { plan: P
         <div className="text-sm">
           <span className="mb-1 block font-medium">List price</span>
           <span className="block text-lg font-semibold">{priceLabel(q.perMonth)}{paid ? ' a month' : ''}</span>
-          {paid && <span className="block text-xs text-muted">Before GST{q.combo ? `, with the ${q.combo.name} combo` : ''}. Shown for the record only.</span>}
+          {paid && <span className="block text-xs text-muted">{q.plan.name}, before GST. Shown for the record only.</span>}
         </div>
       </div>
       <label className="block">
@@ -177,6 +182,32 @@ export function NotesForm({ orgId, initial }: { orgId: string; initial: string }
         </button>
         <Status status={s.status} />
       </div>
+    </section>
+  );
+}
+
+/** Open or close the founding-customer offer for new sign-ups. */
+export function FoundingOfferSwitch({ open, closedNote }: { open: boolean; closedNote: string | null }) {
+  const s = useSave();
+  return (
+    <section className="card flex flex-wrap items-center gap-3 p-4">
+      <div className="min-w-0 flex-1">
+        <h2 className="font-semibold">Founding-customer offer {open ? <span className="text-emerald-700">· open</span> : <span className="text-gray-500">· closed</span>}</h2>
+        <p className="text-sm text-muted">
+          {open ? 'New sign-ups get 30% off their first paid year. Close it when Vinnora reaches its target; those who already have it keep it.' : `New sign-ups get no founding discount. ${closedNote ?? ''}`}
+        </p>
+      </div>
+      <button
+        type="button"
+        className={open ? 'btn-secondary' : 'btn-primary'}
+        disabled={s.pending}
+        onClick={() => {
+          if (!open || window.confirm('Close the founding-customer offer for new sign-ups?')) s.run(() => setFoundingOffer(!open));
+        }}
+      >
+        {s.pending ? 'Saving…' : open ? 'Close the offer' : 'Reopen the offer'}
+      </button>
+      <Status status={s.status} />
     </section>
   );
 }

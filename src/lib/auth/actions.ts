@@ -12,7 +12,9 @@ import { siteOrigin } from '@/lib/crm/share-link';
 import { getDb } from '@/lib/db';
 import { orgs, users } from '@/lib/db/schema';
 import { INDUSTRY_KEYS } from '@/lib/industries';
-import { isPlanKey, quote, TERM_MONTHS } from '@/lib/pricing';
+import { isPlanKey, quote, TERM_MONTHS, TRIAL_DAYS } from '@/lib/pricing';
+import { trialEnd } from '@/lib/billing';
+import { foundingOfferOpen } from '@/lib/platform/offer';
 import { seedWorkspace } from '@/lib/metadata/seed';
 import { isBusinessType } from '@/lib/crm/business-type';
 import { applyBusinessType } from '@/lib/crm/business-type-apply';
@@ -67,14 +69,19 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
   const months = Number(form.get('months'));
   if (!TERM_MONTHS.includes(months)) return fail('Choose how often you want to be billed', 2);
   const plan = String(form.get('plan') ?? '');
-  if (!isPlanKey(plan)) return fail('Choose a team size', 2);
-  const q = quote({ apps, plan, months });
+  if (!isPlanKey(plan)) return fail('Choose the free plan or a paid one', 2);
+  const logins = Math.floor(Number(form.get('users') || 1));
+  if (!(logins >= 1 && logins <= 500)) return fail('Enter how many people will sign in', 2);
+  const q = quote({ apps, plan, months, users: logins });
+  if (plan === 'starter' && apps.length > 1) return fail('The free plan has one app. Choose one, or a paid plan for more.', 2);
 
   if (await userByEmail(d.email)) return fail('An account with this email already exists. Sign in instead.', 0);
 
   // Google users get an unusable random password; "Forgot password" can set a real one later.
   const passwordHash = await bcrypt.hash(google ? randomBytes(32).toString('hex') : raw.password, 12);
   const db = await getDb();
+  const now = new Date();
+  const founding = await foundingOfferOpen();
   const admin = await db.transaction(async (tx) => {
     const [org] = await tx
       .insert(orgs)
@@ -85,8 +92,17 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
         pan: d.gstin ? d.gstin.slice(2, 12) : null,
         stateCode,
         industry,
-        // A paid plan opens once paid: the first sign-in goes to the checkout (src/lib/billing.ts).
-        subscription: { plan, apps, months, pricePerMonth: q.perMonth, startedAt: new Date().toISOString(), ...(q.total > 0 ? { status: 'pending' as const } : {}) },
+        // A paid plan is free for TRIAL_DAYS, then locks until paid (src/lib/billing.ts).
+        subscription: {
+          plan,
+          apps: q.apps,
+          users: plan === 'starter' ? 2 : q.users,
+          months,
+          pricePerMonth: q.perMonth,
+          startedAt: now.toISOString(),
+          ...(q.list > 0 ? { status: 'trial' as const, trialEnds: trialEnd(now, TRIAL_DAYS).toISOString() } : {}),
+          ...(founding ? { offer: { kind: 'founding' as const } } : {}),
+        },
       })
       .returning({ id: orgs.id });
     const { adminProfileId } = await seedWorkspace(tx as never, org.id, industry);

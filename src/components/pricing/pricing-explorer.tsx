@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { ArrowRight, Check } from 'lucide-react';
+import { ArrowRight, Check, Gift } from 'lucide-react';
 import { ElementIcon } from '@/components/icons';
 import { APP_CATALOG, APP_KEYS } from '@/lib/app-catalog';
 import { elementOf } from '@/lib/elements';
-import { appsLabel, type Selection } from '@/lib/pricing';
-import { AppPicker, ComboList, PlanCards, PlanSummary, TermToggle } from './plan-picker';
+import { OFFERS, type Selection } from '@/lib/pricing';
+import { AppPicker, BundlePicker, PlanChoice, PlanSummary, PriceList, TermToggle } from './plan-picker';
 
 const EVERY_PLAN = [
   'Customers, contacts and products shared by every app',
@@ -18,12 +18,20 @@ const EVERY_PLAN = [
   'Reports, import, export and duplicate checks',
 ];
 
-/** Public landing and pricing: the apps, the combos, team sizes and the bill, then sign-up with the choice filled in. */
+/** Public landing and pricing: the apps, bundles, logins and the bill, then sign-up with the choice filled in. */
 export function PricingExplorer({ initial }: { initial: Selection }) {
   const [sel, setSel] = useState<Selection>(initial);
-  const href = `/signup?${new URLSearchParams({ apps: sel.apps.join(','), plan: sel.plan, months: String(sel.months) })}`;
+  const href = `/signup?${new URLSearchParams({ apps: sel.apps.join(','), plan: sel.plan, months: String(sel.months), users: String(sel.users) })}`;
   return (
     <div className="space-y-12">
+      {initial.offer === 'founding' && (
+        <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <Gift className="h-5 w-5 shrink-0" />
+          <span>
+            <strong>Founding customer offer:</strong> sign up now and get {Math.round(OFFERS.founding.discount * 100)}% off your first paid year. Open for a limited time.
+          </span>
+        </p>
+      )}
       <section>
         <h2 className="text-xl font-semibold tracking-tight">Six apps, one business</h2>
         <p className="mt-1 text-sm text-muted">Start with the app you need today. Add the others when you are ready; your data is already there.</p>
@@ -54,32 +62,37 @@ export function PricingExplorer({ initial }: { initial: Selection }) {
         </div>
       </section>
 
+      <section>
+        <h2 className="text-xl font-semibold tracking-tight">Prices</h2>
+        <div className="mt-4 max-w-3xl">
+          <PriceList />
+        </div>
+      </section>
+
       <section className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-8">
           <div>
+            <h2 className="text-xl font-semibold tracking-tight">1. Free or paid</h2>
+            <div className="mt-4">
+              <PlanChoice value={sel} onChange={setSel} />
+            </div>
+          </div>
+          <div>
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <h2 className="text-xl font-semibold tracking-tight">1. Choose your apps</h2>
-                <p className="text-sm text-muted">Priced for the whole company, not per user.</p>
+                <h2 className="text-xl font-semibold tracking-tight">2. Choose your apps</h2>
+                <p className="text-sm text-muted">{sel.plan === 'starter' ? 'The free plan has one app.' : 'Any 2 apps, any 3, or All Apps for the whole suite.'}</p>
               </div>
-              <TermToggle value={sel} onChange={setSel} />
+              {sel.plan !== 'starter' && <TermToggle value={sel} onChange={setSel} />}
             </div>
             <div className="mt-4">
               <AppPicker value={sel} onChange={setSel} />
             </div>
           </div>
           <div>
-            <h3 className="font-semibold">Or start from a combo</h3>
-            <p className="text-sm text-muted">Apps that work together cost less together.</p>
+            <h3 className="font-semibold">Or start from a bundle</h3>
             <div className="mt-3">
-              <ComboList value={sel} onChange={setSel} />
-            </div>
-          </div>
-          <div>
-            <h2 className="text-xl font-semibold tracking-tight">2. Choose your team size</h2>
-            <p className="text-sm text-muted">Prices below are for {appsLabel(sel.apps)}.</p>
-            <div className="mt-4">
-              <PlanCards value={sel} onChange={setSel} />
+              <BundlePicker value={sel} onChange={setSel} contact={false} />
             </div>
           </div>
           <section className="card p-5">
@@ -96,7 +109,7 @@ export function PricingExplorer({ initial }: { initial: Selection }) {
         <aside className="space-y-3 lg:sticky lg:top-6 lg:self-start">
           <PlanSummary value={sel} onChange={setSel} />
           <Link href={href} className="btn-primary flex w-full justify-center !bg-slate-900">
-            {sel.plan === 'starter' ? 'Start free' : 'Continue with this plan'} <ArrowRight className="h-4 w-4" />
+            {sel.plan === 'starter' ? 'Start free' : 'Start your free trial'} <ArrowRight className="h-4 w-4" />
           </Link>
           <p className="text-center text-xs text-muted">Not sure what you need? Sign up and we will suggest apps for your business.</p>
         </aside>

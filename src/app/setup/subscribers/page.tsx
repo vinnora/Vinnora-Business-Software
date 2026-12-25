@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { Suspense } from 'react';
 import { Building2, Search } from 'lucide-react';
 import { StatusBadge } from '@/components/platform/status-badge';
+import { FoundingOfferSwitch } from '@/components/platform/subscriber-actions';
+import { foundingOfferState } from '@/lib/platform/offer';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { withinDays } from '@/lib/billing';
 import { formatDateIN, formatDateTimeIN } from '@/lib/india';
@@ -34,7 +36,7 @@ async function Subscribers({ searchParams }: Props) {
   const sp = await searchParams;
   const q = one(sp.q).trim().toLowerCase();
   const filter = isStatusKey(one(sp.status)) ? (one(sp.status) as SubscriberStatus) : null;
-  const all = await listSubscribers();
+  const [all, offer] = await Promise.all([listSubscribers(), foundingOfferState()]);
   const count = (s: SubscriberStatus) => all.filter((o) => o.status === s).length;
   const rows = all.filter((o) => (!filter || o.status === filter) && (!q || `${o.name} ${o.legalName ?? ''} ${o.gstin ?? ''} ${o.city ?? ''} ${o.id}`.toLowerCase().includes(q)));
   const tiles = [
@@ -42,6 +44,7 @@ async function Subscribers({ searchParams }: Props) {
     { label: 'Paying', value: String(count('active') + count('due')), tone: 'text-emerald-700' },
     { label: 'Monthly value', value: rupees(all.reduce((s, o) => s + o.monthly, 0)), tone: 'text-emerald-700', hint: 'Before GST' },
     { label: 'Free', value: String(count('free')), tone: 'text-sky-700' },
+    { label: 'On trial', value: String(count('trial')), tone: 'text-violet-700' },
     { label: 'Need attention', value: String(count('due') + count('awaiting') + count('expired')), tone: 'text-amber-700', hint: 'Renewal due, awaiting payment or expired' },
     { label: 'Suspended', value: String(count('suspended')), tone: 'text-red-700' },
   ];
@@ -64,7 +67,9 @@ async function Subscribers({ searchParams }: Props) {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      <FoundingOfferSwitch open={offer.open} closedNote={offer.open ? null : `Closed by ${offer.by} on ${formatDateIN(offer.at)}.`} />
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
         {tiles.map((t) => (
           <div key={t.label} className="card p-4" title={t.hint}>
             <div className="text-xs font-medium uppercase tracking-wide text-muted">{t.label}</div>
@@ -126,7 +131,7 @@ async function Subscribers({ searchParams }: Props) {
                   <td className={`px-4 py-2 ${ending ? 'font-medium text-red-700' : 'text-gray-600'}`}>{o.paidUntil ? formatDateIN(o.paidUntil) : '—'}</td>
                   <td className="px-4 py-2 text-right tabular-nums">
                     {o.activeUsers}
-                    <span className="text-muted"> / {o.plan.limits.users}</span>
+                    <span className="text-muted"> / {o.plan.limits.users ?? '∞'}</span>
                   </td>
                   <td className="px-4 py-2 text-gray-600">{o.lastLoginAt ? formatDateTimeIN(o.lastLoginAt) : 'Never'}</td>
                   <td className="px-4 py-2 text-gray-600">{formatDateIN(o.createdAt)}</td>

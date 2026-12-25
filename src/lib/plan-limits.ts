@@ -12,7 +12,7 @@ import { and, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { objects, records, users } from '@/lib/db/schema';
-import { planOf, type Plan } from '@/lib/pricing';
+import { FREE_LIMITS, planOf, type Plan } from '@/lib/pricing';
 
 type CU = NonNullable<CurrentUser>;
 
@@ -81,4 +81,15 @@ export async function planLimitReason(cu: CU, apiName: string): Promise<string |
     return `The ${plan.name} plan includes ${quotesPerMonth} quotations a month, and you have used them all. Upgrade for unlimited quotations, or wait until next month.`;
   }
   return null;
+}
+
+/** The reason one more active user would go over the logins the plan pays for, or null when it fits. Sandboxes follow no limit. */
+export async function userLimitReason(cu: CU): Promise<string | null> {
+  if (cu.org.parentOrgId) return null;
+  const plan = planOf(cu.org.subscription);
+  const limit = plan.limits.users;
+  if (limit === null || (await countUsers(cu)) < limit) return null;
+  return plan.key === 'starter' || plan.limits === FREE_LIMITS
+    ? `The free plan is for up to ${limit} users. Choose a paid plan on the Plan page to add more.`
+    : `Your plan pays for ${limit} login${limit === 1 ? '' : 's'}, and all are in use. Add logins on the Plan page, or deactivate a user first.`;
 }

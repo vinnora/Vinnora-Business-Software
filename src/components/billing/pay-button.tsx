@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { activateWithoutPayment, confirmCheckout, continueOnStarter, startCheckout } from '@/lib/billing/actions';
 
-type Sel = { plan: string; apps: string[]; months: number };
+type Sel = { plan: string; apps: string[]; months: number; users: number };
 
 interface RazorpayResponse {
   razorpay_order_id: string;
@@ -106,7 +106,7 @@ export function PayButton({ selection, label, color }: { selection: Sel; label: 
   );
 }
 
-/** For a locked workspace: carry on free on Starter instead of paying. */
+/** For a locked workspace: carry on with the free plan instead of paying. */
 export function StarterButton() {
   const router = useRouter();
   const [busy, start] = useTransition();
@@ -125,7 +125,7 @@ export function StarterButton() {
         }
         className="text-sm font-medium text-gray-700 underline-offset-2 hover:underline"
       >
-        Continue on the free Starter plan instead (1 user)
+        Continue on the free plan instead (one app, 2 users)
       </button>
       {error && <p className="text-sm text-red-700">{error}</p>}
     </div>

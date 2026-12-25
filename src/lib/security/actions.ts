@@ -17,6 +17,7 @@ import { getDb } from '@/lib/db';
 import { objects, orgs, profiles, recordShares, records, roles, sharingRules, users, type FieldPermission, type ObjectPermission, type SecurityPolicy } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
 import { SYSTEM_PERMISSIONS } from '@/lib/metadata/seed';
+import { userLimitReason } from '@/lib/plan-limits';
 
 export type Result = { ok: true; message?: string; id?: string } | { ok: false; error: string };
 const fail = (error: string): Result => ({ ok: false, error });
@@ -98,6 +99,8 @@ export async function saveUser(id: string | null, input: UserInput): Promise<Res
     if (!id) {
       const problem = passwordProblem(String(input.password ?? ''), cu.org.settings?.security);
       if (problem) return fail(problem);
+      const over = isActive ? await userLimitReason(cu) : null;
+      if (over) return fail(over);
       const [u] = await db
         .insert(users)
         .values({ orgId: cu.org.id, name, email, title: clean(input.title, 80) || null, phone: clean(input.phone, 20) || null, profileId: prof.id, roleId, managerId, isActive, passwordHash: await bcrypt.hash(String(input.password), 12) })
@@ -114,6 +117,10 @@ export async function saveUser(id: string | null, input: UserInput): Promise<Res
     const wasAdmin = existing.isActive && (await adminCount(db, cu.org.id)) > (await adminCount(db, cu.org.id, id));
     const staysAdmin = isActive && prof.systemPermissions?.customizeApplication && prof.systemPermissions?.manageUsers;
     if (wasAdmin && !staysAdmin && (await adminCount(db, cu.org.id, id)) === 0) return fail('This is the last administrator. Make someone else an administrator first.');
+    if (isActive && !existing.isActive) {
+      const over = await userLimitReason(cu);
+      if (over) return fail(over);
+    }
     await db
       .update(users)
       .set({ name, email, title: clean(input.title, 80) || null, phone: clean(input.phone, 20) || null, profileId: prof.id, roleId, managerId, isActive })

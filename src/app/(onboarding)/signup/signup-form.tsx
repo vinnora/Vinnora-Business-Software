@@ -4,14 +4,14 @@ import Link from 'next/link';
 import { useActionState, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, HelpCircle, Sparkles } from 'lucide-react';
 import { GoogleButton } from '@/components/auth/google-button';
-import { AppPicker, BundlePicker, PlanCards, PlanSummary, TermToggle, type PlanValue } from '@/components/pricing/plan-picker';
+import { AppPicker, BundlePicker, PlanChoice, PlanSummary, TermToggle, type PlanValue } from '@/components/pricing/plan-picker';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { GOALS, suggestApps } from '@/lib/app-suggest';
 import { signup } from '@/lib/auth/actions';
 import { BUSINESS_PRESETS, BUSINESS_TYPES, type BusinessType } from '@/lib/crm/business-type';
 import { STATES } from '@/lib/india';
 import { INDUSTRIES } from '@/lib/industries';
-import { COMBOS, quote, rupees } from '@/lib/pricing';
+import { normaliseApps, OFFERS, quote, rupees, TRIAL_DAYS } from '@/lib/pricing';
 
 const STEPS = ['Your account', 'Your business', 'Apps & plan'] as const;
 
@@ -81,8 +81,7 @@ export function SignupForm({
     setGoals(goals.includes(k) ? goals.filter((g) => g !== k) : [...goals, k]);
   };
   const q = quote(plan);
-  const withAddOns = quote({ ...plan, apps: [...new Set([...plan.apps, ...suggestion.addOns])] });
-  const addOnCombo = suggestion.addOns.length ? COMBOS.filter((c) => c.apps.length === 2 && c.apps.every((a) => suggestion.apps.includes(a) || suggestion.addOns.includes(a))).sort((a, b) => b.discount - a.discount)[0] : undefined;
+  const withAddOns = quote({ ...plan, apps: normaliseApps([...new Set([...plan.apps, ...suggestion.addOns])]) });
 
   return (
     <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -133,6 +132,7 @@ export function SignupForm({
         <input type="hidden" name="apps" value={plan.apps.join(',')} />
         <input type="hidden" name="months" value={plan.months} />
         <input type="hidden" name="plan" value={plan.plan} />
+        <input type="hidden" name="users" value={plan.users} />
 
         {step === 0 && (
           <section className="card space-y-4 p-6">
@@ -282,7 +282,7 @@ export function SignupForm({
                 <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-white/70 p-3 text-sm">
                   <span>
                     Add <strong>{suggestion.addOns.filter((a) => !plan.apps.includes(a)).map((a) => APP_CATALOG[a].name).join(' and ')}</strong>
-                    {addOnCombo ? ` as the ${addOnCombo.name} combo (${Math.round(addOnCombo.discount * 100)}% off)` : ''}: {rupees(withAddOns.perMonth)} a month instead of {rupees(withAddOns.listPerMonth)}.
+: {withAddOns.plan.name} at {rupees(withAddOns.perMonth)} a month instead of {rupees(q.perMonth)}.
                   </span>
                   <button type="button" className="btn-secondary !py-1 text-xs" onClick={() => choose({ ...plan, apps: withAddOns.apps })}>
                     Add {suggestion.addOns.length > 1 ? 'them' : 'it'}
@@ -298,7 +298,7 @@ export function SignupForm({
 
             <div>
               <h2 className="font-semibold">Pick a bundle</h2>
-              <p className="text-sm text-muted">Apps that work together cost less together. Not clear which? Take All Apps, or ask us.</p>
+              <p className="text-sm text-muted">Any 2 apps or any 3 cost less together. Not clear which? Take All Apps, with every login free, or ask us.</p>
               <div className="mt-4">
                 <BundlePicker value={plan} onChange={choose} />
               </div>
@@ -308,9 +308,9 @@ export function SignupForm({
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h2 className="font-semibold">Or choose your own apps</h2>
-                  <p className="text-sm text-muted">Tick the apps you want. You can add more later from your Plan page.</p>
+                  <p className="text-sm text-muted">{plan.plan === 'starter' ? 'The free plan has one app: pick it.' : 'Tick the apps you want. You can add more later from your Plan page.'}</p>
                 </div>
-                <TermToggle value={plan} onChange={choose} />
+                {plan.plan !== 'starter' && <TermToggle value={plan} onChange={choose} />}
               </div>
               <div className="mt-4">
                 <AppPicker value={plan} onChange={choose} suggested={suggestion.apps} addOns={suggestion.addOns} />
@@ -318,27 +318,28 @@ export function SignupForm({
             </div>
 
             <div>
-              <h2 className="font-semibold">Your team size</h2>
-              <p className="text-sm text-muted">One price for the whole company, not per user. Start free and upgrade when you need to.</p>
+              <h2 className="font-semibold">Free or paid</h2>
+              <p className="text-sm text-muted">Start free with one app, or try a paid plan free for {TRIAL_DAYS} days.</p>
               <div className="mt-4">
-                <PlanCards value={plan} onChange={choose} />
+                <PlanChoice value={plan} onChange={choose} />
               </div>
             </div>
 
             <div className="card p-5 text-sm">
-              {q.total === 0 ? (
+              {q.list === 0 ? (
                 <p>
-                  <span className="font-semibold">Starter</span>, free forever for 1 user. No card needed.
+                  <span className="font-semibold">{q.plan.key === 'starter' ? 'Free' : q.plan.name}</span>, free for up to {q.plan.key === 'starter' ? 2 : q.users} users. No card needed.
                 </p>
               ) : (
                 <p>
-                  <span className="font-semibold">{q.plan.name}</span> for up to {q.plan.limits.users} users, billed {q.months === 1 ? 'monthly' : 'once a year'}: {rupees(q.totalWithGst)} including GST
-                  {q.termSaving > 0 ? `, saving ${rupees(q.termSaving)} against monthly billing` : ''}.
+                  <span className="font-semibold">{q.plan.name}</span> free for {TRIAL_DAYS} days. After that, billed {q.months === 1 ? 'monthly' : 'once a year'}: {rupees(q.totalWithGst)} including GST
+                  {q.termSaving > 0 ? `, saving ${rupees(q.termSaving)} against monthly billing` : ''}
+                  {q.offer ? `, with ${Math.round(OFFERS[q.offer].discount * 100)}% off your first year as a ${OFFERS[q.offer].label.toLowerCase()}` : ''}.
                 </p>
               )}
               <p className="mt-1 text-muted">
                 After creating your workspace you will sign in with {google ? 'Google' : 'your email and password'}
-                {q.total > 0 ? ', then pay securely by UPI, card or net banking to open your apps' : ''}.
+                {q.list > 0 ? `. Your apps are open straight away; pay by UPI, card or net banking any time in the ${TRIAL_DAYS} days` : ''}.
               </p>
             </div>
           </section>

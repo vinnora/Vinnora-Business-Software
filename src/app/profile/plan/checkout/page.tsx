@@ -1,13 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { Check, ChevronLeft, Lock } from 'lucide-react';
+import { Check, ChevronLeft, Lock, Minus, Plus } from 'lucide-react';
 import { PayButton, StarterButton } from '@/components/billing/pay-button';
 import { APP_CATALOG, APP_KEYS, parseApps, type AppKey } from '@/lib/app-catalog';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
-import { billingState, checkoutHref, checkoutQuote, formatDay, selectionOf } from '@/lib/billing';
+import { billingState, checkoutHref, checkoutQuote, formatDay, offerOf, selectionOf } from '@/lib/billing';
 import { ELEMENTS } from '@/lib/elements';
-import { isPlanKey, PLANS, rupees, TERMS, type PlanKey } from '@/lib/pricing';
+import { normaliseApps, OFFERS, rupees, TERMS, TRIAL_DAYS, YEARLY_BILLED_MONTHS } from '@/lib/pricing';
 
 export const metadata: Metadata = { title: 'Pay for your plan' };
 
@@ -19,8 +19,6 @@ export default function CheckoutPage(props: PageProps<'/profile/plan/checkout'>)
   );
 }
 
-const PAID_PLANS: PlanKey[] = ['growth', 'scale'];
-
 async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/plan/checkout'>['searchParams'] }) {
   const cu = await requireUser();
   const isAdmin = hasSystemPermission(cu, 'customizeApplication');
@@ -29,18 +27,20 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
   const sp = await searchParams;
 
   // What to pay for: the link's choice, else the plan chosen at sign-up or the current one.
-  const base = sub?.order ? { plan: sub.order.plan, apps: sub.order.apps, months: sub.order.months } : selectionOf(sub);
-  const planParam = typeof sp.plan === 'string' ? sp.plan : base.plan;
-  const plan: PlanKey = isPlanKey(planParam) && planParam !== 'starter' ? planParam : 'growth';
+  const base = sub?.order ? { apps: sub.order.apps, months: sub.order.months, users: sub.order.users ?? sub.users ?? 1 } : selectionOf(sub);
   const fromLink = parseApps(typeof sp.apps === 'string' ? sp.apps : '');
-  const apps: AppKey[] = fromLink.length ? fromLink : parseApps(base.apps).length ? parseApps(base.apps) : ['crm'];
+  const apps: AppKey[] = normaliseApps(fromLink.length ? fromLink : parseApps(base.apps).length ? parseApps(base.apps) : ['crm']);
   const monthsParam = Number(typeof sp.months === 'string' ? sp.months : base.months);
   const months = monthsParam === 1 ? 1 : 12;
-  const sel = { plan, apps, months };
-  const c = checkoutQuote(sub, sel);
+  const usersParam = Math.floor(Number(typeof sp.users === 'string' ? sp.users : base.users));
+  const users = usersParam >= 1 && usersParam <= 500 ? usersParam : 1;
+  const link = { plan: 'standard' as const, apps, months, users };
+  // The first-year discount is the workspace's own; the server works it out again at payment.
+  const c = checkoutQuote(sub, { ...link, offer: offerOf(sub, cu.org.createdAt) });
   const q = c.quote;
   const fire = ELEMENTS.fire;
   const toggled = (k: AppKey) => (apps.includes(k) ? apps.filter((a) => a !== k) : [...apps, k]);
+  const allApps = q.bundle === 'all';
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -56,29 +56,21 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
           <p>
             {state.reason === 'new'
               ? `Welcome to Vinnora. Pay for your plan to open your apps${isAdmin ? '' : ': ask your administrator to finish this'}.`
-              : `Your plan ended on ${state.paidUntil ? formatDay(state.paidUntil) : 'its renewal date'} and your apps are locked. ${isAdmin ? 'Renew to open them again; your data is safe.' : 'Ask your administrator to renew it; your data is safe.'}`}
+              : state.reason === 'trial-ended'
+                ? `Your ${TRIAL_DAYS}-day free trial has ended and your apps are locked. ${isAdmin ? 'Pay for your plan to open them again, or carry on with the free plan; your data is safe.' : 'Ask your administrator to pay for the plan; your data is safe.'}`
+                : `Your plan ended on ${state.paidUntil ? formatDay(state.paidUntil) : 'its renewal date'} and your apps are locked. ${isAdmin ? 'Renew to open them again; your data is safe.' : 'Ask your administrator to renew it; your data is safe.'}`}
           </p>
         </div>
       )}
 
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">{state.kind === 'active' ? 'Change your plan' : state.kind === 'due' || (state.kind === 'unpaid' && state.reason === 'expired') ? 'Renew your plan' : 'Pay for your plan'}</h1>
-        <p className="text-sm text-muted">One price for the whole company. Prices are in rupees; GST at 18% is added.</p>
+        <p className="text-sm text-muted">Pay for the apps you use and the people who sign in. Prices are in rupees; GST at 18% is added.</p>
+        {state.kind === 'trial' && <p className="mt-1 text-sm text-emerald-700">You are on your free trial until {formatDay(state.trialEnds)}. Paying now starts your paid term today.</p>}
       </div>
 
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="space-y-5">
-          <section>
-            <h2 className="text-sm font-semibold">Team size</h2>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              {PAID_PLANS.map((k) => (
-                <Link key={k} href={checkoutHref({ ...sel, plan: k })} className={`rounded-xl border bg-white p-3 text-sm ${k === plan ? 'border-gray-900 ring-1 ring-gray-900' : 'border-line hover:border-gray-400'}`} aria-current={k === plan}>
-                  <div className="font-semibold">{PLANS[k].name}</div>
-                  <div className="text-xs text-muted">Up to {PLANS[k].limits.users} users</div>
-                </Link>
-              ))}
-            </div>
-          </section>
           <section>
             <h2 className="text-sm font-semibold">Apps</h2>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -92,7 +84,7 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
                 );
                 const cls = `inline-flex items-center gap-1 rounded-full border px-3 py-1 text-sm ${on ? 'border-gray-900 bg-gray-900 text-white' : 'border-line bg-white text-gray-700 hover:border-gray-400'}`;
                 return next.length ? (
-                  <Link key={k} href={checkoutHref({ ...sel, apps: next })} className={cls} aria-pressed={on}>
+                  <Link key={k} href={checkoutHref({ ...link, apps: next })} className={cls} aria-pressed={on}>
                     {label}
                   </Link>
                 ) : (
@@ -104,10 +96,29 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
             </div>
           </section>
           <section>
+            <h2 className="text-sm font-semibold">Logins</h2>
+            <p className="text-xs text-muted">{allApps ? 'Every login is free with All Apps.' : 'Everyone who signs in, including you.'}</p>
+            <div className="mt-2 inline-flex items-center rounded-lg border border-line bg-white text-sm">
+              {users > 1 ? (
+                <Link href={checkoutHref({ ...link, users: users - 1 })} aria-label="One fewer login" className="grid h-8 w-8 place-items-center hover:bg-gray-50">
+                  <Minus className="h-4 w-4" />
+                </Link>
+              ) : (
+                <span className="grid h-8 w-8 place-items-center text-gray-300">
+                  <Minus className="h-4 w-4" />
+                </span>
+              )}
+              <span className="w-12 border-x border-line text-center tabular-nums leading-8">{users}</span>
+              <Link href={checkoutHref({ ...link, users: Math.min(500, users + 1) })} aria-label="One more login" className="grid h-8 w-8 place-items-center hover:bg-gray-50">
+                <Plus className="h-4 w-4" />
+              </Link>
+            </div>
+          </section>
+          <section>
             <h2 className="text-sm font-semibold">Billing</h2>
             <div className="mt-2 inline-flex rounded-lg border border-line bg-white p-0.5 text-sm">
               {TERMS.map((t) => (
-                <Link key={t.months} href={checkoutHref({ ...sel, months: t.months })} className={`rounded-md px-3 py-1 ${t.months === months ? 'bg-gray-900 text-white' : 'text-gray-700'}`} aria-current={t.months === months}>
+                <Link key={t.months} href={checkoutHref({ ...link, months: t.months })} className={`rounded-md px-3 py-1 ${t.months === months ? 'bg-gray-900 text-white' : 'text-gray-700'}`} aria-current={t.months === months}>
                   {t.label}
                 </Link>
               ))}
@@ -116,26 +127,29 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
         </div>
 
         <aside className="h-fit rounded-2xl border border-line bg-white p-5 shadow-sm">
-          <h2 className="font-semibold">{q.plan.name} plan</h2>
+          <h2 className="font-semibold">{q.plan.name}</h2>
           <dl className="mt-3 space-y-1.5 text-sm">
             {q.lines.map((l) => (
-              <div key={l.app} className="flex justify-between text-gray-600">
-                <dt>{APP_CATALOG[l.app].name}</dt>
-                <dd>{rupees(l.perMonth)}/mo</dd>
+              <div key={l.label} className="flex justify-between gap-3 text-gray-600">
+                <dt>{l.label}</dt>
+                <dd className="whitespace-nowrap">{rupees(l.amount)}/mo</dd>
               </div>
             ))}
-            {q.combo && (
-              <div className="flex justify-between font-medium text-emerald-700">
-                <dt>{q.combo.name} combo</dt>
-                <dd>−{rupees(q.comboSaving)}/mo</dd>
-              </div>
-            )}
             <div className="flex justify-between border-t border-line pt-1.5 text-gray-600">
               <dt>
-                {rupees(q.perMonth)} × {q.months} month{q.months > 1 ? 's' : ''}
+                {rupees(q.perMonth)} × {q.billedMonths} month{q.billedMonths > 1 ? 's' : ''}
+                {q.months === 12 && <span className="text-xs text-emerald-700"> (12 − {12 - YEARLY_BILLED_MONTHS} free)</span>}
               </dt>
-              <dd>{rupees(q.total)}</dd>
+              <dd>{rupees(q.list)}</dd>
             </div>
+            {q.offer && (
+              <div className="flex justify-between font-medium text-emerald-700">
+                <dt>
+                  {OFFERS[q.offer].label} −{Math.round(OFFERS[q.offer].discount * 100)}%
+                </dt>
+                <dd>−{rupees(q.offerSaving)}</dd>
+              </div>
+            )}
             {c.credit > 0 && (
               <div className="flex justify-between text-emerald-700">
                 <dt>Unused time on your current plan</dt>
@@ -159,7 +173,11 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
             ) : c.coveredByCredit ? (
               <p className="text-sm text-muted">This costs less than what&apos;s left of your current plan. Make this change when it ends{state.kind === 'active' ? ` on ${formatDay(state.paidUntil)}` : ''}.</p>
             ) : (
-              <PayButton selection={sel} label={`Pay ${rupees(c.amount)}`} color={fire.dark} />
+              c.amount === 0 ? (
+                <p className="text-sm text-muted">This choice costs nothing, so there is nothing to pay.</p>
+              ) : (
+                <PayButton selection={link} label={`Pay ${rupees(c.amount)}`} color={fire.dark} />
+              )
             )}
           </div>
           <p className="mt-3 text-center text-xs text-muted">Secure payment by Razorpay · UPI, cards, net banking</p>

@@ -1,12 +1,14 @@
 'use client';
 
-import { Check, Plus, Sparkles } from 'lucide-react';
+import { Check, Minus, Plus, Sparkles } from 'lucide-react';
 import { ElementIcon } from '@/components/icons';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
 import { elementOf } from '@/lib/elements';
-import { appRate, BEST_YEARLY_DISCOUNT, COMBOS, CONTACT_EMAIL, GST_RATE, PLAN_KEYS, PLANS, priceLabel, quote, rupees, TERMS, yearlySaving, type Selection } from '@/lib/pricing';
+import { alonePerUser, CONTACT_EMAIL, FREE_LIMITS, GST_RATE, normaliseApps, OFFERS, PRICES, quote, rupees, SUGGESTED_BUNDLES, TERMS, TRIAL_DAYS, YEARLY_BILLED_MONTHS, type Selection } from '@/lib/pricing';
 
 export type { Selection as PlanValue } from '@/lib/pricing';
+
+const FREE_MONTHS = 12 - YEARLY_BILLED_MONTHS;
 
 /** Monthly or yearly: switches every price. */
 export function TermToggle({ value, onChange }: { value: Selection; onChange: (v: Selection) => void }) {
@@ -21,24 +23,30 @@ export function TermToggle({ value, onChange }: { value: Selection; onChange: (v
           className={`rounded-md px-4 py-1.5 text-sm transition ${value.months === t.months ? 'bg-white font-semibold shadow' : 'text-gray-600 hover:text-gray-900'}`}
         >
           {t.label}
-          {t.months === 12 && <span className="ml-1.5 text-xs font-medium text-emerald-700">save up to {BEST_YEARLY_DISCOUNT}%</span>}
+          {t.months === 12 && <span className="ml-1.5 text-xs font-medium text-emerald-700">{FREE_MONTHS} months free</span>}
         </button>
       ))}
     </div>
   );
 }
 
+/** What one app costs on its own, for its card. */
+function appPrice(k: AppKey): string {
+  if (k === 'people') return `HR only · first ${PRICES.freeUsers} users free, then ${rupees(PRICES.peoplePerLogin)} per login · free in All Apps`;
+  return `Alone: first ${PRICES.freeUsers} users free, then ${rupees(alonePerUser(k))} per user / month`;
+}
+
 /**
- * The six apps as cards to tick. `suggested` apps get a badge; `addOns` are offered with the combo
- * price they unlock.
+ * The apps as cards to tick. On the free plan only one can be chosen. `suggested` apps get a badge;
+ * `addOns` are offered as suggested add-ons.
  */
 export function AppPicker({ value, onChange, suggested = [], addOns = [] }: { value: Selection; onChange: (v: Selection) => void; suggested?: AppKey[]; addOns?: AppKey[] }) {
-  const yearly = value.months === 12;
-  const priced = value.plan === 'starter' ? 'growth' : value.plan;
+  const free = value.plan === 'starter';
   const toggle = (k: AppKey) => {
+    if (free) return onChange({ ...value, apps: [k] });
     const on = value.apps.includes(k);
     const apps = on ? value.apps.filter((a) => a !== k) : [...value.apps, k];
-    if (apps.length) onChange({ ...value, apps: APP_KEYS.filter((a) => apps.includes(a)) });
+    if (apps.length) onChange({ ...value, apps: normaliseApps(apps) });
   };
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -46,11 +54,7 @@ export function AppPicker({ value, onChange, suggested = [], addOns = [] }: { va
         const a = APP_CATALOG[k];
         const e = elementOf(a.element);
         const on = value.apps.includes(k);
-        const r = appRate(k, priced);
-        const price = yearly ? r.yearly : r.monthly;
-        const isAddOn = addOns.includes(k) && !on;
-        // The combo this app would complete with what is already chosen.
-        const unlocks = isAddOn ? COMBOS.filter((c) => c.apps.length === 2 && c.apps.includes(k) && c.apps.every((x) => x === k || value.apps.includes(x))).sort((x, y) => y.discount - x.discount)[0] : undefined;
+        const isAddOn = addOns.includes(k) && !on && !free;
         return (
           <button
             key={k}
@@ -70,26 +74,16 @@ export function AppPicker({ value, onChange, suggested = [], addOns = [] }: { va
                 </span>
                 <span className="block text-xs text-muted">{a.subtitle}</span>
               </span>
-              <span className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${on ? 'border-transparent text-white' : 'border-gray-300 text-transparent'}`} style={on ? { background: e.primary } : undefined} aria-hidden>
+              <span className={`grid h-5 w-5 shrink-0 place-items-center border ${free ? 'rounded-full' : 'rounded'} ${on ? 'border-transparent text-white' : 'border-gray-300 text-transparent'}`} style={on ? { background: e.primary } : undefined} aria-hidden>
                 <Check className="h-3.5 w-3.5" />
               </span>
             </span>
             <span className="mt-3 text-sm text-gray-700">{a.pitch}</span>
-            <span className="mt-3 text-sm">
-              {value.plan === 'starter' ? (
-                <span className="font-semibold">Free on Starter</span>
-              ) : (
-                <>
-                  <span className="font-semibold">{rupees(price)}</span>
-                  <span className="text-muted"> / month</span>
-                  {yearly ? <span className="ml-1 text-xs text-emerald-700">({rupees(r.monthly)} monthly)</span> : <span className="ml-1 text-xs text-amber-800">{rupees(r.yearly)} if yearly</span>}
-                </>
-              )}
-            </span>
+            <span className="mt-3 text-xs font-medium text-gray-800">{free ? `Free for up to ${FREE_LIMITS.users} users` : appPrice(k)}</span>
             {(suggested.includes(k) || isAddOn) && (
               <span className={`absolute -top-2.5 left-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white ${isAddOn ? 'bg-amber-500' : 'bg-emerald-600'}`}>
                 {isAddOn ? <Plus className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
-                {isAddOn ? (unlocks ? `Add-on · ${Math.round(unlocks.discount * 100)}% off as ${unlocks.name}` : 'Suggested add-on') : 'Suggested for you'}
+                {isAddOn ? 'Suggested add-on' : 'Suggested for you'}
               </span>
             )}
           </button>
@@ -99,108 +93,116 @@ export function AppPicker({ value, onChange, suggested = [], addOns = [] }: { va
   );
 }
 
-/** Team sizes side by side, priced for the chosen apps. */
-export function PlanCards({ value, onChange }: { value: Selection; onChange?: (v: Selection) => void }) {
-  const yearly = value.months === 12;
+/** Free or paid, and how many people will sign in. */
+export function PlanChoice({ value, onChange }: { value: Selection; onChange: (v: Selection) => void }) {
+  const free = value.plan === 'starter';
+  const q = quote(value);
+  const allApps = q.bundle === 'all';
+  const setUsers = (n: number) => onChange({ ...value, users: Math.max(1, Math.min(500, Math.floor(n) || 1)) });
+  const card = (on: boolean) => `relative flex flex-col rounded-xl border bg-white p-5 text-left transition ${on ? 'border-slate-900 ring-2 ring-slate-900' : 'border-line hover:border-slate-400'}`;
   return (
-    <div className="grid gap-3 md:grid-cols-3">
-      {PLAN_KEYS.map((key) => {
-        const p = PLANS[key];
-        const q = quote({ ...value, plan: key });
-        const selected = value.plan === key;
-        const Tag = onChange ? 'button' : 'div';
-        const saving = yearlySaving(value.apps, key);
-        return (
-          <Tag
-            key={key}
-            {...(onChange ? { type: 'button' as const, onClick: () => onChange({ ...value, plan: key }), 'aria-pressed': selected } : {})}
-            className={`relative flex flex-col rounded-xl border bg-white p-5 pt-6 text-left transition ${selected ? 'border-slate-900 ring-2 ring-slate-900' : 'border-line hover:border-slate-400'}`}
-          >
-            {key === 'growth' && <span className="absolute -top-2.5 left-4 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">Most popular</span>}
-            {selected && (
-              <span className="absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full bg-slate-900 text-white" aria-hidden>
-                <Check className="h-3 w-3" />
-              </span>
-            )}
-            <span className="pr-6 text-lg font-semibold">{p.name}</span>
-            <span className="text-xs text-muted">{p.tagline}</span>
-            <span className="mt-4 whitespace-nowrap text-3xl font-bold tracking-tight">
-              {priceLabel(q.perMonth)}
-              {q.perMonth > 0 && <span className="text-sm font-normal text-muted"> / month</span>}
-            </span>
-            <span className="text-xs text-muted">{q.perMonth === 0 ? 'Forever, no card needed' : yearly ? `${rupees(q.total)} billed once a year` : 'Billed monthly, cancel any month'}</span>
-            {q.perMonth > 0 && (
-              <span className={`mt-1 text-xs ${yearly ? 'font-semibold text-emerald-700' : 'text-amber-800'}`}>
-                {yearly ? `You save ${rupees(saving)} a year` : `Save ${rupees(saving)} a year paying yearly`}
-              </span>
-            )}
-            <ul className="mt-4 space-y-1.5 border-t border-line pt-4 text-sm">
-              {p.features.map((f) => (
-                <li key={f} className="flex gap-2">
-                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> {f}
-                </li>
-              ))}
-            </ul>
-          </Tag>
-        );
-      })}
+    <div className="space-y-4">
+      <div className="grid gap-3 md:grid-cols-2">
+        <button type="button" aria-pressed={free} onClick={() => onChange({ ...value, plan: 'starter', apps: value.apps.slice(0, 1), users: Math.min(value.users, FREE_LIMITS.users ?? 2) })} className={card(free)}>
+          <span className="text-lg font-semibold">Free</span>
+          <span className="text-xs text-muted">For trying Vinnora, or a very small team</span>
+          <ul className="mt-3 space-y-1 text-sm">
+            {[`Any one app`, `Up to ${FREE_LIMITS.users} users`, `Up to ${FREE_LIMITS.contacts} customers and contacts`, `${FREE_LIMITS.quotesPerMonth} GST quotations a month`, 'No card needed'].map((f) => (
+              <li key={f} className="flex gap-2">
+                <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> {f}
+              </li>
+            ))}
+          </ul>
+        </button>
+        <button type="button" aria-pressed={!free} onClick={() => onChange({ ...value, plan: 'standard' })} className={card(!free)}>
+          <span className="absolute -top-2.5 left-4 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">{TRIAL_DAYS} days free</span>
+          <span className="text-lg font-semibold">Paid</span>
+          <span className="text-xs text-muted">Pay for the apps you choose and the logins you need</span>
+          <ul className="mt-3 space-y-1 text-sm">
+            {['As many apps as you need', 'Unlimited customers, contacts and quotations', 'Your own document and email templates', `Try it free for ${TRIAL_DAYS} days, then pay to continue`].map((f) => (
+              <li key={f} className="flex gap-2">
+                <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> {f}
+              </li>
+            ))}
+          </ul>
+        </button>
+      </div>
+      {!free && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-4">
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">How many people will sign in?</div>
+            <div className="text-xs text-muted">{allApps ? 'Every login is free with All Apps.' : 'Including you. You can add logins later from your Plan page.'}</div>
+          </div>
+          <div className="inline-flex items-center rounded-lg border border-line">
+            <button type="button" aria-label="One fewer" className="grid h-9 w-9 place-items-center hover:bg-gray-50" onClick={() => setUsers(value.users - 1)}>
+              <Minus className="h-4 w-4" />
+            </button>
+            <input type="number" min={1} max={500} value={value.users} onChange={(e) => setUsers(Number(e.target.value))} className="h-9 w-16 border-x border-line text-center text-sm tabular-nums" aria-label="Logins" />
+            <button type="button" aria-label="One more" className="grid h-9 w-9 place-items-center hover:bg-gray-50" onClick={() => setUsers(value.users + 1)}>
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-/** The bill for the chosen apps and team size: each app, the combo, GST and the yearly saving. */
+/** The bill for the chosen apps and logins: each part, the first-year offer, GST and the yearly saving. */
 export function PlanSummary({ value, onChange }: { value: Selection; onChange?: (v: Selection) => void }) {
   const q = quote(value);
-  if (q.total === 0) {
+  if (q.plan.key === 'starter' || q.list === 0) {
     return (
       <div className="rounded-2xl border border-line bg-white p-5 text-sm shadow-sm">
-        <h2 className="font-semibold">Starter · free</h2>
+        <h2 className="font-semibold">{q.plan.key === 'starter' ? 'Free' : `${q.plan.name} · free`}</h2>
         <p className="mt-1 text-muted">
-          {q.apps.map((a) => APP_CATALOG[a].name).join(', ')} for 1 user, free forever. Upgrade any time when your team grows.
+          {q.apps.map((a) => APP_CATALOG[a].name).join(', ')} for up to {q.plan.key === 'starter' ? FREE_LIMITS.users : q.users} users, free. Add apps or people any time.
         </p>
       </div>
     );
   }
-  const yearly = quote({ ...value, months: 12 });
+  const yearly = q.months === 12;
+  const offer = q.offer ? OFFERS[q.offer] : null;
   return (
     <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
-      <h2 className="font-semibold">{q.plan.name} plan</h2>
-      <p className="text-xs text-muted">One price for the whole company, up to {q.plan.limits.users} users.</p>
+      <h2 className="font-semibold">{q.plan.name}</h2>
+      <p className="text-xs text-muted">
+        {q.apps.map((a) => APP_CATALOG[a].name).join(' + ')} · {q.plan.limits.users === null ? 'unlimited logins' : `${q.users} login${q.users > 1 ? 's' : ''}`}
+      </p>
       <dl className="mt-4 space-y-1.5 text-sm">
         {q.lines.map((l) => (
-          <div key={l.app} className="flex justify-between text-gray-600">
-            <dt>
-              {APP_CATALOG[l.app].name} <span className="text-xs text-muted">· {APP_CATALOG[l.app].subtitle}</span>
-            </dt>
-            <dd>{rupees(l.perMonth)}</dd>
+          <div key={l.label} className="flex justify-between gap-3 text-gray-600">
+            <dt>{l.label}</dt>
+            <dd className="whitespace-nowrap">{rupees(l.amount)}</dd>
           </div>
         ))}
-        {q.combo && (
-          <div className="flex justify-between font-medium text-emerald-700">
-            <dt>
-              {q.combo.name} combo −{Math.round(q.combo.discount * 100)}%
-            </dt>
-            <dd>−{rupees(q.comboSaving)}</dd>
-          </div>
-        )}
         <div className="flex justify-between border-t border-line pt-1.5 text-gray-600">
           <dt>
-            {rupees(q.perMonth)} × {q.months} month{q.months > 1 ? 's' : ''}
+            {rupees(q.perMonth)} × {q.billedMonths} month{q.billedMonths > 1 ? 's' : ''}
+            {yearly && <span className="text-xs text-emerald-700"> (12 months, {FREE_MONTHS} free)</span>}
           </dt>
-          <dd>{rupees(q.total)}</dd>
+          <dd>{rupees(q.list)}</dd>
         </div>
+        {offer && (
+          <div className="flex justify-between font-medium text-emerald-700">
+            <dt>
+              {offer.label} −{Math.round(offer.discount * 100)}%{!yearly && ' (first year)'}
+            </dt>
+            <dd>−{rupees(q.offerSaving)}</dd>
+          </div>
+        )}
         <div className="flex justify-between text-gray-600">
           <dt>GST {Math.round(GST_RATE * 100)}%</dt>
           <dd>{rupees(q.gst)}</dd>
         </div>
         <div className="flex items-baseline justify-between border-t border-line pt-2">
-          <dt className="font-semibold">Total {q.months === 1 ? 'per month' : 'for the year'}</dt>
+          <dt className="font-semibold">Total {yearly ? 'for the year' : 'per month'}</dt>
           <dd className="text-xl font-bold">{rupees(q.totalWithGst)}</dd>
         </div>
       </dl>
-      {q.months === 1 ? (
+      {!yearly ? (
         <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-          <strong>Best saving:</strong> pay yearly, {rupees(yearly.total)} a year instead of {rupees(yearly.totalIfMonthly)}. You save <strong>{rupees(yearly.termSaving)}</strong>.{' '}
+          <strong>Pay yearly and get {FREE_MONTHS} months free:</strong> {rupees(q.perMonth * YEARLY_BILLED_MONTHS)} a year instead of {rupees(q.perMonth * 12)}.{' '}
           {onChange && (
             <button type="button" className="font-semibold underline" onClick={() => onChange({ ...value, months: 12 })}>
               Switch to yearly
@@ -216,83 +218,81 @@ export function PlanSummary({ value, onChange }: { value: Selection; onChange?: 
   );
 }
 
-/** The combos, for the pricing page. */
-export function ComboList({ value, onChange }: { value: Selection; onChange: (v: Selection) => void }) {
+/**
+ * Ready-made bundles: one click sets the apps (and the paid plan). With `contact`, a last card for
+ * people who would rather ask: a suggestion or a demo by email.
+ */
+export function BundlePicker({ value, onChange, contact = true }: { value: Selection; onChange: (v: Selection) => void; contact?: boolean }) {
   return (
-    <ul className="grid gap-3 sm:grid-cols-2">
-      {COMBOS.map((c) => {
-        const q = quote({ ...value, plan: value.plan === 'starter' ? 'growth' : value.plan, apps: c.apps });
-        const active = c.apps.length === value.apps.length && c.apps.every((a) => value.apps.includes(a));
+    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {SUGGESTED_BUNDLES.map((b) => {
+        const q = quote({ ...value, plan: 'standard', apps: b.apps });
+        const active = value.plan !== 'starter' && b.apps.length === value.apps.length && b.apps.every((a) => value.apps.includes(a));
         return (
-          <li key={c.key}>
+          <li key={b.key}>
             <button
               type="button"
-              onClick={() => onChange({ ...value, plan: value.plan === 'starter' ? 'growth' : value.plan, apps: [...c.apps] })}
+              aria-pressed={active}
+              onClick={() => onChange({ ...value, plan: 'standard', apps: [...b.apps] })}
               className={`h-full w-full rounded-xl border bg-white p-4 text-left text-sm transition ${active ? 'border-slate-900 ring-2 ring-slate-900' : 'border-line hover:border-slate-400'}`}
             >
-              <span className="flex items-center justify-between gap-2">
-                <span className="font-semibold">{c.name}</span>
-                {c.discount > 0 && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">{Math.round(c.discount * 100)}% off</span>}
-              </span>
-              <span className="mt-1 block text-xs text-muted">{c.apps.map((a) => APP_CATALOG[a].name).join(' + ')}</span>
-              <span className="mt-2 block text-gray-700">{c.pitch}</span>
+              <span className="font-semibold">{b.name}</span>
+              <span className="mt-1 block text-xs text-muted">{b.apps.map((a) => APP_CATALOG[a].name).join(' + ')}</span>
+              <span className="mt-2 block text-gray-700">{b.pitch}</span>
               <span className="mt-2 block">
                 <span className="font-semibold">{rupees(q.perMonth)}</span>
-                <span className="text-muted"> / month </span>
-                <span className="text-xs text-muted line-through">{rupees(q.listPerMonth)}</span>
+                <span className="text-muted">
+                  {' '}
+                  / month for {q.plan.limits.users === null ? 'any number of logins' : `${q.users} login${q.users > 1 ? 's' : ''}`}
+                </span>
               </span>
             </button>
           </li>
         );
       })}
+      {contact && (
+        <li>
+          <a
+            href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Help me choose my Vinnora apps')}`}
+            className="flex h-full w-full flex-col rounded-xl border border-dashed border-slate-400 bg-white p-4 text-left text-sm transition hover:border-slate-900"
+          >
+            <span className="font-semibold">Not sure? Talk to us</span>
+            <span className="mt-2 block text-gray-700">Tell us about your business and we will suggest the apps, show you a demo and work out the pack that saves you the most.</span>
+            <span className="mt-auto pt-2 font-medium underline">{CONTACT_EMAIL}</span>
+          </a>
+        </li>
+      )}
     </ul>
   );
 }
 
-/**
- * Ready-made bundles for sign-up: one click sets the apps. The last card is for people who would
- * rather ask: a suggestion or a demo by email.
- */
-export function BundlePicker({ value, onChange }: { value: Selection; onChange: (v: Selection) => void }) {
-  const paid = value.plan === 'starter' ? 'growth' : value.plan;
+/** The price list as a table, for the pricing page. */
+export function PriceList() {
+  const rows: [string, string][] = [
+    ['One app alone: CRM, Operations, Marketing or Fleet', `First ${PRICES.freeUsers} users free, then ${rupees(PRICES.aloneOther)} per user / month`],
+    ['Finance alone', `First ${PRICES.freeUsers} users free, then ${rupees(PRICES.aloneFinance)} per user / month`],
+    ['Any 2 apps', `${rupees(PRICES.twoApps)} / month, owner’s login included`],
+    ['Any 3 apps', `${rupees(PRICES.threeApps)} / month, owner’s login included`],
+    ['All Apps', `${rupees(PRICES.allApps)} / month, every login free, People included`],
+    ['Each further login on 2 or 3 apps', `${rupees(PRICES.extraLogin)} / month`],
+    ['People (HR only)', `First ${PRICES.freeUsers} users free, then ${rupees(PRICES.peoplePerLogin)} per login / month, alone or with other apps (free with All Apps)`],
+    ['Free', `Any one app, up to ${FREE_LIMITS.users} users`],
+  ];
   return (
-    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {COMBOS.filter((c) => c.featured).map((c) => {
-        const q = quote({ ...value, plan: paid, apps: c.apps });
-        const active = c.apps.length === value.apps.length && c.apps.every((a) => value.apps.includes(a));
-        return (
-          <li key={c.key}>
-            <button
-              type="button"
-              aria-pressed={active}
-              onClick={() => onChange({ ...value, apps: [...c.apps] })}
-              className={`h-full w-full rounded-xl border bg-white p-4 text-left text-sm transition ${active ? 'border-slate-900 ring-2 ring-slate-900' : 'border-line hover:border-slate-400'}`}
-            >
-              <span className="flex items-center justify-between gap-2">
-                <span className="font-semibold">{c.name}</span>
-                {c.discount > 0 && <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">{Math.round(c.discount * 100)}% off</span>}
-              </span>
-              <span className="mt-1 block text-xs text-muted">{c.apps.map((a) => `${APP_CATALOG[a].name} (${APP_CATALOG[a].subtitle})`).join(' + ')}</span>
-              <span className="mt-2 block text-gray-700">{c.pitch}</span>
-              <span className="mt-2 block">
-                <span className="font-semibold">{rupees(q.perMonth)}</span>
-                <span className="text-muted"> / month on {q.plan.name} </span>
-                {q.comboSaving > 0 && <span className="text-xs text-muted line-through">{rupees(q.listPerMonth)}</span>}
-              </span>
-            </button>
-          </li>
-        );
-      })}
-      <li>
-        <a
-          href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Help me choose my Vinnora apps')}`}
-          className="flex h-full w-full flex-col rounded-xl border border-dashed border-slate-400 bg-white p-4 text-left text-sm transition hover:border-slate-900"
-        >
-          <span className="font-semibold">Not sure? Talk to us</span>
-          <span className="mt-2 block text-gray-700">Tell us about your business and we will suggest the apps, show you a demo and work out the pack that saves you the most.</span>
-          <span className="mt-auto pt-2 font-medium underline">{CONTACT_EMAIL}</span>
-        </a>
-      </li>
-    </ul>
+    <div className="card overflow-hidden">
+      <table className="w-full text-sm">
+        <tbody>
+          {rows.map(([k, v]) => (
+            <tr key={k} className="border-b border-line last:border-0">
+              <th className="w-1/3 px-4 py-2.5 text-left font-medium">{k}</th>
+              <td className="px-4 py-2.5 text-gray-700">{v}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="border-t border-line bg-gray-50 px-4 py-2.5 text-xs text-muted">
+        Prices exclude 18% GST. Yearly billing: {YEARLY_BILLED_MONTHS} months’ price for 12. Paid plans start with {TRIAL_DAYS} days free.
+      </p>
+    </div>
   );
 }

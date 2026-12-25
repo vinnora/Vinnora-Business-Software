@@ -9,7 +9,7 @@ import { activateOrder, orgOfOrder } from '@/lib/billing/activate';
 import { validWebhookSignature } from '@/lib/billing/razorpay';
 import { getDb } from '@/lib/db';
 import { orgs } from '@/lib/db/schema';
-import { appsLabel, isPlanKey, PLANS } from '@/lib/pricing';
+import { appsLabel, quote } from '@/lib/pricing';
 
 interface Payload {
   event?: string;
@@ -47,8 +47,8 @@ async function auditPayment(orgId: string, paymentId: string) {
     {
       category: 'billing',
       action: 'plan.paid',
-      summary: `Paid ₹${paid.amount.toLocaleString('en-IN')} for ${isPlanKey(paid.plan) ? PLANS[paid.plan].name : paid.plan} · ${appsLabel(parseApps(paid.apps))} · ${paid.months === 12 ? 'yearly' : 'monthly'}`,
-      details: { orderId: paid.orderId, paymentId, plan: paid.plan, apps: paid.apps, months: paid.months, amount: paid.amount, gst: paid.gst, via: 'webhook' },
+      summary: `Paid ₹${paid.amount.toLocaleString('en-IN')} for ${quote({ plan: 'standard', apps: parseApps(paid.apps), months: paid.months, users: paid.users ?? 1 }).plan.name} · ${appsLabel(parseApps(paid.apps))} · ${paid.users ?? 1} login${(paid.users ?? 1) > 1 ? 's' : ''} · ${paid.months === 12 ? 'yearly' : 'monthly'}`,
+      details: { orderId: paid.orderId, paymentId, plan: paid.plan, apps: paid.apps, months: paid.months, users: paid.users, amount: paid.amount, gst: paid.gst, via: 'webhook' },
     },
   );
 }

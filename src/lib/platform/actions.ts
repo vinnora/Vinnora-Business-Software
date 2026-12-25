@@ -34,7 +34,10 @@ function describe(sub: Subscription | null): string {
   if (!sub) return 'no plan (from before plans)';
   const term = TERMS.find((t) => t.months === sub.months)?.label ?? `${sub.months} months`;
   const until = sub.paidUntil ? ` · paid until ${formatDateIN(sub.paidUntil, IST)}` : '';
-  return `${planOf(sub).name} · ${appsLabel(subscribedApps(sub))} · ${term}${until}${sub.status === 'pending' ? ' · not paid yet' : ''}`;
+  const plan = planOf(sub);
+  const logins = plan.key === 'standard' && plan.limits.users !== null ? ` · ${plan.limits.users} login${plan.limits.users === 1 ? '' : 's'}` : '';
+  const trial = sub.status === 'trial' && sub.trialEnds ? ` · free trial until ${formatDateIN(sub.trialEnds, IST)}` : '';
+  return `${plan.name} · ${appsLabel(subscribedApps(sub))}${logins} · ${term}${until}${trial}${sub.status === 'pending' ? ' · not paid yet' : ''}`;
 }
 
 type Made = { set: Partial<Pick<OrgRow, 'platform' | 'subscription'>>; message: string; audit?: Omit<AuditEntry, 'category'> };
@@ -96,6 +99,8 @@ export interface PlanInput {
   plan: string;
   apps: string[];
   months: number;
+  /** Logins paid for (paid plan). */
+  users: number;
   /** YYYY-MM-DD: the last day the plan is paid for. Needed on a paid plan. */
   paidUntil: string;
   /** Why the plan is set by hand (trial, paid by bank transfer…). */
@@ -114,9 +119,12 @@ export async function setSubscriberPlan(orgId: string, input: PlanInput): Promis
     if (!TERM_MONTHS.includes(input.months)) throw new ConsoleError('Choose monthly or yearly.');
     const note = String(input.note ?? '').trim().slice(0, 300);
     if (note.length < 3) throw new ConsoleError('Say why the plan is being set by hand (trial, paid by bank transfer…).');
-    const q = quote({ plan: input.plan, apps, months: input.months });
+    const logins = Math.floor(Number(input.users));
+    if (input.plan === 'standard' && !(logins >= 1 && logins <= 500)) throw new ConsoleError('Enter the number of logins (1 to 500).');
+    if (input.plan === 'starter' && apps.length > 1) throw new ConsoleError('The free plan has one app.');
+    const q = quote({ plan: input.plan, apps, months: input.months, users: input.plan === 'starter' ? 2 : logins });
     let paidUntil: string | undefined;
-    if (q.total > 0) {
+    if (q.list > 0) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(input.paidUntil ?? '')) throw new ConsoleError('A paid plan needs a paid-until date.');
       // The whole of that day, in India.
       const end = new Date(`${input.paidUntil}T23:59:59+05:30`);
@@ -124,10 +132,11 @@ export async function setSubscriberPlan(orgId: string, input: PlanInput): Promis
       if (end.getTime() > Date.now() + 5 * 366 * 86400_000) throw new ConsoleError('The paid-until date is more than five years away.');
       paidUntil = end.toISOString();
     }
-    const { paidUntil: _was, status: _status, ...kept } = org.subscription ?? { months: q.months, startedAt: new Date().toISOString() };
+    const { paidUntil: _was, status: _status, trialEnds: _trial, ...kept } = org.subscription ?? { months: q.months, startedAt: new Date().toISOString() };
     void _was;
     void _status;
-    const subscription: Subscription = { ...kept, plan: input.plan, apps, months: q.months, pricePerMonth: q.perMonth, status: 'active', ...(paidUntil ? { paidUntil } : {}) };
+    void _trial;
+    const subscription: Subscription = { ...kept, plan: input.plan, apps: q.apps, users: q.users, months: q.months, pricePerMonth: q.perMonth, status: 'active', ...(paidUntil ? { paidUntil } : {}) };
     const detail = `${describe(subscription)} (was: ${describe(org.subscription)}). ${note}`;
     return {
       set: { subscription, platform: { ...org.platform, log: logged(org.platform, cu, 'plan', detail) } },
@@ -144,5 +153,22 @@ export async function saveSubscriberNotes(orgId: string, notes: string): Promise
     const { notes: _old, ...rest } = org.platform ?? {};
     void _old;
     return { set: { platform: { ...rest, ...(text ? { notes: text } : {}), log: logged(org.platform, cu, 'notes', text ? 'Notes updated' : 'Notes cleared') } }, message: 'Notes saved.' };
+  });
+}
+
+/**
+ * Opens or closes the founding-customer offer for new sign-ups (close it once Vinnora reaches its
+ * financial target). Workspaces that already signed up keep the offer they got.
+ */
+export async function setFoundingOffer(open: boolean): Promise<Result> {
+  const own = vinnoraOrgId();
+  if (!own) return { ok: false, error: 'VINNORA_DEVELOPER_ORG_ID is not set.' };
+  return change(own, (org, cu) => {
+    const closed = Boolean(org.platform?.foundingOfferClosed);
+    if (closed === !open) throw new ConsoleError(open ? 'The offer is already open.' : 'The offer is already closed.');
+    const { foundingOfferClosed: _c, ...rest } = org.platform ?? {};
+    void _c;
+    const platform: PlatformState = { ...rest, ...(open ? {} : { foundingOfferClosed: { at: new Date().toISOString(), by: cu.user.name } }), log: logged(org.platform, cu, 'founding-offer', open ? 'Founding-customer offer reopened for new sign-ups' : 'Founding-customer offer closed for new sign-ups') };
+    return { set: { platform }, message: open ? 'New sign-ups get the founding-customer discount again.' : 'Closed. New sign-ups no longer get the founding-customer discount; those who already have it keep it.' };
   });
 }

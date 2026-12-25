@@ -919,18 +919,20 @@ export interface PlatformState {
   notes?: string;
   /** What staff did to the workspace, newest last (the last 50). */
   log?: PlatformEvent[];
+  /** On Vinnora's own workspace only: set when the founding-customer offer was closed. New sign-ups then get no founding discount. */
+  foundingOfferClosed?: { at: string; by: string };
 }
 
 export interface PlatformEvent {
   at: string;
   /** The staff member's name and email. */
   by: string;
-  action: 'suspended' | 'reactivated' | 'plan' | 'notes';
+  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer';
   detail: string;
 }
 
 export interface Subscription {
-  /** Plan key from src/lib/pricing.ts: starter, growth or scale. Missing on per-user subscriptions from before company plans. */
+  /** Plan key from src/lib/pricing.ts: starter (free) or standard (paid); growth and scale are team-size plans from before 25 Dec 2026. Missing on per-user subscriptions from before company plans. */
   plan?: string;
   /** Apps paid for (src/lib/app-catalog.ts keys). Missing on subscriptions from before app pricing: every app. */
   apps?: string[];
@@ -938,12 +940,19 @@ export interface Subscription {
   months: number;
   /** Price a month for the whole company, before GST (kept for the record). */
   pricePerMonth?: number;
-  /** Per-user subscriptions from before company plans. */
+  /** Logins paid for on the standard plan (per-user subscriptions from before company plans used it too). */
   users?: number;
   pricePerUserMonth?: number;
   startedAt: string;
-  /** 'pending': a paid plan chosen at sign-up and not paid yet (apps stay locked). Missing: active. */
-  status?: 'pending' | 'active';
+  /**
+   * 'trial': a paid plan chosen at sign-up, open free until trialEnds, then locked until paid.
+   * 'pending': the same from before free trials (locked until paid). Missing: active.
+   */
+  status?: 'trial' | 'pending' | 'active';
+  /** End of the free trial (ISO), with status 'trial'. */
+  trialEnds?: string;
+  /** First-year discount: founding (signed up while the offer was open) or existing (workspace from before 25 Dec 2026). until is set at the first payment, a year on. */
+  offer?: { kind: 'founding' | 'existing'; until?: string };
   /** End of the paid period (ISO). Missing on workspaces from before online payment: no expiry. */
   paidUntil?: string;
   /** A checkout that was started and not paid yet. Paying it replaces plan, apps and term. */
@@ -958,7 +967,12 @@ export interface SubscriptionOrder {
   plan: string;
   apps: string[];
   months: number;
-  /** Rupees, before GST: the new term's price less the credit for unused time. */
+  /** Logins paid for. */
+  users?: number;
+  /** First-year discount applied, and what it took off (rupees, before GST). */
+  offer?: 'founding' | 'existing';
+  offerSaving?: number;
+  /** Rupees, before GST: the new term's price less the offer and the credit for unused time. */
   subtotal: number;
   credit: number;
   gst: number;
@@ -974,7 +988,8 @@ export interface SubscriptionPayment {
   plan: string;
   apps: string[];
   months: number;
-  /** The term's full price before GST and credit, used to credit unused time on a later change. */
+  users?: number;
+  /** The term's price before GST and credit (after any offer), used to credit unused time on a later change. */
   value: number;
   /** Rupees charged, with GST. */
   amount: number;

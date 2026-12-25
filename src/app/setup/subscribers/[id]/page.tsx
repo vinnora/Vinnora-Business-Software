@@ -5,13 +5,13 @@ import { ChevronLeft } from 'lucide-react';
 import { NotesForm, PlanForm, SuspendCard } from '@/components/platform/subscriber-actions';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { APP_CATALOG } from '@/lib/app-catalog';
-import { GRACE_DAYS, selectionOf } from '@/lib/billing';
+import { GRACE_DAYS, offerOf, selectionOf } from '@/lib/billing';
 import { formatDateIN, formatDateTimeIN } from '@/lib/india';
 import { industryOf } from '@/lib/industries';
 import { requirePlatformAdmin, vinnoraOrgId } from '@/lib/platform/access';
 import { getSubscriber } from '@/lib/platform/queries';
 import { STATUS_INFO } from '@/lib/platform/status';
-import { PLANS, rupees, TERMS } from '@/lib/pricing';
+import { OFFERS, rupees, TERMS } from '@/lib/pricing';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = { title: 'Subscriber' };
@@ -39,7 +39,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-const ACTION_LABEL = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes' } as const;
+const ACTION_LABEL: Record<string, string> = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes', 'founding-offer': 'Founding offer' };
 
 async function Subscriber({ params }: Props) {
   const { id } = await params;
@@ -54,7 +54,8 @@ async function Subscriber({ params }: Props) {
   const payments = [...(sub?.payments ?? [])].reverse();
   const log = [...(org.platform?.log ?? [])].reverse();
   const lastLogin = s.people.reduce<Date | null>((m, p) => (p.lastLoginAt && (!m || p.lastLoginAt > m) ? p.lastLoginAt : m), null);
-  const overUsers = usage.activeUsers > plan.limits.users;
+  const overUsers = plan.limits.users !== null && usage.activeUsers > plan.limits.users;
+  const offer = offerOf(sub, org.createdAt);
   const overContacts = plan.limits.contacts !== null && usage.contacts > plan.limits.contacts;
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -106,7 +107,7 @@ async function Subscriber({ params }: Props) {
           </dl>
           {sub?.order && (
             <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              Open checkout since {formatDateTimeIN(sub.order.createdAt, IST)}: {PLANS[sub.order.plan as keyof typeof PLANS]?.name ?? sub.order.plan}, {sub.order.months === 12 ? 'yearly' : 'monthly'}, {rupees(sub.order.amount)} with GST. Not paid yet.
+              Open checkout since {formatDateTimeIN(sub.order.createdAt, IST)}: {sub.order.apps.map((a) => APP_CATALOG[a as keyof typeof APP_CATALOG]?.name ?? a).join(" + ")}{sub.order.users ? `, ${sub.order.users} logins` : ""}, {sub.order.months === 12 ? 'yearly' : 'monthly'}, {rupees(sub.order.amount)} with GST. Not paid yet.
             </p>
           )}
         </section>
@@ -116,7 +117,8 @@ async function Subscriber({ params }: Props) {
           <dl className="grid gap-4 sm:grid-cols-2">
             <Fact label="Active users">
               <span className={overUsers ? 'font-medium text-red-700' : ''}>
-                {usage.activeUsers} of {plan.limits.users}
+                {usage.activeUsers}
+                {plan.limits.users !== null ? ` of ${plan.limits.users}` : ' (no limit)'}
               </span>
             </Fact>
             <Fact label="Customers and contacts">
@@ -127,13 +129,14 @@ async function Subscriber({ params }: Props) {
             </Fact>
             <Fact label="Records in all">{usage.records.toLocaleString('en-IN')}</Fact>
             <Fact label="All users">{String(s.people.length)}</Fact>
+            <Fact label="First-year discount">{offer ? `${OFFERS[offer].label}, ${Math.round(OFFERS[offer].discount * 100)}%${sub?.offer?.until ? ` until ${formatDateIN(sub.offer.until, IST)}` : ' (from the first payment)'}` : 'None'}</Fact>
           </dl>
           <p className="mt-4 text-xs text-muted">Counts include sample data. The subscriber&apos;s own records are not shown here.</p>
         </section>
       </div>
 
       <SuspendCard orgId={org.id} name={org.name} suspended={org.platform?.suspended ?? null} own={org.id === vinnoraOrgId()} />
-      <PlanForm key={`${sub?.plan}-${sub?.paidUntil}-${apps.join()}-${sub?.months}`} orgId={org.id} initial={{ plan: sel.plan, apps, months: sel.months, paidUntil: paidUntil ? dateInput(paidUntil) : '' }} />
+      <PlanForm key={`${sub?.plan}-${sub?.paidUntil}-${apps.join()}-${sub?.months}`} orgId={org.id} initial={{ plan: sel.plan, apps, months: sel.months, users: sel.users, paidUntil: paidUntil ? dateInput(paidUntil) : '' }} />
 
       <section className="card overflow-x-auto">
         <h2 className="px-5 pt-4 font-semibold">Users</h2>
@@ -182,7 +185,8 @@ async function Subscriber({ params }: Props) {
                 <tr key={p.paymentId} className="border-b border-line last:border-0">
                   <td className="px-5 py-2">{formatDateTimeIN(p.paidAt, IST)}</td>
                   <td className="px-4 py-2">
-                    {PLANS[p.plan as keyof typeof PLANS]?.name ?? p.plan} · {p.months === 12 ? 'Yearly' : p.months === 1 ? 'Monthly' : `${p.months} months`}
+                    {p.apps.map((a) => APP_CATALOG[a as keyof typeof APP_CATALOG]?.name ?? a).join(' + ')}
+                    {p.users ? ` · ${p.users} login${p.users > 1 ? 's' : ''}` : ''} · {p.months === 12 ? 'Yearly' : p.months === 1 ? 'Monthly' : `${p.months} months`}
                   </td>
                   <td className="px-4 py-2 text-right tabular-nums">{rupees(p.amount)}</td>
                   <td className="px-4 py-2">{formatDateIN(p.periodEnd, IST)}</td>
