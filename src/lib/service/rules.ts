@@ -3,6 +3,7 @@
  * stage messages), tasks (stages, dependencies, repeats), timesheets (locks, rounding), shifts
  * (open, clashes), booking types and bookings, the check-in timer, and new projects' stages.
  */
+import { attempt } from '@/lib/db';
 import type { ObjectDef } from '@/lib/metadata/describe';
 import { isId, str, type CU } from '@/lib/finance/system';
 import type { Values } from './common';
@@ -59,7 +60,10 @@ export async function serviceAfterSave(cu: CU, obj: ObjectDef, id: string, saved
     case 'Appointment':
       return (await import('./appointments')).appointmentAfterSave(cu, id, saved, isNew, before);
     case 'Attendance':
-      if (isId(saved.employee)) await (await import('./timesheets')).attendanceTimer(cu, saved, before).catch((e) => console.error('[check-in timer]', e));
+      if (isId(saved.employee)) {
+        const { attendanceTimer } = await import('./timesheets');
+        await attempt('[check-in timer]', () => attendanceTimer(cu, saved, before));
+      }
       return;
   }
 }

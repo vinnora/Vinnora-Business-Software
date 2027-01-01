@@ -4,7 +4,7 @@
  */
 import { headers } from 'next/headers';
 import { clientIp } from '@/lib/auth/sharing';
-import { getDb } from '@/lib/db';
+import { getDb, inTransaction } from '@/lib/db';
 import { auditEvents } from '@/lib/db/schema';
 
 export const AUDIT_CATEGORIES = ['settings', 'users', 'security', 'sign-in', 'data', 'billing', 'support', 'platform'] as const;
@@ -58,8 +58,8 @@ const MAX_SUMMARY = 300;
 export async function audit(who: HasUser | AuditActor, entry: AuditEntry): Promise<void> {
   const actor = 'user' in who ? actorOf(who) : who;
   try {
-    const db = await getDb();
-    await db.insert(auditEvents).values({
+    const ip = await requestIp();
+    await inTransaction(async () => (await getDb()).insert(auditEvents).values({
       orgId: actor.orgId,
       category: entry.category,
       action: entry.action,
@@ -70,8 +70,8 @@ export async function audit(who: HasUser | AuditActor, entry: AuditEntry): Promi
       actorName: actor.name,
       actorEmail: actor.email ?? null,
       supportBy: actor.supportBy ?? null,
-      ip: await requestIp(),
-    });
+      ip,
+    }));
   } catch (e) {
     console.error('Audit trail: could not record', entry.action, e);
   }

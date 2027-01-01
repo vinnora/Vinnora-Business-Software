@@ -6,7 +6,6 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { after } from 'next/server';
 import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
@@ -300,7 +299,7 @@ export async function issueGiftCards(cu0: CU, invoiceId: string) {
     { quiet: true, skipDuplicateCheck: true },
   );
   if (to) {
-    const { sendEmail } = await import('@/lib/automation/senders');
-    after(() => sendEmail({ fromName: cu.org.name, to: [to], subject: `Your gift card${issued.length === 1 ? '' : 's'} from ${cu.org.name}`, text }).then((r) => r.status === 'failed' && console.error('[gift card email]', r.message)));
+    const { queueMessage } = await import('@/lib/automation/outbox');
+    await queueMessage(orgId, { kind: 'email', payload: { fromName: cu.org.name, to: [to], subject: `Your gift card${issued.length === 1 ? '' : 's'} from ${cu.org.name}`, text } });
   }
 }

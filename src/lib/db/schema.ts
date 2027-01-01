@@ -443,7 +443,7 @@ export const automationRuns = pgTable(
       .references(() => automations.id, { onDelete: 'cascade' }),
     recordId: uuid('record_id'),
     recordName: text('record_name'),
-    /** success | partial | failed */
+    /** success | partial | failed | skipped | sending */
     status: text('status').notNull(),
     steps: jsonb('steps').$type<AutomationStepResult[]>().notNull().default([]),
     createdAt: createdAt(),
@@ -1156,7 +1156,7 @@ export type AutomationAction =
 
 export interface AutomationStepResult {
   action: AutomationAction['type'];
-  status: 'done' | 'skipped' | 'failed';
+  status: 'done' | 'skipped' | 'failed' | 'sending';
   message: string;
 }
 
@@ -1263,12 +1263,41 @@ export const billingCounters = pgTable('billing_counters', {
   last: integer('last').notNull(),
 });
 
-/** Named locks shared by every server (src/lib/db/lock.ts). */
-export const appLocks = pgTable('app_locks', {
-  key: text('key').primaryKey(),
-  token: text('token').notNull(),
-  until: timestamp('until', { withTimezone: true }).notNull(),
-});
+/** An email as the sender takes it. */
+export interface EmailMessage {
+  fromName: string;
+  replyTo?: string | null;
+  to: string[];
+  subject: string;
+  text: string;
+}
+export type OutboxMessage =
+  | { kind: 'email'; payload: EmailMessage }
+  | { kind: 'whatsapp' | 'sms'; payload: { to: string; text: string } }
+  | { kind: 'webhook'; payload: { hook: string; body: string } };
+
+/**
+ * Messages to send, written together with the change they are about (src/lib/automation/outbox.ts). A row
+ * goes when its message has gone out; one that kept failing stays for a month.
+ */
+export const outbox = pgTable(
+  'outbox',
+  {
+    id: id(),
+    orgId: orgId(),
+    kind: text('kind').$type<OutboxMessage['kind']>().notNull(),
+    payload: jsonb('payload').$type<OutboxMessage['payload']>().notNull(),
+    /** The automation run and step to update with the outcome. */
+    runId: uuid('run_id'),
+    step: integer('step'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull().defaultNow(),
+    failedAt: timestamp('failed_at', { withTimezone: true }),
+    error: text('error'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('outbox_next').on(t.nextAt)],
+);
 
 export interface FilterCondition {
   field: string;

@@ -5,7 +5,6 @@
  * points, product onboarding emails and follower alerts. Server-only.
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { after } from 'next/server';
 import { getDb } from '@/lib/db';
 import { records, users } from '@/lib/db/schema';
 import { formatINR } from '@/lib/india';
@@ -408,7 +407,7 @@ async function onboardingEmails(cu: CU, obj: ObjectDef, id: string, saved: Value
   const to = templates.length ? await documentEmail(orgId, saved) : null;
   if (!to) return;
   const { renderTemplate } = await import('@/lib/automation/engine');
-  const { sendEmail } = await import('@/lib/automation/senders');
+  const { queueMessage } = await import('@/lib/automation/outbox');
   const { saveRecord } = await import('@/lib/data/records');
   for (const t of templates) {
     const subject = await renderTemplate(cu, obj, id, saved, str(t.data.subject));
@@ -420,7 +419,7 @@ async function onboardingEmails(cu: CU, obj: ObjectDef, id: string, saved: Value
       { name: `Emailed: ${subject}`.slice(0, 255), type: 'Email', status: 'Completed', dueDate: isoDay(), relatedObject: 'SalesOrder', relatedId: id, comments: `To ${to}\n\n${text}`.slice(0, 5000) },
       { quiet: true, skipDuplicateCheck: true },
     );
-    after(() => sendEmail({ fromName: cu.org.name, replyTo: cu.user.email, to: [to], subject, text }).then((r) => r.status === 'failed' && console.error('[onboarding email]', r.message)));
+    await queueMessage(orgId, { kind: 'email', payload: { fromName: cu.org.name, replyTo: cu.user.email, to: [to], subject, text } });
   }
 }
 
@@ -446,8 +445,8 @@ export async function notifyFollowers(cu: CU, obj: ObjectDef, id: string, saved:
   const subject = `${obj.label} ${str(saved.name)}: ${label} is now ${str(saved[field])}`;
   const origin = process.env.APP_URL?.replace(/\/+$/, '');
   const text = `${cu.user.name} changed the ${label.toLowerCase()} of ${obj.label.toLowerCase()} ${str(saved.name)} from ${str(before[field]) || '(none)'} to ${str(saved[field])}.${origin ? `\n\n${origin}/app/crm/${obj.apiName}/${id}` : ''}\n\nYou get this because you follow this ${obj.label.toLowerCase()}.`;
-  const { sendEmail } = await import('@/lib/automation/senders');
-  after(() => sendEmail({ fromName: cu.org.name, to, subject, text }).then((r) => r.status === 'failed' && console.error('[follower email]', r.message)));
+  const { queueMessage } = await import('@/lib/automation/outbox');
+  await queueMessage(orgId, { kind: 'email', payload: { fromName: cu.org.name, to, subject, text } });
 }
 
 /* ------------------------------------------------------------------ */

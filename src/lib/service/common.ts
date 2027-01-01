@@ -119,8 +119,8 @@ export async function activeUsers(orgId: string) {
 export async function emailUsers(cu: CU, userIds: unknown[], subject: string, text: string, o: { includeSelf?: boolean } = {}) {
   const to = [...(await usersById(cu.org.id, userIds.filter((u) => o.includeSelf || u !== cu.user.id))).values()].map((u) => u.email).filter(Boolean);
   if (!to.length) return;
-  const { sendEmail } = await import('@/lib/automation/senders');
-  const r = await sendEmail({ fromName: cu.org.name, to, subject, text });
+  const { sendOrQueue } = await import('@/lib/automation/outbox');
+  const r = await sendOrQueue(cu.org.id, { kind: 'email', payload: { fromName: cu.org.name, to, subject, text } });
   if (r.status === 'failed') console.error('[service email]', r.message);
 }
 

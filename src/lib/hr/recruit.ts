@@ -4,6 +4,7 @@
  * e-signature, and hiring in one click (employee, contract from the template, onboarding plan).
  * Server-only.
  */
+import { attempt } from '@/lib/db';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { addDays, eqData } from '@/lib/inventory/stock';
 import { gradeWorksheet, parseWorksheet } from '@/lib/manufacturing/quality';
@@ -25,7 +26,7 @@ export async function applicantBeforeSave(next: Values, before: Values | null) {
 }
 
 export async function applicantAfterSave(cu: CU, id: string, saved: Values, before: Values | null) {
-  if (saved.stage === 'Hired' && before?.stage !== 'Hired' && !isId(saved.employee)) await hire(cu, id).catch((e) => console.error('[recruitment] hire', e));
+  if (saved.stage === 'Hired' && before?.stage !== 'Hired' && !isId(saved.employee)) await attempt('[recruitment] hire', () => hire(cu, id));
 }
 
 export async function publishedJobs(orgId: string) {

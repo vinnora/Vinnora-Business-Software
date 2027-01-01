@@ -4,13 +4,14 @@
  *
  *   X-Vinnora-Signature: sha256=<hex HMAC-SHA256 of the raw body>
  *
- * Deliveries run after the response is sent and never hold up or fail the save.
+ * Deliveries go through the outbox (src/lib/automation/outbox.ts): only for what was really saved, after
+ * the response, tried again when the address does not answer. X-Vinnora-Delivery is the same each time.
  */
 import { createHmac, randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { after } from 'next/server';
 import { getDb } from '@/lib/db';
 import { webhooks } from '@/lib/db/schema';
+import { queueMessage } from '@/lib/automation/outbox';
 import type { ObjectDef } from '@/lib/metadata/describe';
 
 export type WebhookEvent = 'created' | 'updated' | 'deleted';
@@ -55,13 +56,13 @@ function payloadValues(obj: ObjectDef, values: Record<string, unknown> | null) {
   return out;
 }
 
-export async function deliver(hook: { id: string; url: string; secret: string }, body: string) {
+export async function deliver(hook: { id: string; url: string; secret: string }, body: string, delivery?: string) {
   const db = await getDb();
   let status: string;
   try {
     const res = await fetch(hook.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Vinnora-Webhooks/1.0', 'X-Vinnora-Signature': sign(hook.secret, body) },
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Vinnora-Webhooks/1.0', 'X-Vinnora-Signature': sign(hook.secret, body), ...(delivery ? { 'X-Vinnora-Delivery': delivery } : {}) },
       body,
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -81,12 +82,5 @@ export async function fireWebhooks(orgId: string, obj: ObjectDef, event: Webhook
   );
   if (!hooks.length) return;
   const body = JSON.stringify({ event, object: obj.apiName, id, record: payloadValues(obj, values), occurredAt: new Date().toISOString() });
-  const job = async () => {
-    await Promise.all(hooks.map((h) => deliver(h, body)));
-  };
-  try {
-    after(() => job().catch((e) => console.error('[webhooks]', e)));
-  } catch {
-    void job().catch((e) => console.error('[webhooks]', e));
-  }
+  for (const h of hooks) await queueMessage(orgId, { kind: 'webhook', payload: { hook: h.id, body } });
 }

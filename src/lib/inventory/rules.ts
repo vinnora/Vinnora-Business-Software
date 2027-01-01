@@ -94,56 +94,51 @@ export async function inventoryBeforeSave(cu: CU, obj: ObjectDef, id: string | n
 export async function inventoryAfterSave(cu: CU, obj: ObjectDef, id: string, saved: Values, isNew: boolean, before: Values | null) {
   const api = obj.apiName;
   const changed = (k: string) => isNew || !same(saved[k], before?.[k]);
-  try {
-    if (api === 'StockMove') {
-      const { stockMoveAfterSave } = await import('./stock');
-      await stockMoveAfterSave(cu, id, saved, isNew, before);
-    } else if (api === 'SalesOrder') {
-      if (saved.status === 'Confirmed' && (isNew || before?.status === 'Draft')) {
-        const { reserveOnConfirm } = await import('./allocation');
-        await reserveOnConfirm(cu.org.id, { id, data: saved });
-        const { orderToSupply } = await import('./receipts');
-        await orderToSupply(cu, id);
-      }
-    } else if (api === 'PurchaseOrder') {
-      if (changed('status') || changed('blanketOrder')) {
-        const { recountBlanket } = await import('./receipts');
-        await recountBlanket(cu.org.id, saved.blanketOrder);
-        if (before && before.blanketOrder !== saved.blanketOrder) await recountBlanket(cu.org.id, before.blanketOrder);
-      }
-    } else if (api === 'PurchaseOrderLine') {
-      const po = await rawRecord(cu.org.id, 'PurchaseOrder', saved.purchaseOrder);
-      if (isId(po?.data.blanketOrder)) {
-        const { recountBlanket } = await import('./receipts');
-        await recountBlanket(cu.org.id, po!.data.blanketOrder);
-      }
-    } else if (api === 'StockCount') {
-      if (saved.status === 'Done' && before?.status !== 'Done') {
-        const { applyCount } = await import('./operations');
-        await applyCount(cu, id);
-      }
-    } else if (api === 'ReturnOrder') {
-      if (saved.status === 'Received' && before?.status !== 'Received') {
-        const { receiveReturn } = await import('./operations');
-        await receiveReturn(cu, id);
-      }
-    } else if (api === 'LandedCost') {
-      const wasApplied = before?.status === 'Applied';
-      const isApplied = saved.status === 'Applied';
-      if (wasApplied !== isApplied || (isApplied && (changed('amount') || changed('splitBy')))) {
-        const ops = await import('./operations');
-        if (isId(saved.purchaseOrder)) await ops.applyLandedCosts(cu, saved.purchaseOrder);
-        if (before && before.purchaseOrder !== saved.purchaseOrder && isId(before.purchaseOrder)) await ops.applyLandedCosts(cu, before.purchaseOrder);
-      }
-    } else if (api === 'RentalOrder') {
-      const { rentalMoved } = await import('./operations');
-      await rentalMoved(cu, id, saved, before);
-    } else if (api === 'Product' && before && (changed('costingMethod') || (saved.costingMethod === 'Standard Cost' && changed('costPrice')))) {
-      const { revalue } = await import('./stock');
-      await revalue(cu, id);
+  if (api === 'StockMove') {
+    const { stockMoveAfterSave } = await import('./stock');
+    await stockMoveAfterSave(cu, id, saved, isNew, before);
+  } else if (api === 'SalesOrder') {
+    if (saved.status === 'Confirmed' && (isNew || before?.status === 'Draft')) {
+      const { reserveOnConfirm } = await import('./allocation');
+      await reserveOnConfirm(cu.org.id, { id, data: saved });
+      const { orderToSupply } = await import('./receipts');
+      await orderToSupply(cu, id);
     }
-  } catch (e) {
-    console.error('[inventory] after save', api, id, e);
-    if (api === 'StockMove') throw e;
+  } else if (api === 'PurchaseOrder') {
+    if (changed('status') || changed('blanketOrder')) {
+      const { recountBlanket } = await import('./receipts');
+      await recountBlanket(cu.org.id, saved.blanketOrder);
+      if (before && before.blanketOrder !== saved.blanketOrder) await recountBlanket(cu.org.id, before.blanketOrder);
+    }
+  } else if (api === 'PurchaseOrderLine') {
+    const po = await rawRecord(cu.org.id, 'PurchaseOrder', saved.purchaseOrder);
+    if (isId(po?.data.blanketOrder)) {
+      const { recountBlanket } = await import('./receipts');
+      await recountBlanket(cu.org.id, po!.data.blanketOrder);
+    }
+  } else if (api === 'StockCount') {
+    if (saved.status === 'Done' && before?.status !== 'Done') {
+      const { applyCount } = await import('./operations');
+      await applyCount(cu, id);
+    }
+  } else if (api === 'ReturnOrder') {
+    if (saved.status === 'Received' && before?.status !== 'Received') {
+      const { receiveReturn } = await import('./operations');
+      await receiveReturn(cu, id);
+    }
+  } else if (api === 'LandedCost') {
+    const wasApplied = before?.status === 'Applied';
+    const isApplied = saved.status === 'Applied';
+    if (wasApplied !== isApplied || (isApplied && (changed('amount') || changed('splitBy')))) {
+      const ops = await import('./operations');
+      if (isId(saved.purchaseOrder)) await ops.applyLandedCosts(cu, saved.purchaseOrder);
+      if (before && before.purchaseOrder !== saved.purchaseOrder && isId(before.purchaseOrder)) await ops.applyLandedCosts(cu, before.purchaseOrder);
+    }
+  } else if (api === 'RentalOrder') {
+    const { rentalMoved } = await import('./operations');
+    await rentalMoved(cu, id, saved, before);
+  } else if (api === 'Product' && before && (changed('costingMethod') || (saved.costingMethod === 'Standard Cost' && changed('costPrice')))) {
+    const { revalue } = await import('./stock');
+    await revalue(cu, id);
   }
 }

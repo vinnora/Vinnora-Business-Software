@@ -3,6 +3,7 @@
  * exchange rates before the save; after it, journal postings, online payments recorded as payments,
  * bank statement matching, depreciation schedules and subscriptions. Server-only.
  */
+import { attempt } from '@/lib/db';
 import { sql } from 'drizzle-orm';
 import { hasSystemPermission } from '@/lib/auth/current';
 import { calculatedValues, listAllRecords, saveRecord } from '@/lib/data/records';
@@ -401,33 +402,31 @@ async function bankResync(cu: CU, id: string, v: Record<string, unknown>) {
   });
 }
 
+/** What follows in the books. An error here undoes the save; only extras that a person can redo are attempted. */
 export async function financeAfterSave(cu: CU, obj: ObjectDef, id: string, saved: Record<string, unknown>) {
-  try {
-    await postDocument(cu, obj.apiName, id, saved);
-    switch (obj.apiName) {
-      case 'JournalEntry':
-        // Posted by hand: its lines count from now on, and stop counting when it is cancelled.
-        if (!isSample(cu, id) && (saved.status === 'Posted' || saved.status === 'Cancelled')) await setLinesPosted(cu.org.id, id, saved.status === 'Posted');
-        return;
-      case 'OnlinePayment':
-        return await recordOnlinePayment(cu, id, saved);
-      case 'BankStatementLine':
-        await suggestMatch(cu, id, saved);
-        return await reconcileLine(cu, id, saved);
-      case 'Asset':
-        await buildDepreciation(cu, id, saved);
-        return;
-      case 'BankConnection':
-        return await bankResync(cu, id, saved);
-      case 'Deposit':
-        return await depositPayments(cu, id, saved);
-      case 'Invoice':
-        return await mirrorInvoice(cu, id, saved);
-      case 'SalesOrder':
-        return await mirrorSalesOrder(cu, id, saved);
-    }
-  } catch (e) {
-    console.error('[finance] after save', obj.apiName, id, e);
+  await postDocument(cu, obj.apiName, id, saved);
+  switch (obj.apiName) {
+    case 'JournalEntry':
+      // Posted by hand: its lines count from now on, and stop counting when it is cancelled.
+      if (!isSample(cu, id) && (saved.status === 'Posted' || saved.status === 'Cancelled')) await setLinesPosted(cu.org.id, id, saved.status === 'Posted');
+      return;
+    case 'OnlinePayment':
+      // The money has arrived: the gateway's message is kept even when it can't be booked yet.
+      return void (await attempt('[finance] online payment', () => recordOnlinePayment(cu, id, saved)));
+    case 'BankStatementLine':
+      await attempt('[finance] match suggestion', () => suggestMatch(cu, id, saved));
+      return await reconcileLine(cu, id, saved);
+    case 'Asset':
+      await buildDepreciation(cu, id, saved);
+      return;
+    case 'BankConnection':
+      return await bankResync(cu, id, saved);
+    case 'Deposit':
+      return await depositPayments(cu, id, saved);
+    case 'Invoice':
+      return void (await attempt('[finance] intercompany invoice', () => mirrorInvoice(cu, id, saved)));
+    case 'SalesOrder':
+      return void (await attempt('[finance] intercompany order', () => mirrorSalesOrder(cu, id, saved)));
   }
 }
 

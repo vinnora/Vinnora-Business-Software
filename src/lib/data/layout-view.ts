@@ -83,6 +83,14 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
   return isNew ? requiredFirst(obj, sections, toField) : sections;
 }
 
+/** These fields as form inputs, wherever they are on the layout; ones the user can't change are left out. */
+export function fieldsForForm(cu: CU, obj: ObjectDef, names: string[], isNew: boolean): FormField[] {
+  if (!names.length) return [];
+  const sections = formSections(cu, obj, { sections: [{ id: 'extra', label: '', columns: 1, fields: [names] }], relatedLists: [], highlights: [] }, isNew);
+  const found = new Map(sections.flatMap((s) => s.fields.flat()).map((f) => [f.apiName, f]));
+  return names.map((n) => found.get(n)).filter((f): f is FormField => Boolean(f?.editable));
+}
+
 /**
  * New records: every required field in one section at the top, so it can be filled in quickly, in the
  * layout's order. A dropdown a required one depends on comes along (just before it), and a required

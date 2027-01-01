@@ -9,7 +9,7 @@ import { getDb } from '@/lib/db';
 import { records } from '@/lib/db/schema';
 import { saveRecord } from '@/lib/data/records';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
-import { mkt, shortCode } from '@/lib/marketing/common';
+import { shortCode } from '@/lib/marketing/common';
 import { appOrigin, emailUsers, fillVars, rateToken, usersById, type Result, type Values } from './common';
 
 export const OPEN_TICKET = ['New', 'Assigned', 'In Progress', 'Waiting on Customer', 'Escalated'];
@@ -184,19 +184,19 @@ export async function reachOf(orgId: string, t: Values) {
 
 /** Sends one message to a customer by email, SMS or WhatsApp, and notes it on the record. */
 export async function messageCustomer(cu: CU, channel: string, to: { email: string; mobile: string }, subject: string, text: string, logOnRecord?: { object: string; id: string }): Promise<string> {
+  const { sendOrQueue } = await import('@/lib/automation/outbox');
   let outcome: { status: string; message: string };
   if (channel === 'SMS' || channel === 'WhatsApp') {
     if (!to.mobile) return 'no mobile number';
-    if (channel === 'SMS') outcome = await (await import('@/lib/marketing/senders')).sendSms(mkt(cu.org.settings), to.mobile, text);
+    if (channel === 'SMS') outcome = await sendOrQueue(cu.org.id, { kind: 'sms', payload: { to: to.mobile, text } });
     else {
-      const { normalizeMobile, sendWhatsApp } = await import('@/lib/automation/senders');
+      const { normalizeMobile } = await import('@/lib/automation/senders');
       const n = normalizeMobile(to.mobile);
-      outcome = n ? await sendWhatsApp(n, text) : { status: 'failed', message: 'not a mobile number' };
+      outcome = n ? await sendOrQueue(cu.org.id, { kind: 'whatsapp', payload: { to: n, text } }) : { status: 'failed', message: 'not a mobile number' };
     }
   } else {
     if (!to.email) return 'no email address';
-    const { sendEmail } = await import('@/lib/automation/senders');
-    outcome = await sendEmail({ fromName: cu.org.name, to: [to.email], subject, text });
+    outcome = await sendOrQueue(cu.org.id, { kind: 'email', payload: { fromName: cu.org.name, to: [to.email], subject, text } });
   }
   if (logOnRecord) {
     const { logOn } = await import('@/lib/sales/inbound');

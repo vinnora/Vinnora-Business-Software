@@ -4,6 +4,7 @@
  * the workspace's own; recipient filters must be readable; subscribers are tidied; and a new enquiry
  * is tied to the campaign and link it came through. Server-only.
  */
+import { attempt } from '@/lib/db';
 import { randomBytes } from 'node:crypto';
 import type { ObjectDef } from '@/lib/metadata/describe';
 import { AUDIENCE_OBJECTS } from '@/lib/metadata/marketing-objects';
@@ -96,6 +97,6 @@ export async function marketingBeforeSave(cu: CU, obj: ObjectDef, next: Values, 
 export async function marketingAfterSave(cu: CU, obj: ObjectDef, id: string, _saved: Values, isNew: boolean) {
   if (obj.apiName === 'Enquiry' && isNew) {
     const { attributeEnquiry } = await import('./tracking');
-    await attributeEnquiry(cu.org.id, id).catch((e) => console.error('[marketing] attribution', e));
+    await attempt('[marketing] attribution', () => attributeEnquiry(cu.org.id, id));
   }
 }

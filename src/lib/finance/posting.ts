@@ -357,14 +357,9 @@ export async function syncDocument(cu: CU, object: string, id: string, saved: Re
   });
 }
 
-/** Called after a document is saved. Never blocks the save: what fails is picked up by postMissing. */
+/** Called after a document is saved. A document that can't be posted is not saved either. */
 export async function postDocument(cu: CU, object: string, id: string, saved: Record<string, unknown>) {
-  if (!POSTED_DOCS.includes(object)) return;
-  try {
-    await syncDocument(cu, object, id, saved);
-  } catch (e) {
-    console.error('[finance] posting failed', object, id, e);
-  }
+  if (POSTED_DOCS.includes(object)) await syncDocument(cu, object, id, saved);
 }
 
 /** Documents that should be in the ledgers but have no entry there. */

@@ -5,13 +5,13 @@
  */
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
-import { getDb } from '@/lib/db';
+import { getDb, inTransaction, inTransactionNow } from '@/lib/db';
 import { fields as fieldsTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
 import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engine';
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
 import { stateCodeOf, STATES } from '@/lib/india';
-import { fieldAccess, objectAccess, recordAccess } from './access';
+import { AccessError, fieldAccess, objectAccess, recordAccess } from './access';
 import { matchCondition, resolveToken } from './conditions';
 import { decryptValue, maskValue } from './crypto';
 import { findDuplicates, type DuplicateMatchResult } from './duplicates';
@@ -559,7 +559,26 @@ async function runValidationRules(cu: CU, obj: ObjectDef, values: Record<string,
  * Create or update. `input` holds field api names → submitted values; fields the user can't edit
  * and computed fields are ignored.
  */
-export async function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions = {}): Promise<{ id: string; notices: string[] }> {
+export function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions = {}): Promise<{ id: string; notices: string[] }> {
+  return allOrNothing(() => saveLocked(cu, apiName, id, input, opts));
+}
+
+/**
+ * The record, its history, and everything that follows from it in stock, the books and other records:
+ * all saved, or nothing. Messages wait in the outbox until then.
+ */
+async function allOrNothing<T>(fn: () => Promise<T>): Promise<T> {
+  const outermost = !inTransactionNow();
+  try {
+    return await inTransaction(fn);
+  } catch (e) {
+    if (!outermost || e instanceof RecordError || e instanceof AccessError) throw e;
+    console.error('[records] nothing was saved', e);
+    throw new RecordError('Something went wrong, so nothing was saved. Please try again.', 500);
+  }
+}
+
+async function saveLocked(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions): Promise<{ id: string; notices: string[] }> {
   if (apiName !== 'StockMove') return saveNow(cu, apiName, id, input, opts);
   // One movement of a product at a time, from the check that there is enough to the new balance.
   const { rawRecord } = await import('@/lib/finance/system');
@@ -848,7 +867,11 @@ async function childrenOf(cu: CU, apiName: string, id: string): Promise<Doomed[]
  * Move to the recycle bin. Children on a Parent Link go with the parent. Refused, for the record and
  * everything under it alike, when one of them is in the books or is completed stock.
  */
-export async function deleteRecord(cu: CU, apiName: string, id: string) {
+export function deleteRecord(cu: CU, apiName: string, id: string): Promise<void> {
+  return allOrNothing(() => deleteNow(cu, apiName, id));
+}
+
+async function deleteNow(cu: CU, apiName: string, id: string) {
   const { object: obj, record } = await getRecord(cu, apiName, id);
   if (!record.access.delete) throw new RecordError(`You can't delete this ${obj.label.toLowerCase()}`, 403);
   const db = await getDb();

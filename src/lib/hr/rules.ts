@@ -123,8 +123,8 @@ async function bankDetailsChanged(cu: CU, id: string, saved: Values, before: Val
   const hr = people.filter((p) => p.profile === 'HR Manager');
   const to = (hr.length ? hr : people).map((p) => p.email);
   if (!to.length) return;
-  const { sendEmail } = await import('@/lib/automation/senders');
-  await sendEmail({ fromName: cu.org.name, to, subject: `Salary bank details changed: ${who}`, text: `The bank account or IFSC used to pay ${who} was changed.\n\nIf you did not expect this, check the employee record before the next payroll. The audit trail shows when it was changed.` }).catch((e) => console.error('[hr] bank details email', e));
+  const { queueMessage } = await import('@/lib/automation/outbox');
+  await queueMessage(cu.org.id, { kind: 'email', payload: { fromName: cu.org.name, to, subject: `Salary bank details changed: ${who}`, text: `The bank account or IFSC used to pay ${who} was changed.\n\nIf you did not expect this, check the employee record before the next payroll. The audit trail shows when it was changed.` } });
 }
 
 export async function hrAfterSave(cu: CU, obj: ObjectDef, id: string, saved: Values, isNew: boolean, before: Values | null) {
