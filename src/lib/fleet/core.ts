@@ -3,9 +3,11 @@
  * and tyres), handing a car to its next driver, fleet contracts that expire, renewal to-dos, and
  * costs by vehicle and month (logs and contracts). Server-only.
  */
-import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
-import { dateFromToday } from '@/lib/india';
+import { sql } from 'drizzle-orm';
+import { records } from '@/lib/db/schema';
+import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { addDays, eqData } from '@/lib/inventory/stock';
+import { firstTime, tasks } from '@/lib/ops/tasks';
 import { addMonthsTo, hrSave, type Values } from '@/lib/hr/common';
 import { DOC_WARN_DAYS, VEHICLE_DOCUMENTS } from '@/lib/metadata/fleet-objects';
 
@@ -105,37 +107,35 @@ export async function fleetCosts(orgId: string, months = 12) {
 /**
  * The daily fleet run: contracts past their end are expired, and a to-do is raised the warning days
  * before a contract ends, a vehicle document (insurance, FC, permit, road tax, PUC) expires or a
- * driver's or conductor's licence runs out.
+ * driver's or conductor's licence runs out. `since`: the last day this was done, so no warning is missed.
  */
-export async function fleetDaily(cu: CU, day = isoDay()) {
+export async function fleetDaily(cu: CU, day = isoDay(), since = addDays(day, -1)) {
+  const orgId = cu.org.id;
+  const work = tasks('fleet daily', orgId);
   const { saveRecord } = await import('@/lib/data/records');
-  const due = addDays(day, DOC_WARN_DAYS);
-  const todo = (name: string, relatedObject: string, relatedId: string) =>
-    saveRecord(cu, 'FollowUp', null, { name: name.slice(0, 255), type: 'To-do', status: 'Open', priority: 'High', dueDate: day, relatedObject, relatedId }, { quiet: true, skipDuplicateCheck: true });
+  const [after, upTo] = [addDays(since, DOC_WARN_DAYS), addDays(day, DOC_WARN_DAYS)];
+  const due = (date: string) => date > after && date <= upTo;
+  const todo = (name: string, relatedObject: string, relatedId: string, key: string) =>
+    firstTime(orgId, `${relatedId}:${key}`, () => saveRecord(cu, 'FollowUp', null, { name: name.slice(0, 255), type: 'To-do', status: 'Open', priority: 'High', dueDate: day, relatedObject, relatedId }, { quiet: true, skipDuplicateCheck: true }));
   const vehicles = await rawRecords(cu.org.id, 'Vehicle', undefined, 5000);
   const vehicleName = (id: unknown) => vehicles.find((v) => v.id === id)?.name ?? 'a vehicle';
-  for (const c of await rawRecords(cu.org.id, 'FleetContract', undefined, 10000)) {
-    if (c.data.status !== 'Running' || !str(c.data.endDate)) continue;
-    if (str(c.data.endDate) < day) await fleetSave(cu, 'FleetContract', c.id, { status: 'Expired' });
-    else if (str(c.data.endDate) === due) await todo(`${str(c.data.contractType)} ${c.name} for ${vehicleName(c.data.vehicle)} ends on ${str(c.data.endDate)}`, 'FleetContract', c.id);
-  }
-  for (const v of vehicles) {
-    for (const [field, label] of VEHICLE_DOCUMENTS) if (str(v.data[field]) === due) await todo(`${label} of ${v.name} expires on ${due}: renew it`, 'Vehicle', v.id);
-  }
-  for (const e of await rawRecords(cu.org.id, 'Employee', eqData('licenceExpiry', due), 500)) {
-    if (!['Resigned', 'Terminated'].includes(str(e.data.status))) await todo(`Licence of ${e.name} expires on ${due}: renew it`, 'Employee', e.id);
-  }
-}
-
-const ran = new Map<string, string>();
-/** Once a day per workspace, from any app, for workspaces that have vehicles. */
-export async function runFleetDailyIfDue(orgId: string, timeZone: string) {
-  const today = dateFromToday(timeZone);
-  if (ran.get(orgId) === today) return;
-  ran.set(orgId, today);
-  if (!(await rawRecords(orgId, 'Vehicle', undefined, 1)).length) return;
-  const cu = await adminContext(orgId);
-  if (cu) await fleetDaily(cu, today);
+  await work.each('contracts', await rawRecords(orgId, 'FleetContract', undefined, 10000), async (c) => {
+    const end = str(c.data.endDate);
+    if (c.data.status !== 'Running' || !end) return;
+    if (end < day) await fleetSave(cu, 'FleetContract', c.id, { status: 'Expired' });
+    else if (due(end)) await todo(`${str(c.data.contractType)} ${c.name} for ${vehicleName(c.data.vehicle)} ends on ${end}`, 'FleetContract', c.id, `end:${end}`);
+  });
+  await work.each('vehicle documents', vehicles.filter((v) => VEHICLE_DOCUMENTS.some(([f]) => due(str(v.data[f])))), async (v) => {
+    for (const [field, label] of VEHICLE_DOCUMENTS) {
+      const end = str(v.data[field]);
+      if (due(end)) await todo(`${label} of ${v.name} expires on ${end}: renew it`, 'Vehicle', v.id, `${field}:${end}`);
+    }
+  });
+  await work.each('licences', await rawRecords(orgId, 'Employee', sql`${records.data}->>'licenceExpiry' > ${after} and ${records.data}->>'licenceExpiry' <= ${upTo}`, 5000), async (e) => {
+    const end = str(e.data.licenceExpiry);
+    if (!['Resigned', 'Terminated'].includes(str(e.data.status))) await todo(`Licence of ${e.name} expires on ${end}: renew it`, 'Employee', e.id, `licence:${end}`);
+  });
+  work.end();
 }
 
 export const isCar = (v: RawRecord) => ['Car', 'Van / Pickup', ''].includes(str(v.data.vehicleType));

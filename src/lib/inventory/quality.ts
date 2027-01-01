@@ -2,6 +2,7 @@
  * Quality control points: a quality check raised when goods are received, dispatched, produced or
  * returned (every time, or every Nth movement), and every N days by the daily run. Server-only.
  */
+import type { Tasks } from '@/lib/ops/tasks';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { addDays, clean } from './stock';
 
@@ -14,7 +15,7 @@ async function points(orgId: string) {
 const matches = (p: RawRecord, product: RawRecord, vendor: string) =>
   (!isId(p.data.product) || p.data.product === product.id) && (!str(p.data.productCategory) || p.data.productCategory === product.data.category) && (!isId(p.data.vendor) || p.data.vendor === vendor);
 
-async function raise(cu: CU, p: RawRecord, product: RawRecord, from: Record<string, unknown>) {
+async function raise(cu: CU, p: RawRecord, product: RawRecord, from: Record<string, unknown>, day = isoDay()) {
   const { saveRecord } = await import('@/lib/data/records');
   await saveRecord(
     cu,
@@ -23,7 +24,7 @@ async function raise(cu: CU, p: RawRecord, product: RawRecord, from: Record<stri
     clean({
       checkType: p.data.checkType || 'Incoming (Goods Receipt)',
       product: product.id,
-      checkDate: isoDay(),
+      checkDate: day,
       result: 'Pending',
       inspector: p.data.inspector,
       sampleSize: p.data.sampleSize,
@@ -33,7 +34,7 @@ async function raise(cu: CU, p: RawRecord, product: RawRecord, from: Record<stri
     }),
     { quiet: true, skipDuplicateCheck: true },
   );
-  await patchData(cu.org.id, p.id, { movementsSince: 0, lastCheck: isoDay() });
+  await patchData(cu.org.id, p.id, { movementsSince: 0, lastCheck: day });
 }
 
 /** A Done movement: checks due at its control points. */
@@ -64,17 +65,13 @@ export async function qualityOnMove(cu: CU, move: RawRecord, product: RawRecord)
 }
 
 /** Daily: control points checked every N days that are due (only those with a product). */
-export async function periodicChecks(cu: CU, today: string) {
-  let n = 0;
-  for (const p of await points(cu.org.id)) {
-    if (p.data.frequency !== 'Every N Days' || !isId(p.data.product)) continue;
+export async function periodicChecks(work: Tasks, cu: CU, today: string) {
+  await work.each('quality', await points(cu.org.id), async (p) => {
+    if (p.data.frequency !== 'Every N Days' || !isId(p.data.product)) return;
     const every = Math.max(1, Math.round(num(p.data.frequencyN)) || 1);
     const last = str(p.data.lastCheck);
-    if (last && addDays(last, every) > today) continue;
+    if (last && addDays(last, every) > today) return;
     const product = await rawRecord(cu.org.id, 'Product', p.data.product);
-    if (!product) continue;
-    await raise(cu, p, product, {});
-    n++;
-  }
-  return n;
+    if (product) await raise(cu, p, product, {}, today);
+  });
 }

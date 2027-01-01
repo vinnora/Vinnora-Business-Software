@@ -26,7 +26,6 @@ import { dueReminders } from '@/lib/crm/reminders';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { objectAccess } from '@/lib/data/access';
 import { elementVars } from '@/lib/elements';
-import { financeOf } from '@/lib/finance/settings';
 import { CRM_APP } from '@/lib/metadata/standard-objects';
 import { MascotCompanion } from '@/components/mascot/companion';
 import { getApp, listApps, listObjects } from '@/lib/metadata/queries';
@@ -55,30 +54,6 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
   const { app: appName } = await params;
   const cu = await requireUser();
   const app = await getApp(cu.org.id, appName);
-  // Finance's daily jobs (overdue invoices, reminders, subscriptions…) run after the first visit of the day.
-  if (app?.navItems.includes('Invoice') && app.apiName !== CRM_APP) {
-    const last = financeOf(cu.org.settings).lastDailyRun;
-    const { org } = cu;
-    const origin = await siteOrigin();
-    after(async () => {
-      const { runDailyIfDue } = await import('@/lib/finance/daily');
-      await runDailyIfDue(org.id, org.timezone, last, origin).catch((e) => reportError('finance daily', e, '', { org: org.id }));
-    });
-  }
-  // Contract renewals and renewal reminders, once a day from any app.
-  {
-    const { org } = cu;
-    after(async () => {
-      const { runSalesDailyIfDue } = await import('@/lib/sales/renewals');
-      await runSalesDailyIfDue(org.id, org.timezone);
-      const { runInventoryDailyIfDue } = await import('@/lib/inventory/daily');
-      await runInventoryDailyIfDue(org.id, org.timezone).catch((e) => reportError('inventory daily', e, '', { org: org.id }));
-      const { runHrDailyIfDue } = await import('@/lib/hr/daily');
-      await runHrDailyIfDue(org.id, org.timezone).catch((e) => reportError('people daily', e, '', { org: org.id }));
-      const { runFleetDailyIfDue } = await import('@/lib/fleet/core');
-      await runFleetDailyIfDue(org.id, org.timezone).catch((e) => reportError('fleet daily', e, '', { org: org.id }));
-    });
-  }
   // Marketing (queued messages, campaigns, journeys, social streams) and service (SLA breaches,
   // booking and timesheet reminders): at most once a minute.
   {

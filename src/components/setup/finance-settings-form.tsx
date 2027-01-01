@@ -405,7 +405,7 @@ export function FinanceSettingsForm({
         )}
       </div>
       <p className="text-xs text-muted">
-        Daily jobs (overdue invoices, reminders, subscription invoices, depreciation, deferrals, reversing entries) run the first time someone opens Finance each day
+        Daily jobs (overdue invoices, reminders, subscription invoices, depreciation, deferrals, reversing entries) run by themselves every morning, for workspaces with the Finance app
         {lastDailyRun ? `; last run ${lastDailyRun}` : ''}. Payment providers, follow-up levels, taxes and journals are in the{' '}
         <Link href="/app/finance" className="text-el hover:underline">
           Finance app

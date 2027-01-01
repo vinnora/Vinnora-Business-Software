@@ -7,6 +7,8 @@ export async function register() {
     checkEnvironment();
     const { startWatching } = await import('./lib/ops/watch');
     startWatching();
+    const { startScheduler } = await import('./lib/ops/scheduler');
+    startScheduler();
   }
 }
 

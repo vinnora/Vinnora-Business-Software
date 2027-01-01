@@ -6,9 +6,10 @@ import { emailConfigured } from '@/lib/automation/senders';
 import { getDb } from '@/lib/db';
 import { serviceState } from '@/lib/db/schema';
 import { alertsConfigured } from './alert';
+import { dailyProblems, MAX_TRIES } from './daily';
 
 export interface Check {
-  name: 'database' | 'updates' | 'disk' | 'scheduler' | 'backup' | 'email' | 'alerts';
+  name: 'database' | 'updates' | 'disk' | 'scheduler' | 'daily' | 'backup' | 'email' | 'alerts';
   label: string;
   ok: boolean;
   /** What is wrong, or how it stands. No secrets or customer data. */
@@ -80,6 +81,11 @@ async function lastRun(name: 'scheduler' | 'backup', label: string, maxMinutes: 
   return { name, label, ok: !late && !(name === 'backup' && failedSince), note: `Last worked ${ago(row.okAt, now)}${failedSince}` };
 }
 
+async function daily(): Promise<Check> {
+  const bad = await dailyProblems();
+  return { name: 'daily', label: 'Daily jobs', ok: !bad.length, note: bad.length ? `Given up after ${MAX_TRIES} tries: ${bad.map((b) => `${b.job} in ${b.workspaces} workspace${b.workspaces === 1 ? '' : 's'}`).join(', ')}. They start again tomorrow` : 'None given up' };
+}
+
 const soft = (name: Check['name'], label: string, fn: () => Promise<Check>) => fn().catch((): Check => ({ name, label, ok: false, note: 'Could not be checked' }));
 
 export async function checkService(): Promise<Check[]> {
@@ -95,6 +101,7 @@ export async function checkService(): Promise<Check[]> {
     db,
     { ...(await soft('updates', 'Database updates', updates)), critical: true },
     await soft('scheduler', 'Scheduled jobs', () => lastRun('scheduler', 'Scheduled jobs', SCHEDULER_MINUTES)),
+    await soft('daily', 'Daily jobs', daily),
     ...(process.env.BACKUP_CHECK === 'off' ? [] : [await soft('backup', 'Backup', () => lastRun('backup', 'Backup', BACKUP_HOURS * 60))]),
     ...rest,
   ];

@@ -6,6 +6,7 @@
  * landed costs spread over a purchase order's receipts, and rentals going out and coming back.
  * Server-only.
  */
+import type { Tasks } from '@/lib/ops/tasks';
 import { sql } from 'drizzle-orm';
 import { withLock } from '@/lib/db/lock';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
@@ -99,16 +100,13 @@ export async function applyCount(cu: CU, countId: string) {
 }
 
 /** Daily: recurring counts that are due get their next count. */
-export async function recurringCounts(cu: CU, today: string) {
-  let n = 0;
-  for (const c of await rawRecords(cu.org.id, 'StockCount', eqData('status', 'Done'), 2000)) {
+export async function recurringCounts(work: Tasks, cu: CU, today: string) {
+  await work.each('counts', await rawRecords(cu.org.id, 'StockCount', eqData('status', 'Done'), 2000), async (c) => {
     const next = str(c.data.nextCountDate);
-    if (!next || next > today || !RECUR[str(c.data.recurrence)]) continue;
+    if (!next || next > today || !RECUR[str(c.data.recurrence)]) return;
     await save(cu, 'StockCount', null, clean({ warehouse: c.data.warehouse, location: c.data.location, productCategory: c.data.productCategory, countDate: next, countedBy: c.data.countedBy, status: 'Draft', recurrence: c.data.recurrence, notes: `Repeats ${c.name}` }));
     await patchData(cu.org.id, c.id, { nextCountDate: null });
-    n++;
-  }
-  return n;
+  });
 }
 
 /* ------------------------------------------------------------------ */

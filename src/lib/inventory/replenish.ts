@@ -6,6 +6,7 @@
  * min/max from sales history. Server-only.
  */
 import { sql } from 'drizzle-orm';
+import { inTransaction } from '@/lib/db';
 import { records } from '@/lib/db/schema';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { kitOf, unitInfo } from '@/lib/sales/fulfil';
@@ -229,57 +230,62 @@ export async function replenish(cu: CU, o: { ruleIds?: string[]; automaticOnly?:
   if (o.automaticOnly) rules = rules.filter((r) => (str(r.data.trigger) || 'Automatic') === 'Automatic');
   if (!rules.length) return res;
   const { saveRecord } = await import('@/lib/data/records');
-  const buys = new Map<string, { vendor: string; warehouse: string; lines: BuyLine[]; lead: number }>();
+  // All the drafts or none, so a run that is cut off can be made again.
   const pos = new Set<string>();
-  const today = isoDay();
-  for (const rule of rules) {
-    const [row] = await forecast(orgId, { warehouse: str(rule.data.warehouse), product: str(rule.data.product) });
-    if (!row || row.suggest <= 0) continue;
-    const product = row.product;
-    const by = str(rule.data.replenishBy) || 'Buy';
-    if (by === 'Transfer from Warehouse') {
-      if (!isId(rule.data.sourceWarehouse)) {
-        res.skipped.push(`${rule.name}: no warehouse to transfer from`);
-        continue;
+  await inTransaction(async () => {
+    Object.assign(res, { transfers: 0, workOrders: 0, lines: 0, skipped: [] });
+    pos.clear();
+    const buys = new Map<string, { vendor: string; warehouse: string; lines: BuyLine[]; lead: number }>();
+    const today = isoDay();
+    for (const rule of rules) {
+      const [row] = await forecast(orgId, { warehouse: str(rule.data.warehouse), product: str(rule.data.product) });
+      if (!row || row.suggest <= 0) continue;
+      const product = row.product;
+      const by = str(rule.data.replenishBy) || 'Buy';
+      if (by === 'Transfer from Warehouse') {
+        if (!isId(rule.data.sourceWarehouse)) {
+          res.skipped.push(`${rule.name}: no warehouse to transfer from`);
+          continue;
+        }
+        await saveRecord(
+          cu,
+          'StockMove',
+          null,
+          clean({ product: product.id, warehouse: rule.data.sourceWarehouse, toWarehouse: rule.data.warehouse, moveType: 'Transfer Out', quantity: row.suggest, unit: product.data.unit, moveDate: addDays(today, num(rule.data.leadDays)), status: 'Draft', reference: `Reordering rule ${rule.name}` }),
+          { quiet: true, skipDuplicateCheck: true },
+        );
+        res.transfers++;
+      } else if (by === 'Manufacture') {
+        const bom = await manufacturingBom(orgId, product.id);
+        if (!bom) {
+          res.skipped.push(`${rule.name}: ${product.name} has no bill of materials`);
+          continue;
+        }
+        await saveRecord(
+          cu,
+          'WorkOrder',
+          null,
+          clean({ product: product.id, bom: bom.id, quantity: row.suggest, warehouse: rule.data.warehouse, status: 'Draft', plannedStart: today, plannedEnd: addDays(today, num(rule.data.leadDays) || num(product.data.leadTimeDays)), origin: `Reordering rule ${rule.name}` }),
+          { quiet: true, skipDuplicateCheck: true },
+        );
+        res.workOrders++;
+      } else {
+        const v = await vendorFor(orgId, product, row.suggest, rule.data.vendor);
+        if (!v) {
+          res.skipped.push(`${rule.name}: no vendor for ${product.name} (set the product's main vendor or a vendor price)`);
+          continue;
+        }
+        const k = `${v.vendor}|${rule.data.warehouse}`;
+        const g = buys.get(k) ?? { vendor: v.vendor, warehouse: str(rule.data.warehouse), lines: [], lead: 0 };
+        g.lines.push({ product, qty: row.suggest });
+        g.lead = Math.max(g.lead, num(rule.data.leadDays) || v.leadDays);
+        buys.set(k, g);
       }
-      await saveRecord(
-        cu,
-        'StockMove',
-        null,
-        clean({ product: product.id, warehouse: rule.data.sourceWarehouse, toWarehouse: rule.data.warehouse, moveType: 'Transfer Out', quantity: row.suggest, unit: product.data.unit, moveDate: addDays(today, num(rule.data.leadDays)), status: 'Draft', reference: `Reordering rule ${rule.name}` }),
-        { quiet: true, skipDuplicateCheck: true },
-      );
-      res.transfers++;
-    } else if (by === 'Manufacture') {
-      const bom = await manufacturingBom(orgId, product.id);
-      if (!bom) {
-        res.skipped.push(`${rule.name}: ${product.name} has no bill of materials`);
-        continue;
-      }
-      await saveRecord(
-        cu,
-        'WorkOrder',
-        null,
-        clean({ product: product.id, bom: bom.id, quantity: row.suggest, warehouse: rule.data.warehouse, status: 'Draft', plannedStart: today, plannedEnd: addDays(today, num(rule.data.leadDays) || num(product.data.leadTimeDays)), origin: `Reordering rule ${rule.name}` }),
-        { quiet: true, skipDuplicateCheck: true },
-      );
-      res.workOrders++;
-    } else {
-      const v = await vendorFor(orgId, product, row.suggest, rule.data.vendor);
-      if (!v) {
-        res.skipped.push(`${rule.name}: no vendor for ${product.name} (set the product's main vendor or a vendor price)`);
-        continue;
-      }
-      const k = `${v.vendor}|${rule.data.warehouse}`;
-      const g = buys.get(k) ?? { vendor: v.vendor, warehouse: str(rule.data.warehouse), lines: [], lead: 0 };
-      g.lines.push({ product, qty: row.suggest });
-      g.lead = Math.max(g.lead, num(rule.data.leadDays) || v.leadDays);
-      buys.set(k, g);
+      res.lines++;
+      await patchData(orgId, rule.id, { lastTriggered: today });
     }
-    res.lines++;
-    await patchData(orgId, rule.id, { lastTriggered: today });
-  }
-  for (const g of buys.values()) pos.add(await draftPurchase(cu, g.vendor, g.lines, { warehouse: g.warehouse, origin: 'Reordering rule', leadDays: g.lead }));
+    for (const g of buys.values()) pos.add(await draftPurchase(cu, g.vendor, g.lines, { warehouse: g.warehouse, origin: 'Reordering rule', leadDays: g.lead }));
+  });
   res.purchaseOrders = pos.size;
   if (pos.size) res.rfqsSent = await (await import('@/lib/purchase/purchase')).autoSendRfqs(cu, [...pos]);
   return res;

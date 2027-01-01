@@ -1,29 +1,27 @@
 /**
- * The daily inventory run, once a day per workspace from any app: automatic reordering rules,
+ * The daily inventory run (src/lib/ops/daily.ts): automatic reordering rules,
  * reservations before delivery dates, expiry alerts on lots, recurring stock counts and quality
  * checks due every few days. Server-only.
  */
-import { adminContext, isId, isoDay, patchData, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
-import { dateFromToday, formatDateIN } from '@/lib/india';
-import { reportError } from '@/lib/ops/report';
+import { isId, isoDay, patchData, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
+import { formatDateIN } from '@/lib/india';
+import { tasks, type Tasks } from '@/lib/ops/tasks';
 import { reserveByDate } from './allocation';
 import { recurringCounts } from './operations';
 import { periodicChecks } from './quality';
 import { replenish } from './replenish';
 import { quants } from './stock';
 
-const ran = new Map<string, string>();
-
 /** Lots reaching their alert date that still have stock: a to-do for the warehouse manager, once. */
-export async function expiryAlerts(cu: CU, today: string) {
+async function expiryAlerts(work: Tasks, cu: CU, today: string) {
   const orgId = cu.org.id;
-  let n = 0;
-  for (const lot of await rawRecords(orgId, 'StockLot', undefined, 20000)) {
-    if (lot.data.alertSent === true) continue;
+  const lots = (await rawRecords(orgId, 'StockLot', undefined, 20000)).filter((l) => l.data.alertSent !== true);
+  await work.each('expiry', lots, async (lot) => {
+    if (lot.data.alertSent === true) return;
     const alert = str(lot.data.alertDate) || str(lot.data.removalDate) || str(lot.data.expiryDate);
-    if (!alert || alert > today) continue;
+    if (!alert || alert > today) return;
     const stock = (await quants(orgId, { lot: lot.id })).filter((q) => q.qty > 0);
-    if (!stock.length) continue;
+    if (!stock.length) return;
     const wh = await rawRecord(orgId, 'Warehouse', stock[0].warehouse);
     const product = await rawRecord(orgId, 'Product', lot.data.product);
     const units = stock.reduce((s, q) => s + q.qty, 0);
@@ -45,37 +43,18 @@ export async function expiryAlerts(cu: CU, today: string) {
       { quiet: true, skipDuplicateCheck: true },
     );
     await patchData(orgId, lot.id, { alertSent: true });
-    n++;
-  }
-  return n;
+  });
 }
 
 export async function inventoryDaily(cu: CU, today = isoDay()) {
   const s = cu.org.settings?.inventory;
-  const step = async (name: string, fn: () => Promise<unknown>) => {
-    try {
-      await fn();
-    } catch (e) {
-      reportError('inventory daily', e, name);
-    }
-  };
-  if (s?.autoReplenish !== false) await step('replenish', () => replenish(cu, { automaticOnly: true }));
-  await step('reservations', () => reserveByDate(cu, today));
-  await step('expiry', () => expiryAlerts(cu, today));
-  await step('counts', () => recurringCounts(cu, today));
-  await step('quality', () => periodicChecks(cu, today));
-  await step('manufacturing', async () => (await import('@/lib/manufacturing/daily')).manufacturingDaily(cu, today));
-  await step('vendor scores', async () => (await import('@/lib/purchase/purchase')).scoreVendors(cu.org.id));
-}
-
-/** Runs the daily inventory work if it has not run today in this server. */
-export async function runInventoryDailyIfDue(orgId: string, timeZone: string) {
-  const today = dateFromToday(timeZone);
-  if (ran.get(orgId) === today) return;
-  ran.set(orgId, today);
-  // Only workspaces that keep stock.
-  if (!(await rawRecords(orgId, 'Warehouse', undefined, 1)).length) return;
-  const cu = await adminContext(orgId);
-  if (!cu) return;
-  await inventoryDaily(cu, today);
+  const work = tasks('inventory daily', cu.org.id);
+  if (s?.autoReplenish !== false) await work.step('replenish', () => replenish(cu, { automaticOnly: true }));
+  await work.step('reservations', () => reserveByDate(cu, today));
+  await work.step('expiry', () => expiryAlerts(work, cu, today));
+  await work.step('counts', () => recurringCounts(work, cu, today));
+  await work.step('quality', () => periodicChecks(work, cu, today));
+  await work.step('manufacturing', async () => (await import('@/lib/manufacturing/daily')).manufacturingDaily(work, cu, today));
+  await work.step('vendor scores', async () => (await import('@/lib/purchase/purchase')).scoreVendors(cu.org.id));
+  work.end();
 }

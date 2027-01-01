@@ -1,14 +1,14 @@
 /**
- * Contract renewals, once a day: subscriptions set to renew automatically move their end date on by
+ * Contract renewals, once a day (src/lib/ops/daily.ts): subscriptions set to renew automatically move their end date on by
  * the renewal term, and the owner of a subscription or agreement nearing its end gets a to-do (once
  * per end date). Server-only.
  */
 import { sql } from 'drizzle-orm';
 import { records } from '@/lib/db/schema';
 import { addMonths } from '@/lib/finance/hooks';
-import { adminContext, isId, num, patchData, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
-import { dateFromToday, formatDateIN } from '@/lib/india';
-import { reportError } from '@/lib/ops/report';
+import { isId, num, patchData, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { formatDateIN } from '@/lib/india';
+import { tasks } from '@/lib/ops/tasks';
 
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 
@@ -34,35 +34,26 @@ export async function renewSubscription(cu: CU, s: RawRecord, upTo: string): Pro
 /** Renewals and renewal reminders for subscriptions and agreements. */
 export async function renewals(cu: CU, today: string) {
   const orgId = cu.org.id;
+  const work = tasks('sales daily', orgId);
   const subs = await rawRecords(orgId, 'Subscription', sql`${records.data}->>'status' = 'Active' and coalesce(${records.data}->>'endDate', '') <> ''`, 5000);
-  for (const s of subs) {
+  await work.each('subscriptions', subs, async (s) => {
+    if (s.data.status !== 'Active') return;
     const end = await renewSubscription(cu, s, today);
     const before = str(s.data.renewalReminderDays) === '' ? 30 : num(s.data.renewalReminderDays);
-    if (!end || before <= 0 || end < today || days(today, end) > before || s.data.renewalRemindedFor === end) continue;
+    if (!end || before <= 0 || end < today || days(today, end) > before || s.data.renewalRemindedFor === end) return;
     const what = s.data.autoRenew === true ? `renews automatically on ${formatDateIN(end)}: check the plan and options with the customer` : `ends on ${formatDateIN(end)}: offer the renewal`;
     await todo(cu, 'Subscription', s.id, s.data.ownerId, `Renewal: ${s.name} ${what}`, 'Open', today);
     await patchData(orgId, s.id, { renewalRemindedFor: end });
-  }
+  });
   const agreements = await rawRecords(orgId, 'Agreement', sql`${records.data}->>'status' = 'Active'`, 5000);
-  for (const a of agreements) {
+  await work.each('agreements', agreements, async (a) => {
+    if (a.data.status !== 'Active') return;
     const before = num(a.data.renewalReminderDays);
-    if (before <= 0 || !str(a.data.startDate) || num(a.data.termMonths) <= 0) continue;
+    if (before <= 0 || !str(a.data.startDate) || num(a.data.termMonths) <= 0) return;
     const end = addMonths(str(a.data.startDate), Math.round(num(a.data.termMonths)));
-    if (end < today || days(today, end) > before || a.data.renewalRemindedFor === end) continue;
+    if (end < today || days(today, end) > before || a.data.renewalRemindedFor === end) return;
     await todo(cu, 'Agreement', a.id, a.data.ownerId, `Renewal: agreement ${a.name} ends on ${formatDateIN(end)}`, 'Open', today);
     await patchData(orgId, a.id, { renewalRemindedFor: end });
-  }
-}
-
-const g = globalThis as unknown as { __vinnoraSalesRuns?: Map<string, string> };
-const ran = (g.__vinnoraSalesRuns ??= new Map());
-
-/** Runs the day's sales jobs once a day per workspace. Safe to call on every page view. */
-export async function runSalesDailyIfDue(orgId: string, timeZone: string) {
-  const today = dateFromToday(timeZone);
-  if (ran.get(orgId) === today) return;
-  ran.set(orgId, today);
-  const cu = await adminContext(orgId);
-  if (!cu) return;
-  await renewals(cu, today).catch((e) => reportError('sales daily', e, 'renewals'));
+  });
+  work.end();
 }

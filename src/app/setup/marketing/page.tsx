@@ -74,7 +74,7 @@ async function Marketing() {
           Email delivery reports (Resend webhook, events delivered, bounced, complained): <code className="break-all">{origin}/api/m/resend</code>. Set RESEND_WEBHOOK_SECRET on the server to the webhook’s signing secret.
         </p>
         <p>
-          Sending without anyone in the app: call <code className="break-all">{origin}/api/cron/marketing</code> every few minutes with the header Authorization: Bearer CRON_SECRET.
+          Scheduled messages go out by themselves every few minutes, whether or not anyone has the app open.
         </p>
         <p className="text-xs text-muted">Replies to campaign emails are counted when the inbound mail address (Settings → Sales) receives them.</p>
       </section>

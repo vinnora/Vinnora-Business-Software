@@ -1343,6 +1343,25 @@ export const serviceState = pgTable('service_state', {
   error: text('error'),
 });
 
+/** The daily jobs (src/lib/ops/daily.ts), one row per workspace, job and day of its calendar. Kept for 90 days. */
+export const jobRuns = pgTable(
+  'job_runs',
+  {
+    orgId: orgId(),
+    job: text('job').notNull(),
+    day: text('day').notNull(),
+    status: text('status').$type<'running' | 'done' | 'failed'>().notNull(),
+    attempts: integer('attempts').notNull().default(1),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    /** Renewed every minute while it runs; an old one means its server is gone. */
+    beatAt: timestamp('beat_at', { withTimezone: true }).notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    nextAt: timestamp('next_at', { withTimezone: true }),
+    error: text('error'),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.job, t.day] }), index('job_runs_day').on(t.day)],
+);
+
 /** Addresses the server no longer emails (src/lib/automation/blocked.ts). */
 export const emailBlocks = pgTable('email_blocks', {
   email: text('email').primaryKey(),
