@@ -19,6 +19,7 @@ import { openInboundToken } from '@/lib/finance/capture/inbound';
 import { readInboundEmail, senderAddress } from '@/lib/finance/capture/inbound-email';
 import { adminContext, rawRecords, str } from '@/lib/finance/system';
 import { attachFiles, findPerson, logOn, logTarget, receiveLead } from '@/lib/sales/inbound';
+import { reportError } from '@/lib/ops/report';
 
 /** Objects a mail can be filed on by the number in its subject. */
 const NUMBERED = ['Quotation', 'SalesOrder', 'Invoice', 'Deal', 'Ticket'];
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest, ctx: RouteContext<'/api/inbound/mai
   const subject = mail.subject.trim() || '(no subject)';
 
   // A reply to a marketing email counts as replied (journeys branch on it, A/B tests can pick on it).
-  if (from.includes('@')) await (await import('@/lib/marketing/tracking')).markReplied(orgId, from).catch((e) => console.error('[marketing reply]', e));
+  if (from.includes('@')) await (await import('@/lib/marketing/tracking')).markReplied(orgId, from).catch((e) => reportError('marketing reply', e));
   try {
     // 1. A document number in the subject.
     const numbers = [...new Set(subject.match(/\b[A-Z]{2,6}-\d{3,}\b/g) ?? [])];

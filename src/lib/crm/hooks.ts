@@ -4,7 +4,7 @@
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
-import { getDb } from '@/lib/db';
+import { attempt, getDb } from '@/lib/db';
 import { objects, orgs, records, users, type OrgSettings } from '@/lib/db/schema';
 import { STATES } from '@/lib/india';
 import type { ObjectDef } from '@/lib/metadata/describe';
@@ -76,6 +76,7 @@ const FINANCE_RULES = new Set([
   'BankConnection',
   'Subscription',
   'InvoiceLine',
+  'JournalLine',
   'ExpenseClaim',
   'Deposit',
 ]);
@@ -187,7 +188,8 @@ export async function afterSave(cu: CU, obj: ObjectDef, id: string, saved: Recor
   if (before && !quiet) await sales.notifyFollowers(cu, obj, id, saved, before);
   // A person correcting a bill read from a document teaches the vendor's bill template.
   if (obj.apiName === 'VendorBill' && !isNew && !quiet && typeof saved.sourceDocument === 'string') {
-    await (await import('@/lib/finance/capture/template')).learnFromBill(cu, id, saved).catch((e) => console.error('[bill capture] learning', e));
+    const { learnFromBill } = await import('@/lib/finance/capture/template');
+    await attempt('[bill capture] learning', () => learnFromBill(cu, id, saved));
   }
   if (!quiet) await fireWebhooks(cu.org.id, obj, isNew ? 'created' : 'updated', id, { id, ...saved });
 }

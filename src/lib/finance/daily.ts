@@ -1,6 +1,5 @@
 /**
- * Finance work done once a day per workspace, the first time anyone opens the Finance app that day
- * (there is no separate scheduler): overdue invoices, payment reminders, invoices from subscriptions,
+ * Finance work done once a day per workspace (src/lib/ops/daily.ts): overdue invoices, payment reminders, invoices from subscriptions,
  * currency rates, depreciation, deferred revenue and expenses, and reversing entries. Runs as the
  * workspace administrator. Server-only.
  */
@@ -8,25 +7,24 @@ import { sql } from "drizzle-orm";
 import { sendEmail, sendWhatsApp } from "@/lib/automation/senders";
 import { listAllRecords, saveRecord } from "@/lib/data/records";
 import { records } from "@/lib/db/schema";
-import { dateFromToday, formatDateIN, formatINR } from "@/lib/india";
+import { formatDateIN, formatINR } from "@/lib/india";
 import { sharePath } from "@/lib/crm/share-link";
 import { ACCOUNT } from "./chart";
 import { serviceProduct } from "./draft-invoice";
 import { addMonths } from "./hooks";
-import { post } from "./posting";
+import { missingEntries, post, postMissing } from "./posting";
 import { financeOf } from "./settings";
 import {
-  adminContext,
   isId,
   num,
   patchData,
-  patchFinance,
   rawRecord,
   rawRecords,
   round2,
   str,
   type CU,
 } from "./system";
+import { tasks, withRecord, type Tasks } from '@/lib/ops/tasks';
 
 export interface DailyReport {
   overdue: number;
@@ -36,28 +34,13 @@ export interface DailyReport {
   depreciation: number;
   deferrals: number;
   reversals: number;
+  /** Documents that had missed their journal entry and were posted. */
+  posted: number;
+  /** Documents still without one. */
+  notPosted: number;
   errors: string[];
-}
-
-const g = globalThis as unknown as {
-  __vinnoraFinanceRuns?: Map<string, string>;
-};
-const running = (g.__vinnoraFinanceRuns ??= new Map());
-
-/** Runs the day's jobs unless they already ran today. Safe to call on every page view. */
-export async function runDailyIfDue(
-  orgId: string,
-  timeZone: string,
-  settingsLastRun: string | undefined,
-  origin: string,
-) {
-  const today = dateFromToday(timeZone);
-  if (settingsLastRun === today || running.get(orgId) === today) return null;
-  running.set(orgId, today);
-  await patchFinance(orgId, { lastDailyRun: today });
-  const cu = await adminContext(orgId);
-  if (!cu) return null;
-  return runDaily(cu, today, origin);
+  /** What has to be tried again, if anything. */
+  unfinished?: string;
 }
 
 /** A readable reason, with field messages when a save was refused. */
@@ -68,23 +51,12 @@ const reason = (e: unknown) => {
   return e instanceof Error ? e.message : String(e);
 };
 
-const step = async (
-  report: DailyReport,
-  name: string,
-  fn: () => Promise<void>,
-) => {
-  try {
-    await fn();
-  } catch (e) {
-    report.errors.push(`${name}: ${reason(e)}`);
-    console.error("[finance daily]", name, e);
-  }
-};
-
 export async function runDaily(
   cu: CU,
   today: string,
   origin = process.env.APP_URL || "",
+  /** Started by a person from Settings, not by the calendar. */
+  manual = false,
 ): Promise<DailyReport> {
   const report: DailyReport = {
     overdue: 0,
@@ -94,22 +66,30 @@ export async function runDaily(
     depreciation: 0,
     deferrals: 0,
     reversals: 0,
+    posted: 0,
+    notPosted: 0,
     errors: [],
   };
   const fin = financeOf(cu.org.settings);
-  await step(report, "Subscriptions", () => subscriptions(cu, today, report));
-  await step(report, "Overdue invoices", () =>
-    overdue(cu, today, report, fin.reminders.enabled, origin),
+  const work = tasks('finance daily', cu.org.id, (name, e) => report.errors.push(`${name}: ${reason(e)}`));
+  await work.step("Subscriptions", () => subscriptions(work, cu, today, report));
+  await work.step("Overdue invoices", () =>
+    overdue(work, cu, today, report, fin.reminders.enabled, origin),
   );
   if (fin.autoRates)
-    await step(
-      report,
+    await work.step(
       "Currency rates",
       async () => void (report.rates = await refreshRates(cu.org.id, today, fin.rateFrequency)),
     );
-  await step(report, "Depreciation", () => depreciation(cu, today, report));
-  await step(report, "Deferrals", () => deferrals(cu, today, report));
-  await step(report, "Reversing entries", () => reversals(cu, today, report));
+  await work.step("Depreciation", () => depreciation(cu, today, report));
+  await work.step("Deferrals", () => deferrals(work, cu, today, report));
+  await work.step("Reversing entries", () => reversals(work, cu, today, report));
+  await work.step("Ledger", () => missing(cu, manual, report));
+  try {
+    work.end();
+  } catch (e) {
+    report.unfinished = (e as Error).message;
+  }
   return report;
 }
 
@@ -122,18 +102,21 @@ const PERIOD_MONTHS: Record<string, number> = {
   Yearly: 12,
 };
 
-async function subscriptions(cu: CU, today: string, report: DailyReport) {
+async function subscriptions(work: Tasks, cu: CU, today: string, report: DailyReport) {
   const subs = await rawRecords(
     cu.org.id,
     "Subscription",
     sql`${records.data}->>'status' = 'Active' and ${records.data}->>'nextInvoiceDate' <= ${today}`,
   );
-  for (const s of subs) {
+  // An invoice and the date of the next one are saved together: never billed twice, never skipped.
+  await work.each("Subscriptions", subs, async (s) => {
     const v = s.data;
     let next = str(v.nextInvoiceDate);
+    if (v.status !== "Active" || !next || next > today) return;
+    let made = 0;
     const months = PERIOD_MONTHS[str(v.billingPeriod)] ?? 1;
     const customer = await rawRecord(cu.org.id, "Customer", v.customer);
-    if (!customer) continue;
+    if (!customer) return;
     const options = await rawRecords(
       cu.org.id,
       "SubscriptionOption",
@@ -190,14 +173,15 @@ async function subscriptions(cu: CU, today: string, report: DailyReport) {
       }
       if (v.autoIssue === true)
         await saveRecord(cu, "Invoice", id, { status: "Issued" });
-      report.subscriptionInvoices++;
+      made++;
       next = addMonths(next, months);
     }
     await patchData(cu.org.id, s.id, {
       nextInvoiceDate: next,
       ...(str(v.endDate) && next > str(v.endDate) ? { status: "Expired" } : {}),
     });
-  }
+    report.subscriptionInvoices += made;
+  });
 }
 
 /* Overdue invoices and reminders ------------------------------------- */
@@ -206,6 +190,7 @@ const fill = (t: string, m: Record<string, string>) =>
   t.replace(/\{(\w+)\}/g, (all, k) => m[k] ?? all);
 
 async function overdue(
+  work: Tasks,
   cu: CU,
   today: string,
   report: DailyReport,
@@ -229,24 +214,24 @@ async function overdue(
         )
       ).sort((a, b) => num(a.data.daysOverdue) - num(b.data.daysOverdue))
     : [];
-  for (const inv of open.records) {
+  const one = async (inv: (typeof open.records)[number]) => {
     const v = inv.values;
     const balance = num(v.balanceDue);
-    if (balance <= 0.5) continue;
+    if (balance <= 0.5) return;
     if (v.status !== "Overdue") {
       await patchData(cu.org.id, inv.id, { status: "Overdue" });
       report.overdue++;
     }
-    if (!levels.length || v.noReminders === true) continue;
+    if (!levels.length || v.noReminders === true) return;
     const days = Math.floor(
       (Date.parse(today) - Date.parse(str(v.dueDate))) / 86400000,
     );
     const current = levels.findIndex((l) => l.id === v.dunningLevel);
     const due = levels.filter((l) => num(l.data.daysOverdue) <= days);
     const level = due[due.length - 1];
-    if (!level || levels.indexOf(level) <= current) continue;
+    if (!level || levels.indexOf(level) <= current) return;
     const customer = await rawRecord(cu.org.id, "Customer", v.customer);
-    if (!customer || customer.data.noReminders === true) continue;
+    if (!customer || customer.data.noReminders === true) return;
     const merge = {
       customer: customer.name,
       invoice: str(inv.values.name),
@@ -261,6 +246,13 @@ async function overdue(
       merge,
     );
     const channels = str(level.data.channels || "Email");
+    // Noted before it is sent: a reminder that is lost is better than a customer chased twice.
+    let claimed = false;
+    await withRecord(cu.org.id, inv.id, async (now) => {
+      claimed = str(now.data.dunningLevel) === str(v.dunningLevel) && !['Paid', 'Cancelled'].includes(str(now.data.status));
+      if (claimed) await patchData(cu.org.id, inv.id, { dunningLevel: level.id, lastReminder: today });
+    });
+    if (!claimed) return;
     let sent = false;
     if (channels.includes("Email") && str(customer.data.email)) {
       const r = await sendEmail({
@@ -276,12 +268,9 @@ async function overdue(
       const r = await sendWhatsApp(str(customer.data.phone), text);
       sent ||= r.status === "done";
     }
-    await patchData(cu.org.id, inv.id, {
-      dunningLevel: level.id,
-      lastReminder: today,
-    });
     if (sent) report.reminders++;
-  }
+  };
+  for (const inv of open.records) await work.step("Overdue invoices", () => one(inv));
 }
 
 /* Currency rates ------------------------------------------------------ */
@@ -339,6 +328,26 @@ export async function refreshRates(
   return n;
 }
 
+/* Documents that missed their entry --------------------------------------- */
+
+async function missing(cu: CU, manual: boolean, report: DailyReport) {
+  // Opening balances may already include old documents: posting those is a person's decision.
+  const opening = await rawRecords(
+    cu.org.id,
+    "LedgerAccount",
+    sql`coalesce(${records.data}->>'openingBalance', '0') not in ('0', '')`,
+    1,
+  );
+  if (opening.length && !manual) {
+    report.notPosted = (await missingEntries(cu)).length;
+    return;
+  }
+  const r = await postMissing(cu);
+  report.posted = r.posted;
+  report.notPosted = r.failed.length;
+  report.errors.push(...r.failed.slice(0, 5).map((m) => `Not posted: ${m}`));
+}
+
 /* Depreciation --------------------------------------------------------- */
 
 async function depreciation(cu: CU, today: string, report: DailyReport) {
@@ -393,20 +402,21 @@ const monthsBetween = (from: string, to: string) => {
   return (y2 - y1) * 12 + (m2 - m1) + 1;
 };
 
-async function deferrals(cu: CU, today: string, report: DailyReport) {
+async function deferrals(work: Tasks, cu: CU, today: string, report: DailyReport) {
   const list = await rawRecords(
     cu.org.id,
     "DeferralSchedule",
     sql`${records.data}->>'status' = 'Running'`,
   );
-  for (const d of list) {
+  await work.each("Deferrals", list, async (d) => {
+    if (d.data.status !== "Running") return;
     const months = Math.max(1, Math.round(num(d.data.months)));
     const done = Math.round(num(d.data.monthsRecognised));
     const due = Math.min(
       months,
       Math.max(0, monthsBetween(str(d.data.startDate), today)),
     );
-    if (due <= done) continue;
+    if (due <= done) return;
     const total = num(d.data.totalAmount);
     const amount = round2((total * due) / months - (total * done) / months);
     const revenue = d.data.deferralType === "Deferred Revenue";
@@ -443,18 +453,19 @@ async function deferrals(cu: CU, today: string, report: DailyReport) {
       ...(due >= months ? { status: "Done" } : {}),
     });
     report.deferrals++;
-  }
+  });
 }
 
 /* Reversing (cut-off) entries ------------------------------------------- */
 
-async function reversals(cu: CU, today: string, report: DailyReport) {
+async function reversals(work: Tasks, cu: CU, today: string, report: DailyReport) {
   const list = await rawRecords(
     cu.org.id,
     "JournalEntry",
     sql`${records.data}->>'status' = 'Posted' and ${records.data}->>'autoReverse' = 'true' and ${records.data}->>'reverseOn' <= ${today}`,
   );
-  for (const e of list) {
+  await work.each("Reversing entries", list, async (e) => {
+    if (str(e.data.autoReverse) !== "true") return;
     const lines = await rawRecords(
       cu.org.id,
       "JournalLine",
@@ -465,7 +476,7 @@ async function reversals(cu: CU, today: string, report: DailyReport) {
       const acc = await rawRecord(cu.org.id, "LedgerAccount", l.data.account);
       if (acc) codes.set(l.id, str(acc.data.code));
     }
-    if (!lines.length || lines.some((l) => !codes.get(l.id))) continue;
+    if (!lines.length || lines.some((l) => !codes.get(l.id))) return;
     await post(cu, {
       source: `Reversal:${e.id}`,
       entryDate: str(e.data.reverseOn),
@@ -483,5 +494,5 @@ async function reversals(cu: CU, today: string, report: DailyReport) {
     });
     await patchData(cu.org.id, e.id, { autoReverse: false });
     report.reversals++;
-  }
+  });
 }

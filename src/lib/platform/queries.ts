@@ -1,8 +1,8 @@
 /** Data for the subscriber console: every live workspace with its plan, people and usage. Server-only. */
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { selectionOf } from '@/lib/billing';
 import { getDb } from '@/lib/db';
-import { objects, orgs, profiles, records, users, type Subscription } from '@/lib/db/schema';
+import { objects, orgs, profiles, records, users, userTwoStep, type Subscription } from '@/lib/db/schema';
 import { CONTACT_OBJECTS } from '@/lib/plan-limits';
 import { planOf, quote, subscribedApps } from '@/lib/pricing';
 import { isPaying, subscriberStatus } from './status';
@@ -65,8 +65,9 @@ export async function getSubscriber(id: string) {
   if (!org) return null;
   const [people, sandboxRows, [all], [contacts]] = await Promise.all([
     db
-      .select({ id: users.id, name: users.name, email: users.email, title: users.title, phone: users.phone, isActive: users.isActive, lastLoginAt: users.lastLoginAt, createdAt: users.createdAt, profile: profiles.name })
+      .select({ id: users.id, name: users.name, email: users.email, title: users.title, phone: users.phone, isActive: users.isActive, lastLoginAt: users.lastLoginAt, createdAt: users.createdAt, profile: profiles.name, twoStep: isNotNull(userTwoStep.userId).mapWith(Boolean) })
       .from(users)
+      .leftJoin(userTwoStep, eq(userTwoStep.userId, users.id))
       .leftJoin(profiles, eq(profiles.id, users.profileId))
       .where(eq(users.orgId, id))
       .orderBy(asc(users.name)),

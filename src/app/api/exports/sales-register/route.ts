@@ -43,7 +43,8 @@ export async function GET(req: NextRequest) {
         gstin: str(v.customerGstin),
         pos: str(v.placeOfSupply),
         code: stateCodeOf(str(v.placeOfSupply)) ?? '',
-        nums: [num(v.subtotal), num(v.cgst), num(v.sgst), num(v.igst), num(v.shippingCharges), num(v.grandTotal)],
+        // Under reverse charge the customer pays the tax, so none was charged here.
+        nums: [num(v.subtotal), ...(v.reverseCharge === true && v.taxInTotal !== true ? [0, 0, 0] : [num(v.cgst), num(v.sgst), num(v.igst)]), num(v.shippingCharges), num(v.grandTotal)],
       };
     });
   const totals = rows.reduce((t, r) => t.map((x, i) => Math.round((x + r.nums[i]) * 100) / 100), [0, 0, 0, 0, 0, 0]);

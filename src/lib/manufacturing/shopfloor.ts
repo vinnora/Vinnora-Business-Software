@@ -8,7 +8,8 @@
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { eqData, round3 } from '@/lib/inventory/stock';
 import { LOG_TYPES } from '@/lib/metadata/manufacturing-objects';
-import { engineSave, operations, produce } from './engine';
+import { withLock } from '@/lib/db/lock';
+import { componentsShort, engineSave, operations, produce } from './engine';
 import { pointFields, teamFor } from './quality';
 
 type Result = { ok: true; message: string } | { ok: false; error: string };
@@ -169,6 +170,11 @@ export async function pauseOperation(cu: CU, opId: string, reason = ''): Promise
  * on the last operation the good quantity is produced (components consumed, finished goods in).
  */
 export async function recordQuantity(cu: CU, opId: string, qty: number, rejected = 0, lots: Record<string, string> = {}): Promise<Result> {
+  // One at a time: two operators each add to what the other recorded.
+  return withLock(`operation:${cu.org.id}:${opId}`, () => recordNow(cu, opId, qty, rejected, lots));
+}
+
+async function recordNow(cu: CU, opId: string, qty: number, rejected: number, lots: Record<string, string>): Promise<Result> {
   const orgId = cu.org.id;
   const op = await rawRecord(orgId, 'MfgOperation', opId);
   if (!op) return { ok: false, error: 'Operation not found' };
@@ -177,6 +183,14 @@ export async function recordQuantity(cu: CU, opId: string, qty: number, rejected
   const bad = round3(Math.max(0, num(rejected)));
   if (good + bad <= 0) return { ok: false, error: 'Enter the quantity done' };
   const done = round3(num(op.data.qtyDone) + good);
+  // The last operation makes the goods: nothing is recorded when its components are not there.
+  const lotError = await setComponentLots(cu, str(op.data.workOrder), lots);
+  if (lotError) return { ok: false, error: lotError };
+  if (good > 0 && nextOf(await operations(orgId, str(op.data.workOrder)), op).length === 0) {
+    const wo = await rawRecord(orgId, 'WorkOrder', op.data.workOrder);
+    const short = wo ? await componentsShort(cu, wo.id, wo.data, good) : null;
+    if (short) return { ok: false, error: short };
+  }
   await engineSave(cu, 'MfgOperation', opId, { qtyDone: done, qtyRejected: round3(num(op.data.qtyRejected) + bad) });
   const log = (await openLogs(orgId, opId)).find((l) => l.data.logType === 'Productive');
   if (log) await patchData(orgId, log.id, { qtyDone: round3(num(log.data.qtyDone) + good) });
@@ -187,8 +201,6 @@ export async function recordQuantity(cu: CU, opId: string, qty: number, rejected
   }
   if (good > 0) await release(cu, op);
   if (good + bad > 0) await addUnits(cu, str(op.data.workCenter), good + bad);
-  const lotError = await setComponentLots(cu, str(op.data.workOrder), lots);
-  if (lotError) return { ok: false, error: lotError };
   const ops = await operations(orgId, str(op.data.workOrder));
   const isLast = nextOf(ops, op).length === 0;
   let msg = `Recorded ${good}${bad ? ` (+${bad} rejected)` : ''} on ${op.name}`;
@@ -211,6 +223,11 @@ export async function finishOperation(cu: CU, opId: string): Promise<Result> {
   const ops = await operations(orgId, str(op.data.workOrder));
   const isLast = nextOf(ops, op).length === 0;
   const left = round3(num(op.data.qtyToDo) - num(op.data.qtyDone));
+  if (isLast) {
+    const wo = await rawRecord(orgId, 'WorkOrder', op.data.workOrder);
+    const short = wo && wo.data.status !== 'Done' ? await componentsShort(cu, wo.id, wo.data) : null;
+    if (short) return { ok: false, error: short };
+  }
   await closeOperation(cu, opId, 'Done');
   if (left > 0) await engineSave(cu, 'MfgOperation', opId, { qtyDone: num(op.data.qtyToDo) });
   if (left > 0) await addUnits(cu, str(op.data.workCenter), left);

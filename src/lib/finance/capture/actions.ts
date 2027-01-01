@@ -7,6 +7,7 @@ import { siteOrigin } from '@/lib/crm/share-link';
 import { objectAccess } from '@/lib/data/access';
 import { getRecord, RecordError } from '@/lib/data/records';
 import { patchData } from '@/lib/finance/system';
+import { reportError } from '@/lib/ops/report';
 import { kickBillQueue } from './process';
 import { BillFileError, storeBillFile } from './store';
 
@@ -32,7 +33,7 @@ export async function captureBill(form: FormData): Promise<CaptureResult> {
     return { ok: true, ...doc };
   } catch (e) {
     if (e instanceof BillFileError || e instanceof RecordError) return { ok: false, error: e.message };
-    console.error('[bill capture] upload', e);
+    reportError('bill capture', e, 'upload');
     return { ok: false, error: 'The file could not be saved. Try again.' };
   }
 }

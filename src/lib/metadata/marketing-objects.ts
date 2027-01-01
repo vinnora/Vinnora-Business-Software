@@ -7,7 +7,8 @@
 import { area, check, dt, email, link, num, parent, phone, pick, rollup, text, url, vals, where, withDefault, type StdField, type StdObject } from './field-helpers';
 
 /** Objects a recipient filter (and a journey) can pick people from. */
-export const AUDIENCE_OBJECTS = ['Contact', 'Enquiry', 'Customer', 'MailingContact', 'Employee', 'Applicant', 'SurveyResponse', 'CourseEnrolment'] as const;
+// Employees and applicants are left out on purpose: marketing must not reach HR records (see lib/marketing/privacy.ts).
+export const AUDIENCE_OBJECTS = ['Contact', 'Enquiry', 'Customer', 'MailingContact', 'SurveyResponse', 'CourseEnrolment'] as const;
 export const TRACE_STATUSES = ['Queued', 'Sent', 'Delivered', 'Opened', 'Clicked', 'Replied', 'Bounced', 'Failed', 'Cancelled', 'Excluded'];
 export const STEP_TRIGGERS = ['After the previous step', 'Previous email opened', 'Previous email not opened', 'Previous email clicked', 'Previous email not clicked', 'Previous email replied', 'Previous email bounced'];
 export const QUESTION_TYPES = ['Single choice', 'Multiple choice', 'Dropdown', 'Short text', 'Long text', 'Number', 'Date', 'Email', 'Mobile', 'Score 0–10', 'Stars 1–5', 'Page break'];

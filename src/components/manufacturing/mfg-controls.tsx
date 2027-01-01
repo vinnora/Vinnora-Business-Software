@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, useTransition } from 'react';
 import { Check } from 'lucide-react';
 import type { ActionResult } from '@/lib/sales/actions';
 import { Popover } from '@/components/ui/popover';
+import { useOnce } from '@/components/ui/use-once';
 
 export interface FormField {
   name: string;
@@ -47,8 +48,9 @@ export function MiniForm({
   primary,
   big,
   danger,
+  keyed,
 }: {
-  action: (input: never) => Promise<ActionResult>;
+  action: (input: never, requestKey?: string) => Promise<ActionResult>;
   fields: FormField[];
   label: string;
   submit: string;
@@ -57,7 +59,10 @@ export function MiniForm({
   primary?: boolean;
   big?: boolean;
   danger?: boolean;
+  /** The action takes a request key after its input, so sending the form again never does the work twice. */
+  keyed?: boolean;
 }) {
+  const once = useOnce();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -77,7 +82,7 @@ export function MiniForm({
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
-              const r = await (action as (i: unknown) => Promise<ActionResult>)(shape(fields, values));
+              const r = await (keyed ? once((key) => (action as (i: unknown, key: string) => Promise<ActionResult>)(shape(fields, values), key)) : (action as (i: unknown) => Promise<ActionResult>)(shape(fields, values)));
               setMsg(r.ok ? { ok: true, text: r.message ?? 'Done' } : { ok: false, text: r.error });
               if (r.ok) {
                 // Start fresh next time instead of showing the values just sent.

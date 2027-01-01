@@ -6,14 +6,18 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql, type SQL } from 'drizzle-orm';
+import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { INWARD_MOVES, OUTWARD_MOVES } from '@/lib/metadata/inventory-objects';
+import { reportError } from '@/lib/ops/report';
 
 export type Values = Record<string, unknown>;
 
 export const eqData = (field: string, value: string) => sql`${records.data}->>${field} = ${value}`;
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
+/** Costs per unit keep six decimals (a screw can cost ₹0.004); only totals are rounded to paise. */
+export const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 export const sign = (moveType: unknown) => (OUTWARD_MOVES.includes(str(moveType)) ? -1 : 1);
 export const isInward = (moveType: unknown) => INWARD_MOVES.includes(str(moveType));
 export const isOutward = (moveType: unknown) => OUTWARD_MOVES.includes(str(moveType));
@@ -29,8 +33,12 @@ export const isStocked = (p: RawRecord | null) => Boolean(p) && !['Service', 'Di
 interface EngineContext {
   skipAllocate?: boolean;
   skipPost?: boolean;
+  /** Part of a cancellation already under way: the rest of its group is being cancelled too. */
+  cancelling?: boolean;
   /** Saved by the manufacturing engine itself: its rules leave the record alone. */
   mfg?: boolean;
+  /** Sample data being loaded: made in any order, and kept out of the ledgers. */
+  sample?: boolean;
   /** Saved by the people (HR and payroll) engine itself: its rules leave the record alone. */
   hr?: boolean;
 }
@@ -88,6 +96,71 @@ export async function quants(orgId: string, f: { product?: string; warehouse?: s
 
 export async function onHand(orgId: string, product: string, warehouse?: string) {
   return round3((await quants(orgId, { product, warehouse })).reduce((s, q) => s + q.qty, 0));
+}
+
+/* ------------------------------------------------------------------ */
+/* Enough stock                                                        */
+/* ------------------------------------------------------------------ */
+
+const stockKey = (orgId: string, product: string) => `stock:${orgId}:${product}`;
+
+/**
+ * Runs work that moves the stock of these products while nobody else moves it. Always taken in the same
+ * order, so two pieces of work never wait for each other.
+ */
+export function withStock<T>(orgId: string, products: unknown[], fn: () => Promise<T>): Promise<T> {
+  const ids = [...new Set(products.filter(isId))].sort();
+  const next = (i: number): Promise<T> => (i >= ids.length ? fn() : withLock(stockKey(orgId, ids[i]), () => next(i + 1)));
+  return next(0);
+}
+
+/** What happens when more goes out than is in stock: refused unless the workspace chose otherwise. */
+export const belowZero = (cu: CU): 'block' | 'warn' | 'allow' => cu.org.settings?.inventory?.belowZero ?? 'block';
+
+export interface Need {
+  product: unknown;
+  warehouse: unknown;
+  location?: unknown;
+  lot?: unknown;
+  qty: number;
+}
+
+/** What is missing for these needs taken together, in words; null when the stock covers them all. */
+export async function shortage(cu: CU, needs: Need[], exclude?: string | null): Promise<string | null> {
+  const orgId = cu.org.id;
+  const wanted = new Map<string, Need>();
+  const add = (n: Need) => {
+    const key = [n.product, n.warehouse, str(n.location), str(n.lot)].join('|');
+    const have = wanted.get(key);
+    if (have) have.qty += n.qty;
+    else wanted.set(key, { ...n });
+  };
+  for (const n of needs) {
+    if (!isId(n.product) || !isId(n.warehouse) || !(n.qty > 0)) continue;
+    // The place or lot chosen must hold it, and so must the warehouse as a whole.
+    if (isId(n.location) || isId(n.lot)) add(n);
+    add({ product: n.product, warehouse: n.warehouse, qty: n.qty });
+  }
+  const out: string[] = [];
+  const short = new Set<string>();
+  for (const n of wanted.values()) {
+    const product = await rawRecord(orgId, 'Product', n.product);
+    if (!isStocked(product) || short.has(product!.id)) continue;
+    const have = (await quants(orgId, { product: product!.id, warehouse: str(n.warehouse), location: str(n.location), lot: str(n.lot), exclude: exclude ?? undefined })).reduce((s, q) => s + q.qty, 0);
+    if (have + 1e-6 >= n.qty) continue;
+    short.add(product!.id);
+    const wh = await rawRecord(orgId, 'Warehouse', n.warehouse);
+    const lot = await rawRecord(orgId, 'StockLot', n.lot);
+    const loc = await rawRecord(orgId, 'StorageLocation', n.location);
+    const where = [lot && `lot ${lot.name}`, loc?.name, wh?.name].filter(Boolean).join(', ');
+    out.push(`${product!.name}: ${round3(Math.max(0, have))} in stock${where ? ` (${where})` : ''}, ${round3(n.qty)} needed`);
+  }
+  return out.length ? `Not enough stock. ${out.slice(0, 5).join('; ')}${out.length > 5 ? `; and ${out.length - 5} more` : ''}.` : null;
+}
+
+/** The shortage, when this workspace refuses to go below zero. */
+export async function refuseShort(cu: CU, needs: Need[]): Promise<string | null> {
+  return engineContext().sample || belowZero(cu) !== 'block' ? null : shortage(cu, needs);
 }
 
 /* ------------------------------------------------------------------ */
@@ -205,13 +278,14 @@ async function allocateOutward(cu: CU, move: RawRecord, product: RawRecord) {
     left = round3(left - take);
   }
   if (!pieces.length) return;
-  // What can't be found stays on the first piece (stock goes below zero there, as before).
+  // What can't be found stays on the first piece (only where going below zero is allowed).
   if (left > 1e-9) pieces[0].take = round3(pieces[0].take + left);
   const [first, ...rest] = pieces;
-  await patchData(cu.org.id, move.id, { quantity: first.take, location: first.q.location || undefined, lot: first.q.lot || undefined });
+  const moveGroup = rest.length ? str(d.moveGroup) || move.id : undefined;
+  await patchData(cu.org.id, move.id, { moveGroup, quantity: first.take, location: first.q.location || undefined, lot: first.q.lot || undefined });
   const { saveRecord } = await import('@/lib/data/records');
   for (const p of rest) {
-    const copy: Values = { ...d, quantity: p.take, location: p.q.location || undefined, lot: p.q.lot || undefined };
+    const copy: Values = { ...d, moveGroup, quantity: p.take, location: p.q.location || undefined, lot: p.q.lot || undefined };
     delete copy.pairedMove;
     delete copy.splitFrom;
     await asEngine({ skipAllocate: true }, () => saveRecord(cu, 'StockMove', null, clean(copy), { quiet: true, skipDuplicateCheck: true }));
@@ -224,12 +298,76 @@ export const clean = (v: Values) => Object.fromEntries(Object.entries(v).filter(
 /* Rules around a movement                                             */
 /* ------------------------------------------------------------------ */
 
-/** Before a movement is saved: putaway location and lot for goods coming in. */
-export async function stockMoveBeforeSave(cu: CU, next: Values, before: Values | null, errors: Record<string, string>) {
-  const becomesDone = next.status === 'Done' && before?.status !== 'Done';
-  if (!becomesDone) return;
-  const product = await rawRecord(cu.org.id, 'Product', next.product);
+/** What a Done movement says about stock and its value; only notes and the like may change after. */
+const FIXED_WHEN_DONE = [
+  'product', 'warehouse', 'location', 'lot', 'moveType', 'quantity', 'unit', 'unitCost', 'moveDate', 'batchNo', 'toWarehouse', 'toLocation', 'pairedMove', 'splitFrom', 'moveGroup',
+  'purchaseOrder', 'salesOrder', 'workOrder', 'returnOrder', 'unbuildOrder', 'repairOrder', 'rental', 'reference', 'scrapReason',
+];
+const differs = (a: unknown, b: unknown) => JSON.stringify(a === undefined || a === '' ? null : a) !== JSON.stringify(b === undefined || b === '' ? null : b);
+
+/** Everything that was one movement: the pieces it was split into, and the other side of each transfer. */
+async function wholeMovement(orgId: string, id: string): Promise<RawRecord[]> {
+  const found = new Map<string, RawRecord>();
+  const todo = [id];
+  const add = (r: RawRecord | null) => {
+    if (r && !found.has(r.id)) {
+      found.set(r.id, r);
+      todo.push(r.id);
+    }
+  };
+  add(await rawRecord(orgId, 'StockMove', id));
+  const groups = new Set<string>();
+  while (todo.length) {
+    const r = found.get(todo.pop()!);
+    if (!r) continue;
+    if (isId(r.data.pairedMove)) add(await rawRecord(orgId, 'StockMove', r.data.pairedMove));
+    if (isId(r.data.splitFrom)) add(await rawRecord(orgId, 'StockMove', r.data.splitFrom));
+    for (const m of await rawRecords(orgId, 'StockMove', eqData('splitFrom', r.id), 1000)) add(m);
+    const g = str(r.data.moveGroup);
+    if (!g || groups.has(g)) continue;
+    groups.add(g);
+    for (const m of await rawRecords(orgId, 'StockMove', eqData('moveGroup', g), 5000)) add(m);
+  }
+  return [...found.values()];
+}
+
+/** Before a movement is saved: Done is final, enough stock, putaway location and lot for goods coming in. */
+export async function stockMoveBeforeSave(cu: CU, id: string | null, obj: { byApi: Record<string, { label: string }> }, next: Values, before: Values | null, errors: Record<string, string>) {
+  const orgId = cu.org.id;
+  const ctx = engineContext();
+  if (before?.status === 'Done') {
+    for (const k of FIXED_WHEN_DONE) if (obj.byApi[k] && differs(next[k], before[k])) errors[k] ||= `${obj.byApi[k].label} can't change: this movement is done. Cancel it and record the right one.`;
+    if (next.status !== 'Done' && next.status !== 'Cancelled') errors.status ||= "A done movement can't go back. Cancel it and record the right one.";
+    // Goods that came in and have since gone out can't be taken back.
+    if (id && next.status === 'Cancelled' && !ctx.cancelling && !ctx.sample && belowZero(cu) === 'block') {
+      const back = (await wholeMovement(orgId, id)).filter((m) => m.data.status === 'Done');
+      const net = new Map<string, Need>();
+      for (const m of back) {
+        const key = [m.data.product, m.data.warehouse, str(m.data.location), str(m.data.lot)].join('|');
+        const n = net.get(key) ?? { product: m.data.product, warehouse: m.data.warehouse, location: m.data.location, lot: m.data.lot, qty: 0 };
+        n.qty += sign(m.data.moveType) * num(m.data.quantity);
+        net.set(key, n);
+      }
+      const short = await shortage(cu, [...net.values()].filter((n) => n.qty > 1e-9));
+      if (short) errors.status ||= `These goods have already moved on. ${short}`;
+    }
+    return;
+  }
+  if (before?.status === 'Cancelled' && next.status !== 'Cancelled') {
+    errors.status ||= 'A cancelled movement stays cancelled. Record a new one.';
+    return;
+  }
+  if (next.status !== 'Done') return;
+  const product = await rawRecord(orgId, 'Product', next.product);
   if (!product) return;
+  // Pieces of a movement already checked, and what a count found missing, go through.
+  if (isOutward(next.moveType) && !ctx.skipAllocate) {
+    const short = await refuseShort(cu, [{ product: product.id, warehouse: next.warehouse, location: next.location, lot: next.lot, qty: num(next.quantity) }]);
+    if (short) {
+      errors.quantity ||= short;
+      return;
+    }
+  }
   if (isOutward(next.moveType) && str(next.moveType) === 'Scrap' && !str(next.scrapReason)) next.scrapReason = 'Other';
   if (str(next.moveType) === 'Transfer Out' && isId(next.toWarehouse) && next.toWarehouse === next.warehouse && (!isId(next.toLocation) || next.toLocation === next.location)) {
     errors.toWarehouse ||= 'A transfer goes to another warehouse or location.';
@@ -261,15 +399,18 @@ async function serialise(cu: CU, move: RawRecord, product: RawRecord) {
     .map((s) => s.trim())
     .filter(Boolean);
   const vendor = isId(d.purchaseOrder) ? (await rawRecord(cu.org.id, 'PurchaseOrder', d.purchaseOrder))?.data.vendor : undefined;
+  // One by one, so the next new number sees the one just made.
   const names: string[] = [];
-  for (let i = 0; i < qty; i++) names.push(typed[i] ?? (await nextLotName(cu.org.id, product, day, true)));
-  // Names are made one by one, so the next one sees the lot just made.
   const ids: string[] = [];
-  for (const n of names) ids.push(await lotFor(cu, product, n, { moveDate: day, vendor, serial: true }));
-  await patchData(cu.org.id, move.id, { quantity: 1, lot: ids[0], batchNo: names[0] });
+  for (let i = 0; i < qty; i++) {
+    names.push(typed[i] ?? (await nextLotName(cu.org.id, product, day, true)));
+    ids.push(await lotFor(cu, product, names[i], { moveDate: day, vendor, serial: true }));
+  }
+  const moveGroup = ids.length > 1 ? str(d.moveGroup) || move.id : undefined;
+  await patchData(cu.org.id, move.id, { moveGroup, quantity: 1, lot: ids[0], batchNo: names[0] });
   const { saveRecord } = await import('@/lib/data/records');
   for (let i = 1; i < ids.length; i++) {
-    await asEngine({ skipAllocate: true }, () => saveRecord(cu, 'StockMove', null, clean({ ...d, quantity: 1, lot: ids[i], batchNo: names[i] }), { quiet: true, skipDuplicateCheck: true }));
+    await asEngine({ skipAllocate: true }, () => saveRecord(cu, 'StockMove', null, clean({ ...d, moveGroup, quantity: 1, lot: ids[i], batchNo: names[i] }), { quiet: true, skipDuplicateCheck: true }));
   }
 }
 
@@ -315,9 +456,11 @@ export async function stockMoveAfterSave(cu: CU, id: string, saved: Values, isNe
   if (!doneNow && !undone) return;
   const product = await rawRecord(orgId, 'Product', saved.product);
   if (!product) return;
+  let gone: RawRecord[] = [];
   if (doneNow) {
     let move = await rawRecord(orgId, 'StockMove', id);
     if (!move) return;
+    if (!ctx.skipAllocate && !ctx.sample && isOutward(move.data.moveType) && belowZero(cu) === 'warn') await warnShort(cu, move, product);
     if (!ctx.skipAllocate && isOutward(move.data.moveType)) await allocateOutward(cu, move, product);
     if (!ctx.skipAllocate && isInward(move.data.moveType) && tracking(product) === 'Serial Number') await serialise(cu, move, product);
     move = (await rawRecord(orgId, 'StockMove', id))!;
@@ -328,15 +471,38 @@ export async function stockMoveAfterSave(cu: CU, id: string, saved: Values, isNe
     }
   }
   if (undone) {
-    const pair = await rawRecord(orgId, 'StockMove', saved.pairedMove);
-    if (pair && pair.data.status === 'Done') {
-      const { saveRecord } = await import('@/lib/data/records');
-      await asEngine({ skipAllocate: true }, () => saveRecord(cu, 'StockMove', pair.id, { status: 'Cancelled' }, { quiet: true, skipDuplicateCheck: true }));
+    // The other pieces and the other side of a transfer go with it; the last step values them together.
+    if (ctx.cancelling) return recount(cu, saved);
+    gone = await wholeMovement(orgId, id);
+    const { saveRecord } = await import('@/lib/data/records');
+    for (const m of gone) {
+      if (m.data.status === 'Done') await asEngine({ skipAllocate: true, cancelling: true }, () => saveRecord(cu, 'StockMove', m.id, { status: 'Cancelled' }, { quiet: true, skipDuplicateCheck: true }));
     }
-    const { unpost } = await import('@/lib/finance/posting');
-    await unpost(orgId, `StockMove:${id}`);
   }
-  await revalue(cu, product.id);
+  await revalue(cu, product.id, gone);
+  await recount(cu, saved);
+}
+
+/** Goods went out that the stock does not show: a to-do for whoever runs the warehouse. */
+async function warnShort(cu: CU, move: RawRecord, product: RawRecord) {
+  const d = move.data;
+  const short = await shortage(cu, [{ product: product.id, warehouse: d.warehouse, location: d.location, lot: d.lot, qty: num(d.quantity) }], move.id);
+  if (!short) return;
+  const wh = await rawRecord(cu.org.id, 'Warehouse', d.warehouse);
+  const { isRefusal, saveRecord } = await import('@/lib/data/records');
+  await saveRecord(
+    cu,
+    'FollowUp',
+    null,
+    { name: `${product.name} went below zero (${move.name}). ${short}`.slice(0, 255), type: 'To-do', status: 'Open', priority: 'High', dueDate: isoDay(), relatedObject: 'StockMove', relatedId: move.id, ownerId: isId(wh?.data.manager) ? wh!.data.manager : cu.user.id },
+    { quiet: true, skipDuplicateCheck: true },
+  ).catch((e) => {
+    if (!isRefusal(e)) throw e;
+    reportError('inventory', e, `below zero to-do ${move.name}`);
+  });
+}
+
+async function recount(cu: CU, saved: Values) {
   if (isId(saved.purchaseOrder)) {
     const { recountReceived } = await import('./receipts');
     await recountReceived(cu, saved.purchaseOrder);
@@ -351,10 +517,16 @@ export const costingMethod = (p: RawRecord) => str(p.data.costingMethod) || 'Ave
 
 /**
  * Values every Done movement of a product in date order with its costing method, sets each one's
- * Valued At, the product's valuation cost and stock value, and posts the journal entries of
- * movements not posted yet (when perpetual valuation is on).
+ * Valued At, the product's valuation cost and stock value, and brings the ledgers in line (when
+ * perpetual valuation is on): an entry for each new movement, and one for what this changes in the value
+ * of movements already in the books (a back-dated receipt, a landed cost, a new cost price).
+ * `gone` are movements just cancelled.
  */
-export async function revalue(cu: CU, productId: string) {
+export async function revalue(cu: CU, productId: string, gone: RawRecord[] = []) {
+  return withStock(cu.org.id, [productId], () => revalueNow(cu, productId, gone));
+}
+
+async function revalueNow(cu: CU, productId: string, gone: RawRecord[]) {
   const orgId = cu.org.id;
   const product = await rawRecord(orgId, 'Product', productId);
   if (!product) return;
@@ -365,8 +537,16 @@ export async function revalue(cu: CU, productId: string) {
   let avg = 0;
   const layers: { q: number; c: number; day: string }[] = [];
   const costOf = new Map<string, number>();
+  const from = str(cu.org.settings?.inventory?.perpetualFrom);
+  // The value of the stock in rupees and paise: each movement adds or takes its rounded amount, so the
+  // total is always the sum of what the movements are worth.
+  let total = 0;
+  const worthOf = new Map<string, number>();
+  // What only stock below zero leaves over: sold at one cost, then received at another.
+  let variance = 0;
   for (const m of moves) {
     const d = m.data;
+    const was = qty;
     const q = num(d.quantity);
     let cost: number;
     if (sign(d.moveType) > 0) {
@@ -375,8 +555,18 @@ export async function revalue(cu: CU, productId: string) {
       else if (str(d.moveType) === 'Customer Return' || !(num(d.unitCost) > 0)) cost = (qty > 0 ? avg : 0) || num(d.unitCost) || std;
       else cost = num(d.unitCost);
       if (method !== 'Standard Cost' && str(d.moveType) !== 'Transfer In') cost += num(d.landedUnitCost);
-      if (qty + q > 1e-9) avg = qty > 0 ? (qty * avg + q * cost) / (qty + q) : cost;
+      cost = round6(cost);
+      const pairWorth = str(d.moveType) === 'Transfer In' ? worthOf.get(str(d.pairedMove)) : undefined;
+      const worth = pairWorth ?? round2(q * cost);
+      worthOf.set(m.id, worth);
+      total = round2(total + worth);
       qty += q;
+      if (was < -1e-9) {
+        const real = round2(qty * cost);
+        if (!from || str(d.moveDate) >= from) variance = round2(variance + real - total);
+        total = real;
+      }
+      if (qty > 1e-9) avg = was > 1e-9 ? total / qty : cost;
       layers.push({ q, c: cost, day: str(d.moveDate) });
     } else {
       if (method === 'Standard Cost') cost = std;
@@ -404,35 +594,98 @@ export async function revalue(cu: CU, productId: string) {
         }
       }
       qty -= q;
+      // The last of the stock takes all that is left of its value.
+      const worth = Math.abs(qty) <= 1e-9 && was > 1e-9 ? total : round2(q * cost);
+      worthOf.set(m.id, worth);
+      total = round2(total - worth);
+      if (Math.abs(qty) <= 1e-9) qty = 0;
       if (qty <= 1e-9) avg = qty < -1e-9 ? avg : 0;
     }
-    cost = round2(cost);
+    cost = round6(cost);
     costOf.set(m.id, cost);
     if (num(d.valuationCost) !== cost || d.valuationCost === undefined) await patchData(orgId, m.id, { valuationCost: cost });
     d.valuationCost = cost;
   }
-  const value = method === 'Standard Cost' ? qty * std : method === 'FIFO' ? layers.reduce((s, l) => s + l.q * l.c, 0) : qty * avg;
-  const unit = method === 'Standard Cost' ? std : qty > 1e-9 ? value / qty : avg;
-  await patchData(orgId, productId, { averageCost: round2(unit), stockValue: round2(Math.max(0, qty) > 0 ? value : 0) });
-  if (!engineContext().skipPost) await postMoves(cu, moves);
+  const unit = method === 'Standard Cost' ? std : qty > 1e-9 ? total / qty : avg;
+  await patchData(orgId, productId, { averageCost: round6(unit), stockValue: qty > 1e-9 ? total : 0 });
+  if (!engineContext().skipPost) await postMoves(cu, product, moves, worthOf, gone.filter((m) => m.data.product === productId), variance);
+}
+
+/** What the ledgers already hold for a movement: its own entry, and with later changes of its value. */
+async function bookedFor(orgId: string, m: RawRecord): Promise<{ entry: number; value: number }> {
+  if (m.data.bookedValue !== undefined) return { entry: num(m.data.bookedEntry), value: num(m.data.bookedValue) };
+  // Posted before these amounts were kept: read them from the entry. Its landed cost had an entry of its own.
+  const { entryForSource } = await import('@/lib/finance/posting');
+  const e = await entryForSource(orgId, `StockMove:${m.id}`);
+  if (!e || e.data.status !== 'Posted') return { entry: 0, value: 0 };
+  const lines = await rawRecords(orgId, 'JournalLine', eqData('journalEntry', e.id), 10);
+  const entry = round2(lines.reduce((s, l) => s + num(l.data.debit), 0));
+  let landed = 0;
+  if (num(m.data.landedUnitCost) && isId(m.data.purchaseOrder)) {
+    for (const c of await rawRecords(orgId, 'LandedCost', eqData('purchaseOrder', m.data.purchaseOrder), 200)) {
+      const own = await entryForSource(orgId, `LandedCost:${c.id}`);
+      if (own?.data.status === 'Posted') landed = round2(num(m.data.quantity) * num(m.data.landedUnitCost));
+    }
+  }
+  return { entry, value: round2(entry + landed) };
 }
 
 /** Journal entries for movements, when perpetual valuation is on and the chart of accounts is loaded. */
-async function postMoves(cu: CU, moves: RawRecord[]) {
+async function postMoves(cu: CU, product: RawRecord, moves: RawRecord[], worthOf: Map<string, number>, gone: RawRecord[], variance: number) {
   const inv = cu.org.settings?.inventory;
-  if (!inv?.perpetual) return;
+  if (!inv?.perpetual || engineContext().sample) return;
+  const orgId = cu.org.id;
   const from = str(inv.perpetualFrom);
-  const { post, entryForSource } = await import('@/lib/finance/posting');
+  const { post, unpost } = await import('@/lib/finance/posting');
+  const { isSample } = await import('@/lib/finance/issued');
   const { ACCOUNT } = await import('@/lib/finance/chart');
-  const actor = (await adminContext(cu.org.id)) ?? cu;
+  const { isRefusal } = await import('@/lib/data/records');
+  // Books closed for the day of an old movement don't stop today's work: its entry waits for them to open.
+  // Anything else going wrong undoes the movement with its entry.
+  const refused = (what: string, name: string) => (e: unknown) => {
+    if (!isRefusal(e)) throw e;
+    reportError('inventory', e, `${what} ${name}`);
+    return null;
+  };
+  const actor = (await adminContext(orgId)) ?? cu;
+  const paired = new Set(moves.map((m) => str(m.data.pairedMove)).filter(Boolean));
+  const accountsOf = (m: RawRecord): [string, string] | null => {
+    const d = m.data;
+    if (!str(d.moveType).startsWith('Transfer')) return postingAccounts(str(d.moveType), ACCOUNT);
+    // A transfer recorded with one side only takes goods off the books, or puts them on.
+    if (isId(d.pairedMove) || paired.has(m.id) || isId(d.toWarehouse) || isId(d.toLocation)) return null;
+    return d.moveType === 'Transfer In' ? [ACCOUNT.inventory, ACCOUNT.stockAdjust] : [ACCOUNT.stockAdjust, ACCOUNT.inventory];
+  };
+  // Changes to the value of stock, by the ledger on the other side.
+  const changes = new Map<string, number>();
+  const change = (account: string, amount: number) => changes.set(account, round2((changes.get(account) ?? 0) + amount));
+  const other = (a: [string, string]) => (a[0] === ACCOUNT.inventory ? a[1] : a[0]);
+  const marks: [string, Record<string, unknown>][] = [];
+
+  for (const m of gone) {
+    const accounts = accountsOf(m);
+    if (!accounts) continue;
+    const booked = await bookedFor(orgId, m);
+    await unpost(orgId, `StockMove:${m.id}`);
+    if (booked.value !== booked.entry) change(other(accounts), -sign(m.data.moveType) * round2(booked.value - booked.entry));
+    if (booked.value || booked.entry) marks.push([m.id, { bookedEntry: 0, bookedValue: 0 }]);
+  }
   for (const m of moves) {
     const d = m.data;
-    if ((from && str(d.moveDate) < from) || isId(d.splitFrom)) continue;
-    const amount = round2(num(d.quantity) * num(d.valuationCost));
-    const accounts = postingAccounts(str(d.moveType), ACCOUNT);
-    if (!accounts || amount <= 0) continue;
-    if (await entryForSource(cu.org.id, `StockMove:${m.id}`)) continue;
-    await post(actor, {
+    if ((from && str(d.moveDate) < from) || isSample(cu, m.id)) continue;
+    const accounts = accountsOf(m);
+    const amount = worthOf.get(m.id) ?? 0;
+    if (!accounts) continue;
+    const booked = await bookedFor(orgId, m);
+    const known = d.bookedValue !== undefined;
+    // A piece moved to another package shares the entry of the movement it came from.
+    if (booked.entry || known || isId(d.splitFrom)) {
+      if (booked.value !== amount) change(other(accounts), sign(d.moveType) * round2(amount - booked.value));
+      if (booked.value !== amount || !known) marks.push([m.id, { bookedEntry: booked.entry, bookedValue: amount }]);
+      continue;
+    }
+    if (amount <= 0) continue;
+    const posted = await post(actor, {
       source: `StockMove:${m.id}`,
       entryDate: str(d.moveDate) || isoDay(),
       journal: 'General',
@@ -442,8 +695,31 @@ async function postMoves(cu: CU, moves: RawRecord[]) {
         { account: accounts[0], debit: amount },
         { account: accounts[1], credit: amount },
       ],
-    }).catch((e) => console.error('[inventory] posting', m.name, e));
+    }).catch(refused('[inventory] posting', m.name));
+    if (posted) await patchData(orgId, m.id, { bookedEntry: amount, bookedValue: amount });
   }
+
+  const known = num(product.data.bookedVariance);
+  if (variance !== known) change(ACCOUNT.stockAdjust, round2(variance - known));
+  const lines = [...changes.entries()].filter(([, v]) => v !== 0);
+  if (lines.length) {
+    const sum = round2(lines.reduce((s, [, v]) => s + v, 0));
+    const posted = await post(actor, {
+      source: `StockValue:${product.id}:${crypto.randomUUID()}`,
+      entryDate: isoDay(),
+      journal: 'General',
+      reference: product.name.slice(0, 200),
+      narration: `Stock revalued: ${product.name}`,
+      lines: [
+        ...(sum ? [sum > 0 ? { account: ACCOUNT.inventory, debit: sum } : { account: ACCOUNT.inventory, credit: -sum }] : []),
+        ...lines.map(([account, v]) => (v > 0 ? { account, credit: v } : { account, debit: -v })),
+      ],
+    }).catch(refused('[inventory] revaluation', product.name));
+    // Not in the books: the next movement tries again.
+    if (!posted) return;
+  }
+  for (const [id, patch] of marks) await patchData(orgId, id, patch);
+  if (variance !== known) await patchData(orgId, product.id, { bookedVariance: variance });
 }
 
 /** Debit and credit ledgers of a movement's valuation entry; null for moves inside the company. */

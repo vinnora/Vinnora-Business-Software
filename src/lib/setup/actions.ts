@@ -272,7 +272,7 @@ async function checkSettings(orgId: string, objApi: string, type: FieldType, s: 
       break;
     case 'currency':
       out.precision = 18;
-      out.scale = int(s.scale, 0, 4, 2);
+      out.scale = int(s.scale, 0, 6, 2);
       break;
     case 'picklist':
     case 'multipicklist': {

@@ -15,6 +15,7 @@ import { objects, recordFiles, records } from '@/lib/db/schema';
 import { isValidGSTIN } from '@/lib/india';
 import { employeeOf } from '@/lib/finance/rules';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU } from '@/lib/finance/system';
+import { reportError } from '@/lib/ops/report';
 import { aiConfigured, readWithAi, ReadError } from './ai';
 import { GSTIN_ONE, readEmbedded, type Embedded } from './embedded';
 import { applyTemplate, countBillRead, hintsFor, normName, templateFor, vendorByAlias, type ReadSnapshot, type Template } from './template';
@@ -44,7 +45,7 @@ export function kickBillQueue(orgId: string, origin: string): Promise<void> {
   state.run = (async () => {
     do {
       state.again = false;
-      await runQueue(orgId, origin).catch((e) => console.error('[bill capture] queue', e));
+      await runQueue(orgId, origin).catch((e) => reportError('bill capture', e, 'queue'));
     } while (state.again);
   })().finally(() => runs.delete(orgId));
   runs.set(orgId, state);
@@ -93,7 +94,7 @@ async function runQueue(orgId: string, origin: string) {
       try {
         await processDocument(orgId, id, origin);
       } catch (e) {
-        console.error('[bill capture] document', id, e);
+        reportError('bill capture', e, `document ${id}`);
         await patchData(orgId, id, { status: 'Failed', message: e instanceof Error ? e.message.slice(0, 500) : 'Reading failed' });
       }
     }

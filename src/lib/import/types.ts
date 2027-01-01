@@ -38,4 +38,7 @@ export type ParseResult = { ok: true; fileName: string; headers: string[]; rows:
 export type BatchResult = { ok: true; results: ImportRowResult[] } | { ok: false; error: string };
 
 export const MAX_IMPORT_ROWS = 10000;
+export const MAX_IMPORT_COLUMNS = 500;
+/** All the text of a file put together (one long value can be repeated in every cell of a spreadsheet). */
+export const MAX_IMPORT_CHARS = 50_000_000;
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;

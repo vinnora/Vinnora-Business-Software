@@ -74,7 +74,7 @@ export function RecordActivity({
             onClick={() => setTab(t.key)}
             className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm ${tab === t.key ? 'border-[var(--el-primary)] font-medium text-el-dark' : 'border-transparent text-gray-600 hover:text-ink'}`}
           >
-            <t.icon className="h-4 w-4" /> {t.label}
+            <t.icon className="h-4 w-4 phone:hidden" /> {t.label}
             {t.count !== undefined && t.count > 0 && <span className="rounded-full bg-gray-100 px-1.5 text-xs">{t.count}</span>}
           </button>
         ))}
@@ -337,7 +337,7 @@ function Composer({
         </p>
       )}
       <div className="mt-2 flex items-center justify-end gap-2">
-        <span className="mr-auto text-xs text-muted">Ctrl+Enter to send</span>
+        <span className="mr-auto text-xs text-muted phone:invisible">Ctrl+Enter to send</span>
         {onCancel && (
           <button type="button" className="btn-secondary !py-1" onClick={onCancel}>
             Cancel
@@ -452,7 +452,7 @@ function Files({ object, recordId, files, canEdit, currentUserId }: { object: st
             <>
               <Upload className="mx-auto h-5 w-5 text-muted" />
               <p className="mt-1 text-muted">
-                Drop files here or{' '}
+                <span className="phone:hidden">Drop files here or </span>
                 <button type="button" className="font-medium text-el hover:underline" onClick={() => input.current?.click()}>
                   choose files
                 </button>

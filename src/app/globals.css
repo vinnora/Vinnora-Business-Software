@@ -16,6 +16,24 @@
   --muted: #6b7280;
 }
 
+/*
+ * Phones and everything larger. A phone is narrower than 768px, or a touch screen held sideways. Phones get
+ * their own simple screens (src/components/mobile, src/lib/shell/phone.ts), not a squeezed desktop.
+ */
+@custom-variant phone {
+  @media (width < 48rem) {
+    @slot;
+  }
+  @media (width >= 48rem) and (height < 30rem) and (pointer: coarse) {
+    @slot;
+  }
+}
+@custom-variant desk {
+  @media (width >= 48rem) and ((height >= 30rem) or (not (pointer: coarse))) {
+    @slot;
+  }
+}
+
 @theme inline {
   --color-el: var(--el-primary);
   --color-el-dark: var(--el-dark);
@@ -41,6 +59,8 @@ body {
 /* Inputs share one look across forms. */
 @utility field-input {
   @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm text-ink outline-none transition;
+  /* 16px on phones: iPhones zoom into anything smaller. */
+  @apply phone:py-2.5 phone:text-base;
   @apply focus:border-el focus:ring-2 focus:ring-el/20 disabled:bg-gray-50 disabled:text-muted;
 }
 

@@ -20,6 +20,8 @@ import { APP_CATALOG, APP_KEYS, isAppKey, type AppKey } from './app-catalog';
 
 export const PRODUCT_NAME = 'Vinnora';
 export const GST_RATE = 0.18;
+/** Service code on Vinnora's own invoices: licensing for the right to use computer software. */
+export const SAC_CODE = '997331';
 export const UPGRADE_URL = 'https://vinnora.com/pricing';
 /** Where people write for a suggestion or a demo. */
 export const CONTACT_EMAIL = 'contact@vinnora.com';

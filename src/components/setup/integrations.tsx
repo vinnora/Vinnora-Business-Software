@@ -111,6 +111,9 @@ POST   ${base}/objects/Enquiry              create  {"name":"Asha Rao","company"
 GET    ${base}/objects/Enquiry/{id}         read
 PATCH  ${base}/objects/Enquiry/{id}         update  {"status":"Contacted"}
 DELETE ${base}/objects/Enquiry/{id}         move to recycle bin`}</pre>
+          <p>
+            When you create records, send an <code>Idempotency-Key</code> header with a value of your own for each new record. If no answer comes back, send the same request with the same key: it is never saved twice.
+          </p>
           <p>Use field API names from the first call. Validation, duplicate and alert rules, lead routing and automations all apply, as they do in the app.</p>
         </div>
       </details>

@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { AccessError } from '@/lib/data/access';
 import { DuplicateError, RecordError, type RecordView } from '@/lib/data/records';
+import { reportError } from '@/lib/ops/report';
 import { apiUser } from './api-auth';
 
 export type ApiUser = NonNullable<Awaited<ReturnType<typeof apiUser>>>;
@@ -21,7 +22,7 @@ export async function withApi(req: Request, fn: (cu: ApiUser) => Promise<Respons
     if (e instanceof DuplicateError) return apiError(409, e.message, { duplicates: e.duplicates.map((d) => ({ id: d.id, name: d.name })) });
     if (e instanceof RecordError) return apiError(e.status, e.message, Object.keys(e.fieldErrors).length ? { fields: e.fieldErrors } : {});
     if (e instanceof AccessError) return apiError(403, e.message);
-    console.error('[api]', e);
+    reportError('api', e);
     return apiError(500, 'Something went wrong');
   }
 }

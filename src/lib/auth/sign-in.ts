@@ -3,10 +3,15 @@ import { eq, sql } from 'drizzle-orm';
 import { headers } from 'next/headers';
 import { audit } from '@/lib/audit/log';
 import { getDb } from '@/lib/db';
-import { orgs, users } from '@/lib/db/schema';
+import { orgs, profiles, users } from '@/lib/db/schema';
 import { SUSPENDED_MESSAGE, workspaceSuspended } from '@/lib/platform/suspension';
+import { rememberDevice } from './known-device';
+import { startSecondStep } from './second-step';
 import { createSession } from './session';
 import { clientIp, ipAllowed } from './sharing';
+import { newSecret } from './totp';
+import { twoStepOf } from './two-step';
+import { twoStepRequired } from './two-step-rule';
 
 export type UserRow = typeof users.$inferSelect;
 
@@ -26,23 +31,41 @@ export async function auditSignIn(user: UserRow, method: SignInMethod, failure?:
   return audit(actor, { category: 'sign-in', action: 'sign-in.failed', summary: `Sign-in with ${HOW[method]} refused: ${failure.message}`, details: { method, reason: failure.reason } });
 }
 
-/** Checks the user may sign in now and starts the session. Returns why not, or null when signed in. */
-export async function startSession(user: UserRow, method: SignInMethod): Promise<string | null> {
+/**
+ * Checks the user may sign in now. Returns why not, or where to go: on to `next` when signed in, or to
+ * the code page when they use two-step sign-in (or must set it up).
+ */
+export async function startSession(user: UserRow, method: SignInMethod, next: string): Promise<{ error: string } | { go: string }> {
   const refuse = async (reason: string, message: string) => {
     await auditSignIn(user, method, { reason, message });
-    return message;
+    return { error: message };
   };
   if (!user.isActive) return refuse('deactivated', 'Your user has been deactivated. Ask your administrator.');
   const db = await getDb();
   // Settings → Security: sign-in only from the workspace's allowed addresses.
-  const [org] = await db.select({ settings: orgs.settings, platform: orgs.platform, parentOrgId: orgs.parentOrgId }).from(orgs).where(eq(orgs.id, user.orgId)).limit(1);
+  const [org] = await db.select({ id: orgs.id, settings: orgs.settings, platform: orgs.platform, parentOrgId: orgs.parentOrgId }).from(orgs).where(eq(orgs.id, user.orgId)).limit(1);
   if (org && (await workspaceSuspended(org))) return refuse('suspended', SUSPENDED_MESSAGE);
   const allowed = org?.settings?.security?.allowedIps;
   if (allowed?.length && !ipAllowed(clientIp(await headers()), allowed)) return refuse('ip-not-allowed', 'Sign-in is not allowed from this network. Ask your administrator.');
-  await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
-  await createSession({ userId: user.id, orgId: user.orgId });
+  if (await twoStepOf(user.id)) {
+    await startSecondStep(user, { method, next });
+    return { go: '/login/two-step' };
+  }
+  const [profile] = user.profileId ? await db.select({ can: profiles.systemPermissions }).from(profiles).where(eq(profiles.id, user.profileId)).limit(1) : [];
+  if (org && twoStepRequired(profile?.can, org)) {
+    await startSecondStep(user, { method, next, setup: newSecret() });
+    return { go: '/login/two-step' };
+  }
+  await finishSignIn(user, method, false);
+  return { go: next };
+}
+
+/** Everything asked for was right: signs this browser in. */
+export async function finishSignIn(user: UserRow, method: SignInMethod, twoStep: boolean) {
+  await (await getDb()).update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+  await createSession({ userId: user.id, orgId: user.orgId, twoStep });
+  await rememberDevice(user.id);
   await auditSignIn(user, method);
-  return null;
 }
 
 /** A same-site path to go to after sign-in, else home. */

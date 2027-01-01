@@ -8,6 +8,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
+import { act } from '@/lib/data/once';
 import { getRecord, RecordError, saveRecord } from '@/lib/data/records';
 import { isId, isoDay, num, rawRecord, str } from '@/lib/finance/system';
 import type { ActionResult } from '@/lib/sales/actions';
@@ -34,16 +35,17 @@ const quantities = (v: unknown) => {
 };
 
 /** Receives a purchase order into a warehouse (lots / serial numbers per line, optional). */
-export async function receivePO(appHref: string, poId: string, input: { warehouse: string; quantities: Record<string, number>; lots?: Record<string, string> }): Promise<ActionResult> {
+export async function receivePO(appHref: string, poId: string, input: { warehouse: string; quantities: Record<string, number>; lots?: Record<string, string> }, requestKey?: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(poId)) return { ok: false, error: 'Invalid request' };
   if (!objectAccess(cu, 'StockMove').create) return { ok: false, error: "You can't record stock movements" };
   if (!isId(input?.warehouse)) return { ok: false, error: 'Choose the warehouse it comes into' };
   const lots: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.lots ?? {}).slice(0, 1000)) if (isId(k) && typeof v === 'string' && v.trim()) lots[k] = v.trim().slice(0, 4000);
-  return run(async () => {
+  const received = { warehouse: input.warehouse, quantities: quantities(input.quantities), lots };
+  return act<ActionResult>(cu, requestKey, `receive ${poId}`, received, async () => {
     await getRecord(cu, 'PurchaseOrder', poId); // must be visible to the user
-    const r = await receivePurchaseOrder(cu, poId, { warehouse: input.warehouse, quantities: quantities(input.quantities), lots });
+    const r = await receivePurchaseOrder(cu, poId, received);
     if (!r.ok) return r;
     revalidatePath(`${appHref}/PurchaseOrder/${poId}`);
     return { ok: true, message: `Received: ${r.moves} stock movement${r.moves === 1 ? '' : 's'}` };
@@ -54,7 +56,7 @@ export async function startStockCount(appHref: string, countId: string): Promise
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(countId)) return { ok: false, error: 'Invalid request' };
   if (!objectAccess(cu, 'StockCountLine').create) return { ok: false, error: "You can't count stock" };
-  return run(async () => {
+  return act<ActionResult>(cu, null, 'start count', countId, async () => {
     const { record } = await getRecord(cu, 'StockCount', countId);
     if (!record.access.edit) return { ok: false, error: "You can't edit this count" };
     const r = await startCount(cu, countId);
@@ -70,7 +72,7 @@ export async function saveStockCounts(appHref: string, countId: string, counted:
   if (!APP.test(appHref) || !isId(countId)) return { ok: false, error: 'Invalid request' };
   const clean: Record<string, number | null> = {};
   for (const [k, v] of Object.entries(counted ?? {}).slice(0, 5000)) if (isId(k)) clean[k] = v === null || v === undefined || String(v) === '' || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v));
-  return run(async () => {
+  return act<ActionResult>(cu, null, 'count', countId, async () => {
     const { record } = await getRecord(cu, 'StockCount', countId);
     if (!record.access.edit) return { ok: false, error: "You can't edit this count" };
     if (record.values.status !== 'In Progress') return { ok: false, error: 'Start the count first' };
@@ -88,7 +90,7 @@ export async function createPickBatches(appHref: string, input: { warehouse: str
   if (!objectAccess(cu, 'PickBatch').create) return { ok: false, error: "You can't make pick batches" };
   const groupBy = ['Carrier', 'Customer', 'Single-product Orders', 'None'].includes(input?.groupBy) ? input.groupBy : 'Carrier';
   const method = ['Single Order', 'Batch', 'Cluster', 'Wave'].includes(input?.method) ? input.method : 'Batch';
-  return run(async () => {
+  return act<ActionResult>(cu, null, 'pick batches', null, async () => {
     const r = await makePickBatches(cu, { warehouse: str(input?.warehouse), groupBy, method, maxOrders: num(input?.maxOrders), maxWeightKg: num(input?.maxWeightKg), reservedOnly: Boolean(input?.reservedOnly) });
     if (!r.ok) return r;
     revalidatePath(`${appHref}/inventory`);
@@ -100,7 +102,7 @@ export async function validatePickBatch(appHref: string, batchId: string): Promi
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(batchId)) return { ok: false, error: 'Invalid request' };
   if (!objectAccess(cu, 'StockMove').create) return { ok: false, error: "You can't record stock movements" };
-  return run(async () => {
+  return act<ActionResult>(cu, null, 'validate batch', batchId, async () => {
     const { record } = await getRecord(cu, 'PickBatch', batchId);
     if (!record.access.edit) return { ok: false, error: "You can't edit this batch" };
     const r = await validateBatch(cu, batchId);
@@ -110,14 +112,15 @@ export async function validatePickBatch(appHref: string, batchId: string): Promi
   });
 }
 
-export async function splitStockPackage(appHref: string, packageId: string, input: { quantities: Record<string, number> }): Promise<ActionResult> {
+export async function splitStockPackage(appHref: string, packageId: string, input: { quantities: Record<string, number> }, requestKey?: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(packageId)) return { ok: false, error: 'Invalid request' };
   if (!objectAccess(cu, 'StockPackage').create) return { ok: false, error: "You can't make packages" };
-  return run(async () => {
+  const take = quantities(input?.quantities);
+  return act<ActionResult>(cu, requestKey, `split ${packageId}`, take, async () => {
     const { record } = await getRecord(cu, 'StockPackage', packageId);
     if (!record.access.edit) return { ok: false, error: "You can't edit this package" };
-    const r = await splitPackage(cu, packageId, quantities(input?.quantities));
+    const r = await splitPackage(cu, packageId, take);
     if (!r.ok) return r;
     return { ok: true, href: `${appHref}/StockPackage/${r.id}` };
   });
@@ -170,7 +173,7 @@ export async function creditReturn(appHref: string, returnId: string): Promise<A
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(returnId)) return { ok: false, error: 'Invalid request' };
   if (!objectAccess(cu, 'CreditNote').create) return { ok: false, error: "You can't create credit notes" };
-  return run(async () => {
+  return act<ActionResult>(cu, null, 'credit return', returnId, async () => {
     await getRecord(cu, 'ReturnOrder', returnId);
     const r = await returnCreditNote(cu, returnId);
     if (!r.ok) return r;
@@ -184,13 +187,14 @@ const QUICK_TYPES = ['Adjustment (+)', 'Adjustment (−)', 'Scrap', 'Transfer Ou
 export async function quickMove(
   appHref: string,
   input: { product: string; warehouse: string; moveType: string; quantity: number; location?: string; toWarehouse?: string; toLocation?: string; lot?: string; scrapReason?: string; reference?: string },
+  requestKey?: string,
 ): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(input?.product) || !isId(input?.warehouse)) return { ok: false, error: 'Choose the product and warehouse' };
   if (!objectAccess(cu, 'StockMove').create) return { ok: false, error: "You can't record stock movements" };
   if (!QUICK_TYPES.includes(input.moveType)) return { ok: false, error: 'Choose what happened' };
   if (!(num(input.quantity) > 0)) return { ok: false, error: 'Enter a quantity above zero' };
-  return run(async () => {
+  return act<ActionResult>(cu, requestKey, 'quick move', input, async () => {
     const product = await rawRecord(cu.org.id, 'Product', input.product);
     await saveRecord(
       cu,

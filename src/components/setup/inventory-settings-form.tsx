@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
-import { BookText, CalendarClock, RefreshCw } from 'lucide-react';
+import { BookText, CalendarClock, PackageX, RefreshCw } from 'lucide-react';
 import { ActiveSwitch } from '@/components/ui/status-toggle';
 import { saveInventorySettings, type InventorySettingsInput } from '@/lib/crm/settings-actions';
 
@@ -36,6 +36,23 @@ export function InventorySettingsForm({ initial, perpetualFrom }: { initial: Inv
             </p>
           </div>
           <ActiveSwitch checked={v.perpetual} onChange={(x) => set('perpetual', x)} label="Perpetual stock valuation" />
+        </div>
+      </section>
+      <section className="card p-5">
+        <div className="flex flex-wrap items-start gap-3">
+          <PackageX className="mt-0.5 h-5 w-5 text-el" />
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold">When there is not enough stock</h2>
+            <p className="text-sm text-muted">What happens when a delivery, transfer, scrap or production needs more than the warehouse holds.</p>
+          </div>
+          <label className="text-sm">
+            <span className="sr-only">When there is not enough stock</span>
+            <select className="field-input" value={v.belowZero} onChange={(e) => set('belowZero', e.target.value as InventorySettingsInput['belowZero'])}>
+              <option value="block">Refuse it (recommended)</option>
+              <option value="warn">Allow it, with a to-do to check</option>
+              <option value="allow">Allow it</option>
+            </select>
+          </label>
         </div>
       </section>
       <section className="card p-5">

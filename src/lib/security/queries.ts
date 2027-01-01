@@ -1,9 +1,9 @@
 /** Data for the Users & Security pages in Settings. Server-only. */
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, isNotNull } from 'drizzle-orm';
 import { isStdApp, objectInApp } from '@/lib/app-scope';
 import type { CurrentUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
-import { profiles, roles, sharingRules, users } from '@/lib/db/schema';
+import { profiles, roles, sharingRules, users, userTwoStep } from '@/lib/db/schema';
 import { listApps, listObjects } from '@/lib/metadata/queries';
 
 type CU = NonNullable<CurrentUser>;
@@ -14,8 +14,9 @@ export async function securityLists(orgId: string) {
   const db = await getDb();
   const [userRows, profileRows, roleRows, ruleRows] = await Promise.all([
     db
-      .select({ id: users.id, name: users.name, email: users.email, title: users.title, phone: users.phone, profileId: users.profileId, roleId: users.roleId, managerId: users.managerId, isActive: users.isActive, lastLoginAt: users.lastLoginAt })
+      .select({ id: users.id, name: users.name, email: users.email, title: users.title, phone: users.phone, profileId: users.profileId, roleId: users.roleId, managerId: users.managerId, isActive: users.isActive, lastLoginAt: users.lastLoginAt, twoStep: isNotNull(userTwoStep.userId).mapWith(Boolean) })
       .from(users)
+      .leftJoin(userTwoStep, eq(userTwoStep.userId, users.id))
       .where(eq(users.orgId, orgId))
       .orderBy(asc(users.name)),
     db.select().from(profiles).where(eq(profiles.orgId, orgId)).orderBy(asc(profiles.name)),

@@ -4,17 +4,17 @@
  * Paying for a plan from the Plan page: start a Razorpay checkout, confirm it, or (when the workspace
  * is locked) continue on the free Starter plan. Administrators only.
  */
-import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { parseApps } from '@/lib/app-catalog';
 import { audit } from '@/lib/audit/log';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { billingState, checkoutQuote, formatDay, offerOf } from '@/lib/billing';
-import { activateOrder, applyOrder } from '@/lib/billing/activate';
+import { applyOrder, changeSubscription, orderOf, rememberOrder } from '@/lib/billing/activate';
+import { takePayment } from '@/lib/billing/settle';
 import { capturePayment, createOrder, fetchPayment, razorpayConfigured, razorpayKeyId, validCheckoutSignature } from '@/lib/billing/razorpay';
-import { getDb } from '@/lib/db';
-import { orgs, type Subscription } from '@/lib/db/schema';
+import type { Subscription } from '@/lib/db/schema';
 import { appsLabel, quote, TERM_MONTHS, type Selection } from '@/lib/pricing';
+import { reportError } from '@/lib/ops/report';
 
 type Fail = { ok: false; error: string };
 
@@ -34,11 +34,6 @@ function selection(raw: RawSelection, cu: Awaited<ReturnType<typeof admin>>): Se
   const users = Math.floor(Number(raw.users));
   if (raw.plan !== 'standard' || !apps.length || !TERM_MONTHS.includes(raw.months) || !(users >= 1 && users <= MAX_USERS)) return null;
   return { plan: 'standard', apps, months: raw.months, users, offer: offerOf(cu.org.subscription, cu.org.createdAt) };
-}
-
-async function saveSubscription(orgId: string, sub: Subscription) {
-  const db = await getDb();
-  await db.update(orgs).set({ subscription: sub }).where(eq(orgs.id, orgId));
 }
 
 /** "2-App Bundle · CRM + Finance · 4 logins · yearly", for the audit trail. */
@@ -74,13 +69,10 @@ export async function startCheckout(raw: RawSelection): Promise<CheckoutStart> {
   try {
     order = await createOrder(c.amount * 100, `org_${cu.org.id.slice(0, 8)}_${Date.now().toString(36)}`, { orgId: cu.org.id, plan: sel.plan, apps: sel.apps.join(','), months: String(sel.months), users: String(sel.users) });
   } catch (e) {
-    console.error('[billing] create order', e);
+    reportError('billing', e, 'create order');
     return { ok: false, error: 'Could not reach the payment service. Try again in a minute.' };
   }
-  await saveSubscription(cu.org.id, {
-    ...sub,
-    order: orderOf(order.id, sel, c),
-  });
+  await rememberOrder(cu.org.id, newOrder(order.id, sel, c));
   await audit(cu, {
     category: 'billing',
     action: 'plan.checkout-started',
@@ -101,29 +93,22 @@ export async function startCheckout(raw: RawSelection): Promise<CheckoutStart> {
 /** Checkout's success callback: verify the signature and the payment, then switch the plan. */
 export async function confirmCheckout(r: { orderId: string; paymentId: string; signature: string }): Promise<{ ok: true } | Fail> {
   const cu = await admin();
-  const order = cu.org.subscription?.order;
-  if (!order || order.id !== r.orderId) return { ok: false, error: 'This payment is for a different checkout. Refresh the page.' };
+  const order = await orderOf(cu.org.id, String(r.orderId));
+  if (!order) return { ok: false, error: 'This payment is for a different checkout. Refresh the page.' };
   if (!validCheckoutSignature(r.orderId, r.paymentId, r.signature)) return { ok: false, error: 'The payment could not be verified' };
+  let p;
   try {
-    let p = await fetchPayment(r.paymentId);
+    p = await fetchPayment(r.paymentId);
     if (p.order_id !== order.id || p.amount !== order.amount * 100 || p.currency !== 'INR') return { ok: false, error: 'The payment does not match this checkout' };
     if (p.status === 'authorized') p = await capturePayment(p.id, p.amount);
     if (p.status !== 'captured') return { ok: false, error: 'The payment has not gone through yet. If money left your account, it is refunded automatically.' };
   } catch (e) {
-    console.error('[billing] confirm', e);
+    reportError('billing', e, 'confirm');
     return { ok: false, error: 'Could not check the payment. If it went through, your plan updates within a few minutes.' };
   }
-  const done = await activateOrder(cu.org.id, order.id, r.paymentId, order.amount);
-  if (done === 'unknown-order') return { ok: false, error: 'The payment does not match this checkout' };
   // 'already': the webhook got there first and recorded it.
-  if (done === 'activated') {
-    await audit(cu, {
-      category: 'billing',
-      action: 'plan.paid',
-      summary: `Paid ${rupees(order.amount)} for ${planText(order)}`,
-      details: { orderId: order.id, paymentId: r.paymentId, plan: order.plan, apps: order.apps, months: order.months, amount: order.amount, gst: order.gst, via: 'checkout' },
-    });
-  }
+  const done = await takePayment(p, 'checkout', cu);
+  if (done.result === 'unmatched') return { ok: false, error: 'We have your payment, but it does not match this checkout. Vinnora has been told and will sort it out with you.' };
   revalidatePath('/', 'layout');
   return { ok: true };
 }
@@ -137,14 +122,14 @@ export async function activateWithoutPayment(raw: RawSelection): Promise<{ ok: t
   const sub = cu.org.subscription ?? { months: sel.months, startedAt: new Date().toISOString() };
   const c = checkoutQuote(sub, sel);
   const id = `dev_${Date.now().toString(36)}`;
-  await saveSubscription(cu.org.id, applyOrder({ ...sub, order: orderOf(id, sel, c) }, id));
+  await changeSubscription(cu.org.id, (now) => applyOrder(now ?? sub, newOrder(id, sel, c), id));
   await audit(cu, { category: 'billing', action: 'plan.activated-free', summary: `Switched to ${planText(sel)} without payment (development server)`, details: { ...sel, amount: c.amount } });
   revalidatePath('/', 'layout');
   return { ok: true };
 }
 
-/** The order remembered on the workspace until it is paid. */
-function orderOf(id: string, sel: Selection, c: ReturnType<typeof checkoutQuote>): NonNullable<Subscription['order']> {
+/** What is being paid for, as quoted now. */
+function newOrder(id: string, sel: Selection, c: ReturnType<typeof checkoutQuote>): NonNullable<Subscription['order']> {
   return {
     id,
     plan: sel.plan,
@@ -165,14 +150,22 @@ export async function continueOnStarter(): Promise<{ ok: true } | Fail> {
   const cu = await admin();
   const sub = cu.org.subscription;
   if (billingState(sub).kind !== 'unpaid') return { ok: false, error: 'Your plan is paid up; nothing to change' };
-  const { order: _o, paidUntil: _p, ...rest } = sub ?? { months: 1, startedAt: new Date().toISOString() };
-  void _o;
-  void _p;
   // The free plan has one app: the first one the workspace had.
-  const { trialEnds: _t, ...kept } = rest as Subscription;
-  void _t;
-  const app = parseApps(kept.apps ?? []).slice(0, 1);
-  await saveSubscription(cu.org.id, { ...kept, plan: 'starter', apps: app.length ? app : ['crm'], users: 2, months: 1, pricePerMonth: 0, status: 'active', startedAt: new Date().toISOString() });
+  const app = parseApps(sub?.apps ?? []).slice(0, 1);
+  let paid = false;
+  await changeSubscription(cu.org.id, (now) => {
+    // Paid for in the meantime: the plan stays.
+    if (now && billingState(now).kind !== 'unpaid') {
+      paid = true;
+      return now;
+    }
+    const { order: _o, paidUntil: _p, trialEnds: _t, ...kept } = now ?? ({ months: 1, startedAt: new Date().toISOString() } as Subscription);
+    void _o;
+    void _p;
+    void _t;
+    return { ...kept, plan: 'starter', apps: app.length ? app : ['crm'], users: 2, months: 1, pricePerMonth: 0, status: 'active', startedAt: new Date().toISOString() };
+  });
+  if (paid) return { ok: false, error: 'Your plan is paid up; nothing to change' };
   await audit(cu, { category: 'billing', action: 'plan.starter-chosen', summary: 'Moved to the free plan instead of paying', details: { from: sub?.plan ?? null, app: app[0] ?? 'crm' } });
   revalidatePath('/', 'layout');
   return { ok: true };

@@ -1,6 +1,6 @@
 /**
  * "Overview | List" in the header of a summary page and of its record list, which share one tab
- * (PAGE_RECORDS). Sits beside the page title so the page keeps its full height. Server component.
+ * (PAGE_RECORDS). Not on phones, whose Menu lists both. Sits beside the page title so the page keeps its full height. Server component.
  */
 import Link from 'next/link';
 import { headers } from 'next/headers';
@@ -18,7 +18,7 @@ export async function ViewSwitch() {
   const onList = path === pair.list;
   const cls = (on: boolean) => `inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition ${on ? 'bg-white font-semibold text-el-dark shadow-sm' : 'text-gray-600 hover:text-ink'}`;
   return (
-    <nav className="inline-flex shrink-0 rounded-lg border border-line bg-gray-100 p-0.5" aria-label="View">
+    <nav className="inline-flex phone:hidden shrink-0 rounded-lg border border-line bg-gray-100 p-0.5" aria-label="View">
       <Link href={pair.overview} className={cls(!onList)} aria-current={!onList ? 'page' : undefined}>
         <LayoutDashboard className="h-4 w-4" /> Overview
       </Link>

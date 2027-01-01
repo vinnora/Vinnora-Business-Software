@@ -309,14 +309,39 @@ async function Gst({ cu, from, to, basis, base, q }: { cu: CU; from: string; to:
           </Link>
         ))}
       </div>
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className={`grid gap-3 ${t.rcmTax ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
         <Kpi label="Outward taxable value" value={money(t.outTaxable)} />
         <Kpi label="Output tax" value={money(t.outTax)} hint={t.creditTax ? `less ${money(t.creditTax)} on credit notes` : undefined} />
+        {t.rcmTax !== 0 && <Kpi label="Reverse charge to pay" value={money(t.rcmTax)} hint="In cash, not from credit" />}
         <Kpi label="Input tax credit" value={money(t.itc)} />
         <Kpi label={t.net >= 0 ? 'Net GST payable' : 'Net GST credit'} value={money(Math.abs(t.net))} />
       </div>
+      <section className="card overflow-x-auto">
+        <h2 className="border-b border-line px-4 py-2.5 font-semibold">By GSTR-3B box</h2>
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-left text-xs text-muted">
+            <tr>
+              <th className="px-4 py-2">Box</th>
+              <th className="px-4 py-2">What goes there</th>
+              <th className="px-4 py-2 text-right">Taxable</th>
+              <th className="px-4 py-2 text-right">Tax</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line tabular-nums">
+            {g.boxes.map((b) => (
+              <tr key={b.box}>
+                <td className="whitespace-nowrap px-4 py-1.5 font-medium">{b.box}</td>
+                <td className="px-4 py-1.5">{b.label}</td>
+                <td className="px-4 py-1.5 text-right">{money(b.taxable)}</td>
+                <td className="px-4 py-1.5 text-right">{money(b.tax)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
       {table('Outward supplies (invoices)', g.outward)}
       {table('Credit notes', g.credits)}
+      {g.reverse.length > 0 && table('Purchases under reverse charge (tax you pay)', g.reverse)}
       {table('Inward supplies (vendor bills, input tax credit)', g.inward)}
       <p className="text-xs text-muted">
         Vendor bills record GST as one amount, shown under IGST. Check figures against your GSTR-2B before filing. The return box for each tax is on the Taxes list.

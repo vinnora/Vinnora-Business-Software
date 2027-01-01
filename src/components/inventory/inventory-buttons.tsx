@@ -5,6 +5,7 @@ import { useRef, useState, useTransition } from 'react';
 import { PackageOpen, Printer, Scissors } from 'lucide-react';
 import type { ActionResult } from '@/lib/sales/actions';
 import { Popover } from '@/components/ui/popover';
+import { useOnce } from '@/components/ui/use-once';
 
 function Result({ msg }: { msg: { ok: boolean; text: string } | null }) {
   if (!msg) return null;
@@ -39,7 +40,7 @@ export function QuantityDialog({
   leftLabel = 'Left',
   qtyLabel = 'Now',
 }: {
-  action: (input: { warehouse: string; quantities: Record<string, number>; lots: Record<string, string> }) => Promise<ActionResult>;
+  action: (input: { warehouse: string; quantities: Record<string, number>; lots: Record<string, string> }, requestKey: string) => Promise<ActionResult>;
   lines: QtyLine[];
   warehouses?: { id: string; name: string }[];
   defaultWarehouse?: string;
@@ -58,6 +59,7 @@ export function QuantityDialog({
   const [lots, setLots] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  const once = useOnce();
   const Icon = icon === 'split' ? Scissors : PackageOpen;
   const btn = useRef<HTMLButtonElement>(null);
   return (
@@ -72,7 +74,7 @@ export function QuantityDialog({
             e.preventDefault();
             start(async () => {
               const quantities = Object.fromEntries(Object.entries(qty).map(([k, q]) => [k, Number(q) || 0]));
-              const r = await action({ warehouse, quantities, lots });
+              const r = await once((key) => action({ warehouse, quantities, lots }, key));
               setMsg(r.ok ? { ok: true, text: r.message ?? 'Done' } : { ok: false, text: r.error });
               if (r.ok) {
                 setOpen(false);
@@ -302,7 +304,7 @@ export function QuickMoveForm({
   warehouses: { id: string; name: string }[];
   locations: { id: string; name: string; warehouse: string }[];
   lots: { id: string; name: string }[];
-  action: (input: { product: string; warehouse: string; moveType: string; quantity: number; location?: string; toWarehouse?: string; toLocation?: string; lot?: string; scrapReason?: string }) => Promise<ActionResult>;
+  action: (input: { product: string; warehouse: string; moveType: string; quantity: number; location?: string; toWarehouse?: string; toLocation?: string; lot?: string; scrapReason?: string }, requestKey: string) => Promise<ActionResult>;
 }) {
   const router = useRouter();
   const [warehouse, setWarehouse] = useState(warehouses[0]?.id ?? '');
@@ -315,6 +317,7 @@ export function QuickMoveForm({
   const [reason, setReason] = useState('Damaged in Storage');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  const once = useOnce();
   const here = locations.filter((l) => l.warehouse === warehouse);
   const there = locations.filter((l) => l.warehouse === (toWarehouse || warehouse));
   return (
@@ -323,7 +326,7 @@ export function QuickMoveForm({
       onSubmit={(e) => {
         e.preventDefault();
         start(async () => {
-          const r = await action({ product, warehouse, moveType, quantity: Number(quantity), location: location || undefined, toWarehouse: toWarehouse || undefined, toLocation: toLocation || undefined, lot: lot || undefined, scrapReason: moveType === 'Scrap' ? reason : undefined });
+          const r = await once((key) => action({ product, warehouse, moveType, quantity: Number(quantity), location: location || undefined, toWarehouse: toWarehouse || undefined, toLocation: toLocation || undefined, lot: lot || undefined, scrapReason: moveType === 'Scrap' ? reason : undefined }, key));
           setMsg(r.ok ? { ok: true, text: r.message ?? 'Recorded' } : { ok: false, text: r.error });
           if (r.ok) router.refresh();
         });

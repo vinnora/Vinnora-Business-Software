@@ -9,11 +9,11 @@ import { getDb } from '@/lib/db';
 import { objects, records, type FilterCondition } from '@/lib/db/schema';
 import { matchCondition } from '@/lib/data/conditions';
 import { describeObject } from '@/lib/metadata/describe';
-import { AUDIENCE_OBJECTS } from '@/lib/metadata/marketing-objects';
 import { normalizeMobile } from '@/lib/automation/senders';
 import { isId, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { eqData } from '@/lib/inventory/stock';
 import { byIds, personOf, type Person } from './common';
+import { filterPathProblem, isAudienceObject } from './privacy';
 
 export type Channel = 'Email' | 'SMS' | 'WhatsApp';
 export interface Cond {
@@ -89,7 +89,9 @@ async function pathValues(orgId: string, api: string, rows: (RawRecord & { creat
 
 /** The records of an object that match the conditions (all, or any). */
 export async function matchFilter(orgId: string, api: string, conds: Cond[], mode: 'all' | 'any' = 'all', limit = 50000): Promise<RawRecord[]> {
-  if (!(AUDIENCE_OBJECTS as readonly string[]).includes(api) && !(await describeObject(orgId, api))) return [];
+  if (!isAudienceObject(api)) return [];
+  // A saved filter on a private or missing field matches nobody: dropping the condition would widen it.
+  for (const c of conds) if (await filterPathProblem(orgId, api, c.field)) return [];
   const rows = await rowsOf(orgId, api, limit);
   if (!conds.length) return rows;
   const values = new Map<string, Map<string, unknown>>();
@@ -107,20 +109,21 @@ export interface FilterField {
   options?: string[];
 }
 
-/** Fields the filter editor offers: the object's own, and one hop through each link. */
-export async function filterFields(orgId: string, api: string): Promise<FilterField[]> {
-  const def = await describeObject(orgId, api);
+/** Fields the filter editor offers this user: the object's own, and one hop through each link. */
+export async function filterFields(cu: CU, api: string): Promise<FilterField[]> {
+  const orgId = cu.org.id;
+  const def = isAudienceObject(api) ? await describeObject(orgId, api) : null;
   if (!def) return [];
   const usable = (t: string) => !['formula', 'rollup', 'encrypted', 'richtext', 'longtext', 'file', 'image'].includes(t);
   const out: FilterField[] = [];
   for (const f of def.fields) {
-    if (!usable(f.type) || ['updatedAt', 'createdById', 'updatedById'].includes(f.apiName)) continue;
+    if (!usable(f.type) || ['updatedAt', 'createdById', 'updatedById'].includes(f.apiName) || (await filterPathProblem(orgId, api, f.apiName, cu))) continue;
     out.push({ path: f.apiName, label: f.label, type: f.type, options: f.settings.values?.map((v) => v.value) });
   }
   for (const f of def.fields.filter((x) => ['lookup', 'masterdetail'].includes(x.type) && x.settings.referenceTo && x.settings.referenceTo !== 'User')) {
     const sub = await describeObject(orgId, f.settings.referenceTo!);
     for (const g of sub?.fields ?? []) {
-      if (!usable(g.type) || (g.isSystem && g.apiName !== 'name')) continue;
+      if (!usable(g.type) || (g.isSystem && g.apiName !== 'name') || (await filterPathProblem(orgId, api, `${f.apiName}.${g.apiName}`, cu))) continue;
       out.push({ path: `${f.apiName}.${g.apiName}`, label: `${f.label} → ${g.label}`, type: g.type, options: g.settings.values?.map((v) => v.value) });
     }
   }

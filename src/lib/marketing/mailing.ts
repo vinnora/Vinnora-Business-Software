@@ -11,6 +11,7 @@ import { isId, num, patchData, rawRecord, rawRecords, str, type CU, type RawReco
 import { eqData } from '@/lib/inventory/stock';
 import { audiencePeople, reachable, type Channel } from './audience';
 import { bump, fill, insertRows, mkt, mToken, originFor, patchMarketing, shortCode, type Person, type Result, type Values } from './common';
+import { isAudienceObject, publicData } from './privacy';
 import { esc, parseBlocks, plainText, renderEmail, smsParts } from './email-design';
 import { sendMail, sendSms, sendWa, smsReady, type Sent } from './senders';
 
@@ -292,9 +293,9 @@ export function fillHtml(html: string, p: Person | null) {
 
 async function personFor(orgId: string, t: RawRecord): Promise<Person> {
   const api = str(t.data.personObject);
-  const rec = isId(t.data.personId) && api && api !== 'User' ? await rawRecord(orgId, api, t.data.personId) : null;
+  const rec = isAudienceObject(api) ? await rawRecord(orgId, api, t.data.personId) : null;
   const name = str(t.data.recipient) || rec?.name || '';
-  return { object: api, id: str(t.data.personId), name, firstName: str(rec?.data.firstName) || name.split(' ')[0] || '', email: str(t.data.email), mobile: str(t.data.mobile), data: rec?.data ?? {} };
+  return { object: api, id: str(t.data.personId), name, firstName: str(rec?.data.firstName) || name.split(' ')[0] || '', email: str(t.data.email), mobile: str(t.data.mobile), data: rec ? publicData(api, rec.data) : {} };
 }
 
 /** Takes (or with a negative number, gives back) SMS credits. False when there aren't enough. */

@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Ban, CheckCircle2 } from 'lucide-react';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
-import { reactivateWorkspace, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
+import { checkPayments, reactivateWorkspace, resetSubscriberTwoStep, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
 import { FREE_LIMITS, priceLabel, quote, TERMS, type PlanKey } from '@/lib/pricing';
 
 function useSave() {
@@ -29,6 +29,70 @@ function Status({ status }: { status: { ok: boolean; text: string } | null }) {
     <span role={status.ok ? 'status' : 'alert'} className={`text-sm ${status.ok ? 'text-emerald-700' : 'text-red-700'}`}>
       {status.text}
     </span>
+  );
+}
+
+export function CheckPaymentsButton() {
+  const s = useSave();
+  return (
+    <span className="flex flex-wrap items-center gap-3">
+      <button type="button" className="btn-secondary" disabled={s.pending} onClick={() => s.run(() => checkPayments())}>
+        {s.pending ? 'Checking…' : 'Check with Razorpay now'}
+      </button>
+      <Status status={s.status} />
+    </span>
+  );
+}
+
+/** A payment that needs a look, with what was done about it. */
+export function ResolvePayment({ id }: { id: string }) {
+  const [note, setNote] = useState('');
+  const s = useSave();
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <input className="field-input w-56" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was done" aria-label="What was done about this payment" maxLength={300} />
+      <button type="button" className="btn-secondary" disabled={s.pending || note.trim().length < 3} onClick={() => s.run(() => resolvePayment(id, note))}>
+        Dealt with
+      </button>
+      <Status status={s.status} />
+    </span>
+  );
+}
+
+/** Lets someone who lost their phone and recovery codes set up a new authenticator app. */
+export function TwoStepCard({ orgId, people }: { orgId: string; people: { id: string; name: string; email: string }[] }) {
+  const [who, setWho] = useState('');
+  const [reason, setReason] = useState('');
+  const s = useSave();
+  if (!people.length) return null;
+  return (
+    <section className="card space-y-3 p-5">
+      <h2 className="font-semibold">Lost authenticator app</h2>
+      <p className="text-sm text-muted">Another administrator of theirs can do this under Settings → Users. Reset it here only when they have none, and only after checking who is asking on a phone number you already have.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">User</span>
+          <select className="field-input" value={who} onChange={(e) => (s.clear(), setWho(e.target.value))}>
+            <option value="">Choose…</option>
+            {people.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.email})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">How you checked</span>
+          <input className="field-input" maxLength={300} value={reason} onChange={(e) => (s.clear(), setReason(e.target.value))} placeholder="Called the number on file" />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="btn-secondary" disabled={s.pending || !who || reason.trim().length < 3} onClick={() => s.run(() => resetSubscriberTwoStep(orgId, who, reason), () => setReason(''))}>
+          {s.pending ? 'Resetting…' : 'Reset two-step sign-in'}
+        </button>
+        <Status status={s.status} />
+      </div>
+    </section>
   );
 }
 

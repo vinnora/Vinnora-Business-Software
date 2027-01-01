@@ -4,10 +4,12 @@
  * e-signature, and hiring in one click (employee, contract from the template, onboarding plan).
  * Server-only.
  */
+import { attempt } from '@/lib/db';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { addDays, eqData } from '@/lib/inventory/stock';
 import { gradeWorksheet, parseWorksheet } from '@/lib/manufacturing/quality';
 import { siteOrigin } from '@/lib/crm/share-link';
+import { createPublicLink } from '@/lib/public-links';
 import { sendEmail } from '@/lib/automation/senders';
 import { attachFiles } from '@/lib/sales/inbound';
 import { WEEKDAYS } from '@/lib/metadata/hr-objects';
@@ -24,7 +26,7 @@ export async function applicantBeforeSave(next: Values, before: Values | null) {
 }
 
 export async function applicantAfterSave(cu: CU, id: string, saved: Values, before: Values | null) {
-  if (saved.stage === 'Hired' && before?.stage !== 'Hired' && !isId(saved.employee)) await hire(cu, id).catch((e) => console.error('[recruitment] hire', e));
+  if (saved.stage === 'Hired' && before?.stage !== 'Hired' && !isId(saved.employee)) await attempt('[recruitment] hire', () => hire(cu, id));
 }
 
 export async function publishedJobs(orgId: string) {
@@ -311,17 +313,20 @@ export async function hire(cu: CU, applicantId: string): Promise<Result> {
   return { ok: true, id: empId, message: `${app.name} hired${wage > 0 ? ' with a running contract' : ''}${launched?.ok ? `; ${launched.message}` : ''}. ${welcome.message}` };
 }
 
-export const welcomeLink = async (employeeId: string) => `${await siteOrigin()}/hr/welcome/${hrToken('welcome', employeeId)}`;
+/** A new joining-form link: works once, for 7 days. Links sent earlier stop working. */
+export const welcomeLink = async (cu: CU, employeeId: string) => `${await siteOrigin()}/hr/welcome/${await createPublicLink(cu.org.id, 'welcome', employeeId, cu.user.id)}`;
 
 /** Self-onboarding: the new joiner fills in their own personal, bank and statutory details from a private link. */
 export async function sendWelcome(cu: CU, employeeId: string): Promise<{ ok: true; message: string; href: string }> {
   const emp = await rawRecord(cu.org.id, 'Employee', employeeId);
-  const link = await welcomeLink(employeeId);
+  const link = await welcomeLink(cu, employeeId);
   const to = str(emp?.data.personalEmail) || str(emp?.data.workEmail);
   const r = to ? await sendEmail({ fromName: cu.org.name, replyTo: cu.user.email, to: [to], subject: `Welcome to ${cu.org.name}: your joining details`, text: `Hello ${emp?.name ?? ''},
 
 Welcome aboard! Before your first day, please fill in your personal, bank and ID details here:
 ${link}
+
+The link works once and expires in 7 days.
 
 ${cu.org.name}` }) : { status: 'skipped' as const };
   return { ok: true, href: link, message: r.status === 'done' ? `Welcome form sent to ${to}` : `Welcome form link: ${link}` };

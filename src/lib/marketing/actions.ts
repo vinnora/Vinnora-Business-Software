@@ -14,6 +14,7 @@ import { isId, num, patchData, rawRecord, rawRecords, str, type CU } from '@/lib
 import { eqData } from '@/lib/inventory/stock';
 import { AUDIENCE_OBJECTS } from '@/lib/metadata/marketing-objects';
 import type { ActionResult } from '@/lib/sales/actions';
+import { filterPathProblem, mergeProblem, readableData } from './privacy';
 import { matchFilter, mobileKey, parseConditions, reachable } from './audience';
 import { canMarket, EMAIL_RE, insertRows, mkt, originFor, patchMarketing, seal, type Result } from './common';
 import { parseBlocks, smsParts, themeOf } from './email-design';
@@ -154,6 +155,8 @@ export async function saveEmailDesign(id: string, input: { blocks: unknown; them
   const blocks = parseBlocks(input?.blocks).slice(0, 80);
   const json = JSON.stringify(blocks);
   if (json.length > 120_000) return bad('The design is too big: use fewer or shorter blocks');
+  const why = await mergeProblem(cu, [json]);
+  if (why) return bad(why);
   return run(async () => {
     await saveRecord(cu, 'EmailCampaign', id, { subject: str(input.subject).slice(0, 255), previewText: str(input.previewText).slice(0, 255) || null, theme: themeOf(input.theme).name }, { quiet: true, skipDuplicateCheck: true });
     await patchData(cu.org.id, id, { blocks: json });
@@ -185,6 +188,10 @@ async function countFor(cu: CU, input: FilterInput) {
   const api = (AUDIENCE_OBJECTS as readonly string[]).includes(input.targetObject) ? input.targetObject : 'Contact';
   if (!objectAccess(cu, api).read) return { error: 'You can’t see these records' };
   const conds = parseConditions(input.conditions);
+  for (const c of conds) {
+    const why = await filterPathProblem(cu.org.id, api, c.field, cu);
+    if (why) return { error: why };
+  }
   const rows = await matchFilter(cu.org.id, api, conds, input.matchMode === 'Any condition' ? 'any' : 'all', 50000);
   const { personOf } = await import('./common');
   const people = rows.map((r) => personOf(api, r));
@@ -484,6 +491,7 @@ export async function smsFromRecord(object: string, id: string, text: string): P
   if (!r) return bad('Not found');
   const { personOf, fill } = await import('./common');
   const p = personOf(object, r);
+  p.data = readableData(cu, object, r.data);
   const to = mobileKey(p.mobile);
   const msg = fill(str(text), p).slice(0, 1000);
   if (!to) return bad('No mobile number on this record');

@@ -11,6 +11,7 @@ import { revalidatePath } from 'next/cache';
 import { openShareToken, sharePath } from '@/lib/crm/share-link';
 import { getRecord, RecordError, saveRecord } from '@/lib/data/records';
 import { isId, isoDay, patchData, rawRecord, str, type CU } from '@/lib/finance/system';
+import { reportError } from '@/lib/ops/report';
 
 export type PortalResult = { ok: true; message: string; payUrl?: string } | { ok: false; error: string };
 
@@ -123,7 +124,7 @@ export async function acceptQuotation(token: string, input: { name: string; sign
         done = await orderAndInvoice(q.cu, q.id);
       } catch (e) {
         if (!(e instanceof RecordError)) throw e;
-        console.error('[quote accept] order and invoice', e.message, e.fieldErrors);
+        reportError('quote accept', e, 'order and invoice');
       }
       if (done) {
         await saveRecord(

@@ -269,7 +269,8 @@ const when = (iso: string, tz: string) => new Date(iso).toLocaleString('en-IN', 
 
 /** Emails about a booking: to the customer (and guests), the host and the "also tell" list. */
 export async function bookingEmails(cu: CU, type: RawRecord, a: RawRecord, what: 'booked' | 'cancelled' | 'moved' | 'confirmed' | 'reminder') {
-  const { sendEmail } = await import('@/lib/automation/senders');
+  const { sendOrQueue } = await import('@/lib/automation/outbox');
+  const email = (to: string[], subject: string, text: string) => sendOrQueue(cu.org.id, { kind: 'email', payload: { fromName: cu.org.name, to, subject, text } });
   const { googleCalendarLink } = await import('@/lib/sales/calendar');
   const tz = str(a.data.timezone) || str(type.data.timezone) || 'Asia/Kolkata';
   const manage = `${appOrigin()}/book/manage/${bookingToken(a.id)}`;
@@ -285,19 +286,18 @@ export async function bookingEmails(cu: CU, type: RawRecord, a: RawRecord, what:
   const cal = what === 'cancelled' ? '' : `Add to Google Calendar: ${googleCalendarLink({ title: `${type.name} – ${cu.org.name}`, startAt: str(a.data.startAt), endAt: str(a.data.endAt) || str(a.data.startAt), details: str(a.data.meetingLink), location: str(a.data.meetingLink) || str(type.data.location) })}`;
   const toCustomer = [str(a.data.email), ...str(a.data.guests).split(/[,;\s]+/)].filter((x) => EMAIL_RE.test(x));
   if (toCustomer.length) {
-    await sendEmail({
-      fromName: cu.org.name,
-      to: toCustomer,
-      subject: `${head}: ${type.name}`,
-      text: `Hello ${str(a.data.bookedBy)},\n\n${head}.\n\n${lines.join('\n')}\n\n${cal}${what === 'cancelled' ? '' : `\n\nTo cancel or move it: ${manage}`}\n\n${cu.org.name}`,
-    });
+    await email(
+      toCustomer,
+      `${head}: ${type.name}`,
+      `Hello ${str(a.data.bookedBy)},\n\n${head}.\n\n${lines.join('\n')}\n\n${cal}${what === 'cancelled' ? '' : `\n\nTo cancel or move it: ${manage}`}\n\n${cu.org.name}`,
+    );
   }
   if (what === 'reminder') return;
   const cc = str(type.data.ccEmails).split(/[,;\s]+/).filter((x) => EMAIL_RE.test(x));
   const staffText = `${str(a.data.bookedBy)} <${str(a.data.email)}>${str(a.data.mobile) ? ` ${str(a.data.mobile)}` : ''}\n${lines.join('\n')}${str(a.data.answers) ? `\n\n${str(a.data.answers)}` : ''}${appOrigin() ? `\n\n${appOrigin()}/app/crm/Appointment/${a.id}` : ''}`;
   const subject = `${what === 'booked' ? 'New booking' : what === 'cancelled' ? 'Booking cancelled' : what === 'moved' ? 'Booking moved' : 'Booking confirmed'}: ${type.name}, ${when(str(a.data.startAt), str(type.data.timezone))}`;
   await emailUsers(cu, [a.data.assignedTo ?? type.ownerId], subject, staffText, { includeSelf: true });
-  if (cc.length) await sendEmail({ fromName: cu.org.name, to: cc, subject, text: staffText });
+  if (cc.length) await email(cc, subject, staffText);
 }
 
 /** What the customer may still do with a booking (cancel or move before the type's cut-off). */

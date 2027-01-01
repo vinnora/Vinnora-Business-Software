@@ -5,9 +5,10 @@
  * replenishment, make-to-order and drop-ship, and blanket order call-offs. Server-only.
  */
 import { sql } from 'drizzle-orm';
-import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { withLock } from '@/lib/db/lock';
+import { isId, isoDay, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { kitOf, unitInfo } from '@/lib/sales/fulfil';
-import { addDays, clean, eqData, isStocked, onHand, round3, type Values } from './stock';
+import { addDays, clean, eqData, isStocked, onHand, round3, round6, withStock, type Values } from './stock';
 
 const RECEIVABLE = ['Sent', 'Confirmed', 'Partly Received', 'Received'];
 const OPEN_PO = ['Draft', 'Awaiting Approval', 'Sent', 'Confirmed', 'Partly Received'];
@@ -55,10 +56,11 @@ export async function recountReceived(cu: CU, poId: string) {
   }
   const status = all && some ? 'Received' : some ? 'Partly Received' : null;
   if (status && status !== po.data.status && RECEIVABLE.includes(str(po.data.status))) {
-    const { saveRecord } = await import('@/lib/data/records');
+    const { isRefusal, saveRecord } = await import('@/lib/data/records');
     try {
       await saveRecord(cu, 'PurchaseOrder', poId, { status });
-    } catch {
+    } catch (e) {
+      if (!isRefusal(e)) throw e;
       await patchData(orgId, poId, { status });
     }
   }
@@ -90,9 +92,18 @@ export async function receivableLines(orgId: string, poId: string) {
 /**
  * Receives what was entered for each line into a warehouse: one Done goods receipt per line, in the
  * product's stock unit (a line bought in tonnes comes in as kilos), at the line's net price per
- * stock unit. A drop-ship order is delivered straight on to its sales order's customer.
+ * stock unit. A drop-ship order is delivered straight on to its sales order's customer. All of the lines
+ * come in, or none.
  */
 export async function receivePurchaseOrder(cu: CU, poId: string, input: ReceiveInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
+  // One at a time, so the same line is never received twice.
+  return withLock(`receive:${cu.org.id}:${poId}`, async () => {
+    const products = (await poLines(cu.org.id, poId)).filter((l) => num(input.quantities[l.id]) > 0).map((l) => l.data.product);
+    return withStock(cu.org.id, products, () => receiveNow(cu, poId, input));
+  });
+}
+
+async function receiveNow(cu: CU, poId: string, input: ReceiveInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const po = await rawRecord(orgId, 'PurchaseOrder', poId);
   if (!po) return { ok: false, error: 'Purchase order not found' };
@@ -122,7 +133,7 @@ export async function receivePurchaseOrder(cu: CU, poId: string, input: ReceiveI
         moveType: 'Goods Receipt',
         quantity: round3(q * l.per),
         unit: l.baseUnit || undefined,
-        unitCost: net > 0 ? round2(net / l.per) : undefined,
+        unitCost: net > 0 ? round6(net / l.per) : undefined,
         moveDate: day,
         status: 'Done',
         purchaseOrder: poId,
@@ -220,8 +231,8 @@ export async function purchaseLineDefaults(cu: CU, next: Values, isNew: boolean)
   if (blanket !== null) next.unitPrice = blanket;
   else {
     const v = isId(po.data.vendor) ? await vendorFor(orgId, product, num(next.quantity) * per, po.data.vendor) : null;
-    if (v && v.price > 0) next.unitPrice = round2(v.price * per);
-    else if (num(product.data.costPrice) > 0) next.unitPrice = round2(num(product.data.costPrice) * per);
+    if (v && v.price > 0) next.unitPrice = round6(v.price * per);
+    else if (num(product.data.costPrice) > 0) next.unitPrice = round6(num(product.data.costPrice) * per);
   }
 }
 
@@ -277,7 +288,7 @@ export async function draftPurchase(cu: CU, vendor: string, lines: BuyLine[], o:
       continue;
     }
     const v = await vendorFor(orgId, l.product, l.qty, vendor);
-    const price = round2((v?.price ?? num(l.product.data.costPrice)) * per);
+    const price = round6((v?.price ?? num(l.product.data.costPrice)) * per);
     await saveRecord(
       cu,
       'PurchaseOrderLine',

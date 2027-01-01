@@ -45,7 +45,7 @@ import {
   type StdField,
   type StdObject,
 } from './field-helpers';
-import { FINANCE_EXTRA_OBJECTS, FINANCE_FIELD_ADDITIONS } from './finance-objects';
+import { BILL_TOTAL, FINANCE_EXTRA_OBJECTS, FINANCE_FIELD_ADDITIONS } from './finance-objects';
 import { SALES_FIELD_ADDITIONS } from './sales-objects';
 import { INVENTORY_FIELD_ADDITIONS, INVENTORY_OBJECTS, OUTWARD_MOVES, STOCK_VALUE } from './inventory-objects';
 import { MANUFACTURING_FIELD_ADDITIONS, MANUFACTURING_OBJECTS } from './manufacturing-objects';
@@ -53,7 +53,7 @@ import { PLM_PURCHASE_FIELD_ADDITIONS, PLM_PURCHASE_OBJECTS } from './plm-purcha
 import { MARKETING_EXTRA_OBJECTS, MARKETING_FIELD_ADDITIONS } from './marketing-objects';
 import { SERVICE_EXTRA_OBJECTS, SERVICE_FIELD_ADDITIONS } from './service-objects';
 import { FLEET_FIELD_ADDITIONS, FLEET_OBJECTS } from './fleet-objects';
-import { ESI_EMPLOYEE, HR_FIELD_ADDITIONS, HR_OBJECTS, HR_PRIVATE_EXTRA, LEAVE_DAYS, NET_PAY, PF_EMPLOYEE } from './hr-objects';
+import { ESI_EMPLOYEE, HR_FIELD_ADDITIONS, HR_OBJECTS, HR_PRIVATE_EXTRA, LEAVE_DAYS, NET_PAY, PF_EMPLOYEE, TOTAL_DEDUCTIONS } from './hr-objects';
 
 const PRIORITY = withDefault('Normal', 'Low', 'Normal', 'High', 'Urgent');
 const ACTIVE = (label = 'Active') => check('isActive', label, { settings: { defaultValue: true } });
@@ -393,7 +393,7 @@ const finance: StdObject[] = [
       ]),
       pct('tdsRate', 'TDS Rate (%)'),
       formula('tdsAmount', 'TDS to Deduct', 'ROUND(taxableAmount * BLANKVALUE(tdsRate, 0) / 100, 0)', 'currency', { locked: true }),
-      formula('billTotal', 'Bill Total', 'taxableAmount + BLANKVALUE(gstAmount, 0)', 'currency', { locked: true }),
+      formula('billTotal', 'Bill Total', BILL_TOTAL, 'currency', { locked: true }),
       formula('netPayable', 'Net Payable', 'billTotal - tdsAmount', 'currency', { locked: true }),
       money('amountPaid', 'Amount Paid'),
       formula('balanceDue', 'Balance Due', 'netPayable - BLANKVALUE(amountPaid, 0) - BLANKVALUE(paidViaPayments, 0) - BLANKVALUE(debitNotes, 0)', 'currency', { locked: true }),
@@ -1383,13 +1383,13 @@ const people: StdObject[] = [
       formula('gross', 'Gross Earnings', 'basic + BLANKVALUE(hra, 0) + BLANKVALUE(specialAllowance, 0) + BLANKVALUE(otherEarnings, 0)', 'currency', { locked: true }),
       formula('pfEmployee', 'PF (Employee 12%)', PF_EMPLOYEE, 'currency', {
         locked: true,
-        helpText: '12% of Basic + DA up to the ₹15,000 wage ceiling.',
+        helpText: '12% of Basic + DA, up to the PF wage limit of the period.',
       }),
       formula('esiEmployee', 'ESI (Employee 0.75%)', ESI_EMPLOYEE, 'currency', { locked: true, helpText: 'Applies when gross pay is ₹21,000 a month or less.' }),
       money('professionalTax', 'Professional Tax', { helpText: 'As per your state’s slab.' }),
       money('tds', 'Income Tax (TDS)'),
       money('otherDeductions', 'Advances / Other Deductions'),
-      formula('totalDeductions', 'Total Deductions', 'pfEmployee + esiEmployee + BLANKVALUE(professionalTax, 0) + BLANKVALUE(tds, 0) + BLANKVALUE(otherDeductions, 0)', 'currency', { locked: true }),
+      formula('totalDeductions', 'Total Deductions', TOTAL_DEDUCTIONS, 'currency', { locked: true }),
       formula('netPay', 'Net Pay', NET_PAY, 'currency', { locked: true }),
       pick('status', 'Status', withDefault('Draft', 'Draft', 'Approved', 'Paid', 'On Hold'), { required: true, locked: true }),
       date('paidOn', 'Paid On'),
@@ -1506,7 +1506,7 @@ export const APP_OBJECTS: StdObject[] = [...SERVICES_OBJECTS, ...FINANCE_OBJECTS
 /** People records with pay or performance in them: hidden from everyone but HR and administrators. */
 export const HR_PRIVATE_OBJECTS = ['PayrollRun', 'Payslip', 'Appraisal', ...HR_PRIVATE_EXTRA];
 /** Employee fields only HR and administrators see. */
-export const EMPLOYEE_PRIVATE_FIELDS = ['ctc', 'monthlyCtc', 'aadhaar', 'bankAccount', 'pan', 'uan', 'esicNumber', 'dateOfBirth'];
+export const EMPLOYEE_PRIVATE_FIELDS = ['ctc', 'monthlyCtc', 'aadhaar', 'bankAccount', 'ifsc', 'pan', 'uan', 'esicNumber', 'dateOfBirth', 'vpfPct'];
 
 /**
  * Fields the new apps add to objects that already existed, so the apps work together: tickets get a

@@ -6,6 +6,7 @@ import { headers } from 'next/headers';
 import { after } from 'next/server';
 import { requireUser } from '@/lib/auth/current';
 import { sendEmail } from '@/lib/automation/senders';
+import { siteOrigin } from '@/lib/crm/share-link';
 import { getDb } from '@/lib/db';
 import { recordComments, recordFiles, users } from '@/lib/db/schema';
 import { getObjectById } from '@/lib/metadata/describe';
@@ -59,10 +60,9 @@ export async function addComment(object: string, recordId: string, body: string,
     const notify = mentioned.filter((m) => m.isActive && m.id !== cu.user.id && objectAccess(cu, obj.apiName).read);
     if (notify.length) {
       const h = await headers();
-      const host = h.get('x-forwarded-host') || h.get('host');
-      const proto = h.get('x-forwarded-proto') || (host?.startsWith('localhost') ? 'http' : 'https');
+      const origin = await siteOrigin();
       const referer = h.get('referer');
-      const link = referer && host && referer.includes(host) ? referer.split('?')[0] : host ? `${proto}://${host}` : '';
+      const link = referer?.startsWith(`${origin}/`) ? referer.split('?')[0] : origin;
       const recName = String(record.values.name || obj.label);
       after(async () => {
         await sendEmail({

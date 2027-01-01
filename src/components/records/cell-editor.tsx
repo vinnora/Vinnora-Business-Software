@@ -4,10 +4,14 @@
  * Editors for one value, used by grid cells and bulk edit. Each editor reports a value in the same
  * shape the record form posts (strings, a list for multi-select, a boolean for checkboxes).
  */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { INLINE_EDIT_TYPES } from '@/lib/metadata/field-types';
 import { Popover } from '@/components/ui/popover';
+import { CreateOption } from './record-form';
+import { useLookup, type LookupMatch } from './use-lookup';
+
+const QuickCreate = lazy(() => import('./quick-create').then((m) => ({ default: m.QuickCreate })));
 
 export interface EditableField {
   apiName: string;
@@ -231,35 +235,22 @@ export function LookupPicker({
   allowClear: boolean;
 }) {
   const [q, setQ] = useState('');
-  const [results, setResults] = useState<{ id: string; name: string; sub?: string }[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [active, setActive] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const { results, create, loading, active, move, chosen } = useLookup(f.settings.referenceTo, q, !creating);
+  // Leaving the search box ends the edit, except for the form that opens over it.
+  const busy = useRef(false);
+  const choose = (r: LookupMatch | 'create' | null) => {
+    if (r === 'create') {
+      busy.current = true;
+      setCreating(true);
+    } else if (r) onPick(r.id, r.name);
+  };
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     input.current?.focus();
   }, []);
-  useEffect(() => {
-    let live = true;
-    const t = setTimeout(async () => {
-      setLoading(true);
-      try {
-        const r = await fetch(`/api/lookup?object=${encodeURIComponent(f.settings.referenceTo || '')}&q=${encodeURIComponent(q)}`);
-        const list = r.ok ? await r.json() : [];
-        if (live) {
-          setResults(list);
-          setActive(0);
-        }
-      } finally {
-        if (live) setLoading(false);
-      }
-    }, 200);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [q, f.settings.referenceTo]);
 
   return (
     <div className="relative" ref={box}>
@@ -275,23 +266,23 @@ export function LookupPicker({
         aria-controls={`lk-cell-${f.apiName}`}
         aria-label={f.label}
         autoComplete="off"
-        onBlur={() => compact && setTimeout(onCancel, 150)}
+        onBlur={() => compact && setTimeout(() => !busy.current && onCancel(), 150)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onCancel();
           else if (e.key === 'ArrowDown') {
             e.preventDefault();
-            setActive((a) => Math.min(a + 1, results.length - 1));
+            move(1);
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setActive((a) => Math.max(a - 1, 0));
-          } else if (e.key === 'Enter' && results[active]) {
+            move(-1);
+          } else if (e.key === 'Enter' && chosen()) {
             e.preventDefault();
-            onPick(results[active].id, results[active].name);
+            choose(chosen());
           }
         }}
       />
       {/* Drawn on top of the page so the grid's scroll box doesn't clip it. */}
-      <Popover open onClose={onCancel} anchor={box} role="none" manageFocus={false} dismiss={false} className="max-h-64 w-72 max-w-[92vw] py-1">
+      <Popover open={!creating} onClose={onCancel} anchor={box} role="none" manageFocus={false} dismiss={false} className="max-h-64 w-72 max-w-[92vw] py-1">
       <ul id={`lk-cell-${f.apiName}`} role="listbox" aria-label={f.label}>
         {allowClear && initialName && (
           <li>
@@ -308,15 +299,31 @@ export function LookupPicker({
               type="button"
               className={`w-full px-3 py-1.5 text-left text-sm ${i === active ? 'bg-el-tint' : 'hover:bg-el-tint'}`}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onPick(r.id, r.name)}
+              onClick={() => choose(r)}
             >
               <div>{r.name || '(no name)'}</div>
               {r.sub && <div className="text-xs text-muted">{r.sub}</div>}
             </button>
           </li>
         ))}
+        {create && <CreateOption label={create} active={active === results.length} onClick={() => choose('create')} />}
       </ul>
       </Popover>
+      {creating && (
+        <Suspense>
+          <QuickCreate
+            object={f.settings.referenceTo!}
+            label={create}
+            typed={q}
+            onClose={() => {
+              busy.current = false;
+              setCreating(false);
+              input.current?.focus();
+            }}
+            onCreated={(r) => onPick(r.id, r.name)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

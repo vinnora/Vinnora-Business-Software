@@ -1,13 +1,25 @@
 'use client';
 
 import Link from 'next/link';
-import { startTransition, useActionState, useEffect, useRef, useState } from 'react';
-import { Info, Search, X } from 'lucide-react';
+import { unstable_rethrow } from 'next/navigation';
+import { createContext, lazy, startTransition, Suspense, useActionState, useContext, useEffect, useRef, useState } from 'react';
+import { Info, Plus, Search, X } from 'lucide-react';
 import { focusField, MessageBar, Toasts, type MessageItem, type ToastItem } from '@/components/ui/messages';
+import { newRequestKey, NO_ANSWER } from '@/components/ui/use-once';
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
 import { STATES } from '@/lib/india';
 import { COPY_RULES } from '@/lib/metadata/field-rules';
+import { phoneFields } from '@/lib/data/phone-fields';
+import { formInput } from '@/lib/data/form-input';
+import { formFields, keepChanges, openedFields } from '@/lib/data/form-diff';
 import type { SaveMessage } from '@/lib/data/records';
+import { useLookup, type LookupMatch } from './use-lookup';
+
+// On demand: most visits to a form never open it (and it uses the inputs below).
+const QuickCreate = lazy(() => import('./quick-create').then((m) => ({ default: m.QuickCreate })));
+
+/** Start of the inputs' ids: different for a form shown over another one. */
+export const FieldIds = createContext('fld-');
 
 export interface FormField {
   apiName: string;
@@ -24,7 +36,7 @@ export interface FormField {
     values?: { value: string; label?: string; isActive?: boolean }[];
     controllingField?: string;
     dependencies?: Record<string, string[]>;
-    /** New records only: the value a dropdown starts with. */
+    /** New records only: the value a dropdown starts with, or 'true' for a box that starts ticked. */
     defaultValue?: string;
   };
   /** New records only: a required dropdown with no default starts on its first value. */
@@ -38,12 +50,15 @@ export interface FormSection {
   fields: FormField[][];
 }
 
+/** Record forms on screen now (the record page can show one over another). */
+let formsOpen = 0;
+
 export function RecordForm({
   app,
   object,
   objectLabel,
   id,
-  sections,
+  sections: layoutSections,
   values,
   refNames,
   returnTo,
@@ -64,21 +79,37 @@ export function RecordForm({
   /** Shown in place of the details on the record page: the Save bar stays inside its column. */
   inline?: boolean;
 }) {
-  const [state, action, pending] = useActionState<SaveState, FormData>(saveRecordAction, undefined);
-  const current: Record<string, unknown> = { ...values, ...(state?.values || {}) };
-  // New records: dropdowns start on their default value, or a required one on its first value.
-  // Controlling dropdowns are filled before the ones that depend on them.
-  if (!id && !state) {
-    const picks = sections.flatMap((s) => s.fields.flat()).filter((f) => f.type === 'picklist');
-    for (const dependent of [false, true]) {
-      for (const f of picks) {
-        if (Boolean(f.settings.controllingField) !== dependent || !isEmpty(current[f.apiName])) continue;
-        const v = initialPick(f, f.settings.controllingField ? String(current[f.settings.controllingField] ?? '') : undefined);
-        if (v) current[f.apiName] = v;
+  // Sent with a new record, and the same until it is saved: sending the form again never makes two.
+  const requestKey = useRef<string | null>(null);
+  const [state, action, pending] = useActionState<SaveState, FormData>(async (prev, fd) => {
+    if (!id) fd.set('requestKey', (requestKey.current ??= newRequestKey()));
+    try {
+      return await saveRecordAction(prev, fd);
+    } catch (e) {
+      try {
+        unstable_rethrow(e);
+      } catch (next) {
+        // Saved, and on to the next page: whatever this form sends after this is another record.
+        requestKey.current = null;
+        throw next;
       }
+      return { error: NO_ANSWER, values: formInput(fd) };
     }
-  }
+  }, undefined);
+  // Fields that are not on the page layout but need attention join the form.
+  const onLayout = new Set(layoutSections.flatMap((s) => s.fields.flat()).map((f) => f.apiName));
+  const extra = (state?.extra ?? []).filter((f) => !onLayout.has(f.apiName));
+  const sections = extra.length ? [...layoutSections.slice(0, 1), { id: 'extra', label: 'Also needed', columns: 2 as const, fields: [extra.filter((_, i) => i % 2 === 0), extra.filter((_, i) => i % 2 === 1)] }, ...layoutSections.slice(1)] : layoutSections;
+  const current = startValues(sections.flatMap((s) => s.fields.flat()), { ...values, ...(state?.values || {}) }, !id && !state);
   const errors = state?.fieldErrors || {};
+  // Phones start with the few fields that matter; the others wait under "More details", and come out by
+  // themselves when one of them needs attention. They are in the form all along, so their defaults are saved.
+  const allFields = sections.flatMap((s) => rowMajor(s.fields));
+  const first = phoneFields(object, allFields, values);
+  for (const f of extra) first.add(f.apiName);
+  const waiting = allFields.filter((f) => f.editable && f.type !== 'spacer' && !first.has(f.apiName));
+  const [more, setMore] = useState(false);
+  const unfolded = more || waiting.some((f) => errors[f.apiName]);
   // Values of controlling dropdowns, so dependent dropdowns can filter as the user changes them.
   const [live, setLive] = useState<Record<string, string>>({});
   const errorRef = useRef<HTMLDivElement>(null);
@@ -89,6 +120,8 @@ export function RecordForm({
   const barItems: MessageItem[] = messages
     .filter((m) => m.display === 'banner')
     .map((m, i) => ({ id: String(i), text: m.text, field: m.field && labelOf.has(m.field) ? m.field : undefined, fieldLabel: m.field ? labelOf.get(m.field) : undefined }));
+  // Errors of fields that can't be changed on this form are told in words.
+  for (const [k, text] of Object.entries(errors)) if (!labelOf.has(k) && !messages.some((m) => m.text === text)) barItems.push({ id: k, text });
   // Toasts come from the latest save attempt; closing one only hides it for that attempt.
   const [dismissed, setDismissed] = useState<{ for: SaveState; ids: string[] }>({ for: undefined, ids: [] });
   const hidden = dismissed.for === state ? dismissed.ids : [];
@@ -108,17 +141,71 @@ export function RecordForm({
     }
   }, [state]);
 
+  // The values the form opened with: only changed fields are sent, so a change someone else saved in
+  // the meantime to another field stays. After a clash, the other person's value becomes the base, so
+  // saving again is a deliberate choice.
+  const formRef = useRef<HTMLFormElement>(null);
+  const opened = useRef<Record<string, string[]> | null>(null);
+  useEffect(() => {
+    if (formRef.current) opened.current = openedFields(formRef.current);
+  }, []);
+  useEffect(() => {
+    if (state?.theirs && opened.current) Object.assign(opened.current, state.theirs);
+  }, [state]);
+
+  // Tells the phone tab bar and the mascot to make room for the Save bar. Not a CSS :has() rule: Next keeps
+  // earlier pages in the document, hidden, and only effects are undone when this form is one of them.
+  useEffect(() => {
+    const root = document.documentElement;
+    formsOpen++;
+    root.toggleAttribute('data-form-open', true);
+    return () => {
+      formsOpen--;
+      root.toggleAttribute('data-form-open', formsOpen > 0);
+    };
+  }, []);
+
+  // Ask before typed values are lost: closing the tab, or following a link.
+  useEffect(() => {
+    if (pending) return;
+    const unsaved = () => {
+      if (!formRef.current || !opened.current) return false;
+      const base = opened.current;
+      const now = formFields(new FormData(formRef.current));
+      return Object.keys(now).some((k) => JSON.stringify(now[k]) !== JSON.stringify(base[k]));
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (unsaved()) e.preventDefault();
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!a || a.target === '_blank' || a.hasAttribute('download') || a.getAttribute('href')?.startsWith('#') || a.hasAttribute('data-discard')) return;
+      if (unsaved() && !window.confirm('Leave without saving? What you typed will be lost.')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    // Capture: before the link's own click handler starts the navigation.
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [pending]);
+
   const actions = (
     <>
-      <Link href={cancelHref} scroll={!inline} className="btn-secondary">
+      <Link href={cancelHref} scroll={!inline} data-discard className="btn-secondary phone:flex-1 phone:!py-3">
         Cancel
       </Link>
       {!id && (
-        <button name="saveAndNew" value="1" className="btn-secondary" disabled={pending}>
+        <button name="saveAndNew" value="1" className="btn-secondary phone:hidden" disabled={pending}>
           Save &amp; New
         </button>
       )}
-      <button className="btn-primary" disabled={pending}>
+      <button className="btn-primary phone:flex-[2] phone:!py-3" disabled={pending}>
         {pending ? 'Saving…' : `Save ${objectLabel}`}
       </button>
     </>
@@ -126,15 +213,17 @@ export function RecordForm({
 
   return (
     <form
+      ref={formRef}
       // Submit through onSubmit rather than `action`, so React doesn't reset the form after a failed
       // save (a reset would clear dropdowns the user had already chosen).
       onSubmit={(e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+        if (id && opened.current) keepChanges(fd, opened.current);
         startTransition(() => action(fd));
       }}
       onChange={syncCopies}
-      className={inline ? 'space-y-4' : 'space-y-5'}
+      className={`${inline ? 'space-y-4' : 'space-y-5'} phone:space-y-4`}
       noValidate
     >
       <input type="hidden" name="app" value={app} />
@@ -176,13 +265,18 @@ export function RecordForm({
       <Toasts items={toasts} onClose={closeToast} />
 
       {sections.map((s, n) => (
-        <section key={s.id} className="card overflow-hidden">
-          <h2 className="border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark">{s.label}</h2>
+        <section
+          key={s.id}
+          // Folded on a phone: just the first fields, without the cards and headings around them.
+          className={`card overflow-hidden ${unfolded ? (s.fields.flat().some((f) => f.editable) ? '' : 'phone:hidden') : s.fields.flat().some((f) => first.has(f.apiName)) ? 'phone:overflow-visible phone:rounded-none phone:border-0 phone:bg-transparent' : 'phone:hidden'}`}
+        >
+          <h2 className={`border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark phone:px-4 ${unfolded ? '' : 'phone:hidden'}`}>{s.label}</h2>
           {/* Row by row across the columns, so fields side by side line up and no column leaves a gap. */}
-          <div className={`grid items-start gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+          <div className={`grid items-start gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''} ${unfolded ? 'phone:p-4' : 'phone:p-0'}`}>
             {rowMajor(s.fields).map((f) => (
               <FieldInput
                 key={f.apiName}
+                offPhone={!f.editable || !(unfolded || first.has(f.apiName))}
                 field={f}
                 value={current[f.apiName]}
                 refName={refNames[f.apiName]}
@@ -193,11 +287,17 @@ export function RecordForm({
             ))}
           </div>
           {/* In place on the record page: Cancel and Save are the foot of the last details card. */}
-          {inline && n === sections.length - 1 && <div className="flex flex-wrap items-center justify-center gap-2 border-t border-line bg-gray-50 px-5 py-3">{actions}</div>}
+          {inline && n === sections.length - 1 && <div className="flex flex-wrap items-center justify-center gap-2 border-t border-line bg-gray-50 px-5 py-3 phone:hidden">{actions}</div>}
         </section>
       ))}
 
-      {!inline && <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">{actions}</div>}
+      {waiting.length > 0 && !unfolded && (
+        <button type="button" className="btn-secondary w-full !py-3 desk:hidden" onClick={() => setMore(true)}>
+          <Plus className="h-4 w-4" /> More details
+        </button>
+      )}
+
+      <div className={`sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 phone:flex-nowrap phone:pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${inline ? 'desk:hidden' : ''}`}>{actions}</div>
     </form>
   );
 }
@@ -211,6 +311,26 @@ function rowMajor<T>(cols: T[][]): T[] {
 }
 
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '';
+
+/**
+ * What the form starts with. New records: boxes start ticked where that is their default (an unticked one
+ * is sent as such, so the server can't tell it was never touched), and dropdowns start on their default value, or a required one on
+ * its first value. Controlling dropdowns are filled before the ones that depend on them.
+ */
+export function startValues(fields: FormField[], values: Record<string, unknown>, isNew: boolean): Record<string, unknown> {
+  const current = { ...values };
+  // Also for a box that joins the form after a failed save; one that was there has its answer in `values`.
+  for (const f of fields) if (f.type === 'checkbox' && f.settings.defaultValue === 'true' && current[f.apiName] === undefined) current[f.apiName] = true;
+  if (!isNew) return current;
+  for (const dependent of [false, true]) {
+    for (const f of fields) {
+      if (f.type !== 'picklist' || Boolean(f.settings.controllingField) !== dependent || !isEmpty(current[f.apiName])) continue;
+      const v = initialPick(f, f.settings.controllingField ? String(current[f.settings.controllingField] ?? '') : undefined);
+      if (v) current[f.apiName] = v;
+    }
+  }
+  return current;
+}
 
 /** Active dropdown values, narrowed by the controlling dropdown's value when the field depends on one. */
 function pickOptions(f: FormField, controllingValue: string | undefined, keep = '') {
@@ -235,7 +355,7 @@ function initialPick(f: FormField, controllingValue: string | undefined): string
  * to the target fields, and while it stays ticked, edits to a source follow. Unticking leaves the
  * targets as they are; typing a different value in a target unticks the box, since it no longer holds.
  */
-function syncCopies(e: React.FormEvent<HTMLFormElement>) {
+export function syncCopies(e: React.FormEvent<HTMLFormElement>) {
   const form = e.currentTarget;
   const el = e.target as HTMLInputElement;
   const changed = el.name?.startsWith('f:') ? el.name.slice(2) : '';
@@ -281,7 +401,7 @@ function fillStateFromGstin(e: React.ChangeEvent<HTMLInputElement>) {
 
 function Label({ f, htmlFor }: { f: FormField; htmlFor: string }) {
   return (
-    <label htmlFor={htmlFor} className="mb-1 flex items-center gap-1 text-xs font-medium text-gray-700">
+    <label htmlFor={htmlFor} className="mb-1 flex items-center gap-1 text-xs font-medium text-gray-700 phone:text-sm">
       {f.required && <span className="text-red-500" aria-hidden>*</span>}
       {f.label}
       {f.helpText && (
@@ -293,13 +413,14 @@ function Label({ f, htmlFor }: { f: FormField; htmlFor: string }) {
   );
 }
 
-function FieldInput({
+export function FieldInput({
   field: f,
   value,
   refName,
   error,
   controllingValue,
   onChangeValue,
+  offPhone,
 }: {
   field: FormField;
   value: unknown;
@@ -307,8 +428,11 @@ function FieldInput({
   error?: string;
   controllingValue?: string;
   onChangeValue: (v: string) => void;
+  /** Left out of a phone's form (still sent with it). */
+  offPhone?: boolean;
 }) {
-  const id = `fld-${f.apiName}`;
+  const wrap = offPhone ? 'phone:hidden' : undefined;
+  const id = useContext(FieldIds) + f.apiName;
   const name = `f:${f.apiName}`;
   const str = value === null || value === undefined ? '' : String(value);
   const cls = `field-input ${error ? '!border-red-400 !ring-red-100' : ''}`;
@@ -316,14 +440,14 @@ function FieldInput({
   const common = { id, name, 'aria-invalid': Boolean(error), 'aria-describedby': describedBy, disabled: !f.editable };
 
   // The empty cell beside Salutation on person records.
-  if (f.type === 'spacer') return <div aria-hidden className="hidden md:block" />;
+  if (f.type === 'spacer') return <div aria-hidden className="hidden md:block phone:hidden" />;
   let input: React.ReactNode;
   switch (f.type) {
     case 'checkbox':
       return (
-        <div>
+        <div className={wrap}>
           <input type="hidden" name={`cb:${f.apiName}`} value="1" />
-          <label className="inline-flex items-center gap-2 pt-5 text-sm">
+          <label className="inline-flex items-center gap-2 pt-5 text-sm phone:w-full phone:py-2 phone:text-base">
             <input type="checkbox" {...common} value="true" defaultChecked={value === true || value === 'true'} className="h-4 w-4 accent-[var(--el-primary)]" />
             {f.label}
           </label>
@@ -407,7 +531,7 @@ function FieldInput({
   }
 
   return (
-    <div>
+    <div className={wrap}>
       <Label f={f} htmlFor={id} />
       {input}
       {error && (
@@ -430,6 +554,7 @@ function toLocalInput(iso: string) {
 function MultiSelect({ field: f, value, invalid }: { field: FormField; value: string[]; invalid: boolean }) {
   const [sel, setSel] = useState<string[]>(value);
   const [draft, setDraft] = useState('');
+  const inputId = useContext(FieldIds) + f.apiName;
   const opts = (f.settings.values || []).filter((v) => v.isActive !== false);
   const free = opts.length === 0;
   return (
@@ -454,7 +579,7 @@ function MultiSelect({ field: f, value, invalid }: { field: FormField; value: st
       {f.editable &&
         (free ? (
           <input
-            id={`fld-${f.apiName}`}
+            id={inputId}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -469,7 +594,7 @@ function MultiSelect({ field: f, value, invalid }: { field: FormField; value: st
           />
         ) : (
           <select
-            id={`fld-${f.apiName}`}
+            id={inputId}
             value=""
             onChange={(e) => e.target.value && !sel.includes(e.target.value) && setSel([...sel, e.target.value])}
             className="mt-1.5 w-full bg-transparent text-sm text-muted outline-none"
@@ -488,33 +613,32 @@ function MultiSelect({ field: f, value, invalid }: { field: FormField; value: st
   );
 }
 
+/** The line under the matches of a Link field. */
+export function CreateOption({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <li role="option" aria-selected={active} className="border-t border-line first:border-t-0">
+      <button type="button" className={`flex w-full items-center gap-1.5 px-3 py-2 text-left text-sm font-medium text-el ${active ? 'bg-el-tint' : 'hover:bg-el-tint'}`} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>
+        <Plus className="h-4 w-4" aria-hidden /> Create {label}
+      </button>
+    </li>
+  );
+}
+
 function LookupInput({ field: f, value, refName, invalid }: { field: FormField; value: string; refName?: string; invalid: boolean }) {
   const [selected, setSelected] = useState<{ id: string; name: string } | null>(value ? { id: value, name: refName || 'Selected record' } : null);
   const [q, setQ] = useState('');
-  const [results, setResults] = useState<{ id: string; name: string; sub?: string }[]>([]);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [active, setActive] = useState(0);
-  const pick = (r: { id: string; name: string }) => {
-    setSelected(r);
+  const [creating, setCreating] = useState(false);
+  const { results, create, loading, active, move, chosen } = useLookup(f.settings.referenceTo, q, open);
+  const inputId = useContext(FieldIds) + f.apiName;
+  const listId = `${inputId}-list`;
+  const pick = (r: LookupMatch | 'create' | null) => {
+    if (!r) return;
     setOpen(false);
+    if (r === 'create') return setCreating(true);
+    setSelected(r);
     setQ('');
   };
-
-  useEffect(() => {
-    if (!open) return;
-    const t = setTimeout(async () => {
-      setLoading(true);
-      try {
-        const r = await fetch(`/api/lookup?object=${encodeURIComponent(f.settings.referenceTo || '')}&q=${encodeURIComponent(q)}`);
-        setResults(r.ok ? await r.json() : []);
-        setActive(0);
-      } finally {
-        setLoading(false);
-      }
-    }, 200);
-    return () => clearTimeout(t);
-  }, [q, open, f.settings.referenceTo]);
 
   return (
     <div className="relative">
@@ -532,7 +656,7 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
-            id={`fld-${f.apiName}`}
+            id={inputId}
             disabled={!f.editable}
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -542,14 +666,14 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
               // Enter picks the highlighted match instead of submitting the whole form.
               if (e.key === 'Enter') {
                 e.preventDefault();
-                if (open && results[active]) pick(results[active]);
+                if (open) pick(chosen());
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 setOpen(true);
-                setActive((a) => Math.min(a + 1, results.length - 1));
+                move(1);
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setActive((a) => Math.max(a - 1, 0));
+                move(-1);
               } else if (e.key === 'Escape' && open) {
                 e.preventDefault();
                 setOpen(false);
@@ -559,13 +683,13 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
             autoComplete="off"
             role="combobox"
             aria-expanded={open}
-            aria-controls={`lk-${f.apiName}`}
+            aria-controls={listId}
             className={`field-input pl-9 ${invalid ? '!border-red-400' : ''}`}
           />
         </div>
       )}
       {open && !selected && (
-        <ul id={`lk-${f.apiName}`} className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-line bg-white py-1 shadow-lg" role="listbox">
+        <ul id={listId} className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-line bg-white py-1 shadow-lg" role="listbox">
           {loading && !results.length && <li className="px-3 py-2 text-sm text-muted">Searching…</li>}
           {!loading && !results.length && <li className="px-3 py-2 text-sm text-muted">No matches</li>}
           {results.map((r, i) => (
@@ -576,7 +700,22 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
               </button>
             </li>
           ))}
+          {create && <CreateOption label={create} active={active === results.length} onClick={() => pick('create')} />}
         </ul>
+      )}
+      {creating && (
+        <Suspense>
+          <QuickCreate
+            object={f.settings.referenceTo!}
+            label={create}
+            typed={q}
+            onClose={() => setCreating(false)}
+            onCreated={(r) => {
+              setCreating(false);
+              pick(r);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
@@ -585,12 +724,13 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
 function GeoInput({ field: f, value, invalid }: { field: FormField; value: { lat?: number; lng?: number } | null; invalid: boolean }) {
   const [lat, setLat] = useState(value?.lat?.toString() || '');
   const [lng, setLng] = useState(value?.lng?.toString() || '');
+  const inputId = useContext(FieldIds) + f.apiName;
   const json = lat || lng ? JSON.stringify({ lat, lng }) : '';
   return (
     <div>
       <input type="hidden" name={`f:${f.apiName}`} value={json} />
       <div className="grid grid-cols-2 gap-2">
-        <input id={`fld-${f.apiName}`} disabled={!f.editable} value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Latitude" inputMode="decimal" className={`field-input ${invalid ? '!border-red-400' : ''}`} />
+        <input id={inputId} disabled={!f.editable} value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Latitude" inputMode="decimal" className={`field-input ${invalid ? '!border-red-400' : ''}`} />
         <input disabled={!f.editable} value={lng} onChange={(e) => setLng(e.target.value)} placeholder="Longitude" inputMode="decimal" className={`field-input ${invalid ? '!border-red-400' : ''}`} aria-label={`${f.label} longitude`} />
       </div>
       {f.editable && typeof navigator !== 'undefined' && 'geolocation' in navigator && (

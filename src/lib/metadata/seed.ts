@@ -1,13 +1,17 @@
 /** Creates a new workspace's standard metadata: profiles, apps, objects, fields, layouts, list views. */
+import { GST_RATE_CHOICES } from '@/lib/gst-rates';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DB } from '@/lib/db';
 import { apps, fields, layoutAssignments, listViews, objects, pageLayouts, profiles, type FieldPermission, type LayoutDefinition, type ObjectPermission } from '@/lib/db/schema';
 import { EMPLOYEE_PRIVATE_FIELDS, FIELD_ADDITIONS, HR_PRIVATE_OBJECTS } from './app-objects';
-import { FORMULA_UPDATES, PICKLIST_ADDITIONS } from './finance-objects';
+import { FORMULA_UPDATES, PICKLIST_ADDITIONS, ROLLUP_FILTER_UPDATES } from './finance-objects';
 import { FLEET_PICKLIST_REMOVALS } from './fleet-objects';
+import { UNIT_COST_DECIMALS, UNIT_COST_FIELDS } from './inventory-objects';
 import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS } from './sales-objects';
 import { SERVICE_OPTIONAL_FIELDS } from './service-objects';
+import { keyFields } from './key-fields';
 import { upgradeNamesAndCopies } from './name-upgrade';
+import { simplifyWorkspace } from './simplify-upgrade';
 import { INDUSTRY_PACKS, type IndustryPack } from './industry-objects';
 import {
   CRM_APP,
@@ -173,12 +177,13 @@ function laterPermission(profileName: string, objectApi: string): ObjectPermissi
   return HR_PRIVATE_OBJECTS.includes(objectApi) ? null : READ;
 }
 
-/** Default page layout: a details section in two columns, a notes section, the system section. */
-export function defaultLayout(obj: Pick<StdObject, 'fields' | 'highlights'>, children: { object: string; field: string }[]): LayoutDefinition {
+/** Default page layout: the key fields in a details section of two columns, a notes section, the system section. */
+export function defaultLayout(std: Pick<StdObject, 'apiName' | 'fields' | 'highlights'>, children: { object: string; field: string }[]): LayoutDefinition {
+  const obj = { ...std, fields: keyFields(std.apiName, std.fields) };
   const longText = (f: StdField) => f.type === 'longtext' || f.type === 'richtext' || f.type === 'textarea';
   // "Shipping same as Billing" sits at the top of the shipping address.
   const isAddress = (f: StdField) => /^(billing|shipping|mailing|address)(Street|Locality|City|State|Pincode|Country|SameAsBilling)$/.test(f.apiName);
-  const isTotal = (f: StdField) => ['placeOfSupply', 'subtotal', 'totalTax', 'cgst', 'sgst', 'igst', 'shippingCharges', 'grandTotal', 'lineCount', 'amountReceived', 'tdsDeducted', 'creditNotes', 'balanceDue', 'paymentStatus'].includes(f.apiName);
+  const isTotal = (f: StdField) => ['placeOfSupply', 'subtotal', 'totalTax', 'cgst', 'sgst', 'igst', 'shippingCharges', 'roundOff', 'grandTotal', 'lineCount', 'amountReceived', 'tdsDeducted', 'creditNotes', 'balanceDue', 'paymentStatus'].includes(f.apiName);
 
   const main = ['name', ...obj.fields.filter((f) => !longText(f) && !isAddress(f) && !isTotal(f)).map((f) => f.apiName), 'ownerId'];
   const half = Math.ceil(main.length / 2);
@@ -382,19 +387,21 @@ async function addRelatedLists(db: DB, orgId: string, children: Map<string, { ob
 }
 
 /** Tabs the CRM gained with the services features, placed before Products in workspaces that already had the CRM. */
-const NEW_CRM_TABS = ['ChatConversation', 'Appointment', 'Project', 'Timesheet'];
+const CRM_TABS = STANDARD_APPS.find((a) => a.apiName === CRM_APP)!.navItems;
+const SERVICE_TABS = ['ChatConversation', 'Appointment', 'Project', 'Timesheet'];
+const CRM_PAGE_TABS = [['calls', 'FollowUp', ''], ['analysis', 'forecast', ''], ['helpdesk', '', 'Ticket'], ['livechat', '', 'ChatConversation'], ['booking', '', 'Appointment'], ['projects', '', 'Project'], ['timesheets', '', 'Timesheet'], ['planning', 'timesheets', '']] as const;
 /** Most tabs an app can have. */
 export const MAX_TABS = 32;
 /** Tabs added to standard apps after they were first installed: pages, and existing objects that became tabs later (Expense in People). */
-const NEW_PAGE_TABS = ['fleet', 'statements', 'scan', 'expenses', 'Expense', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'myspace', 'hr', 'timeoff', 'payroll', 'mailings', 'audience', 'social', 'whatsapp'];
+const PAGE_TABS = ['fleet', 'statements', 'scan', 'expenses', 'Expense', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'myspace', 'hr', 'timeoff', 'payroll', 'mailings', 'audience', 'social', 'whatsapp'];
 
 /**
  * Brings an existing workspace up to the standard set of apps: the objects, fields and apps it does
  * not have yet, access for every profile, the new standard profiles, and related lists and tabs on
  * what was already there. Nothing the admin already has is changed or re-added. Safe to repeat.
- * Returns the labels of the apps it added.
+ * `from` is the metadata version it had. Returns the labels of the apps it added.
  */
-export async function installStandardApps(db: DB, orgId: string): Promise<string[]> {
+export async function installStandardApps(db: DB, orgId: string, from = 0): Promise<string[]> {
   // One install at a time per workspace.
   await db.execute(sql`select pg_advisory_xact_lock(hashtext(${'vinnora-apps:' + orgId}))`);
 
@@ -453,12 +460,14 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
   }
 
   // Fields other apps add to objects the workspace already had (Ticket → Support Team…).
+  const newParts = new Set<string>();
   for (const [api, extra] of Object.entries(FIELD_ADDITIONS)) {
     const id = objId.get(api);
     if (!id) continue; // created above with these fields already
     const have = new Set((await db.select({ api: fields.apiName }).from(fields).where(eq(fields.objectId, id))).map((f) => f.api));
     const add = extra.filter((f) => !have.has(f.apiName));
     if (!add.length) continue;
+    for (const f of add) newParts.add(`${api}.${f.apiName}`);
     const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${fields.sortOrder}), 0)` }).from(fields).where(eq(fields.objectId, id));
     await db.insert(fields).values(
       add.map((f, i) => ({
@@ -475,12 +484,13 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
         sortOrder: Number(max) + i + 1,
       })),
     );
-    // On the layout: at the end of the first section.
+    // On the layout, when they are key fields: at the end of the first section.
+    const key = new Set(keyFields(api, add).map((f) => f.apiName));
     for (const l of await db.select().from(pageLayouts).where(and(eq(pageLayouts.objectId, id), eq(pageLayouts.isDefault, true)))) {
       const [first, ...rest] = l.layout.sections;
       if (!first?.fields.length) continue;
       const placed = new Set(l.layout.sections.flatMap((sec) => sec.fields.flat()));
-      const names = add.map((f) => f.apiName).filter((n) => !placed.has(n));
+      const names = add.map((f) => f.apiName).filter((n) => key.has(n) && !placed.has(n));
       if (!names.length) continue;
       const cols = first.fields.map((c, i) => (i === first.fields.length - 1 ? [...c, ...names] : c));
       await db.update(pageLayouts).set({ layout: { ...l.layout, sections: [{ ...first, fields: cols }, ...rest] } }).where(eq(pageLayouts.id, l.id));
@@ -523,6 +533,22 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
     }
   }
 
+  for (const [object, field] of UNIT_COST_FIELDS) {
+    const id = objId.get(object);
+    if (!id) continue;
+    const [f] = await db.select().from(fields).where(and(eq(fields.objectId, id), eq(fields.apiName, field)));
+    if (f && f.type === 'currency' && (f.settings.scale ?? 2) === 2) await db.update(fields).set({ settings: { ...f.settings, scale: UNIT_COST_DECIMALS } }).where(eq(fields.id, f.id));
+  }
+
+  // Roll-ups that now leave some records out, unless the admin set filters of their own.
+  for (const u of ROLLUP_FILTER_UPDATES) {
+    const id = objId.get(u.object);
+    if (!id) continue;
+    const [f] = await db.select().from(fields).where(and(eq(fields.objectId, id), eq(fields.apiName, u.field)));
+    const r = f?.settings.rollup;
+    if (f && f.type === 'rollup' && r && !r.filters?.length) await db.update(fields).set({ settings: { ...f.settings, rollup: { ...r, filters: u.filters } } }).where(eq(fields.id, f.id));
+  }
+
   // Quotation totals that still count optional extras: they leave them out now (unless the admin added filters).
   const qid = objId.get('Quotation');
   if (qid) {
@@ -532,6 +558,17 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
         await db.update(fields).set({ settings: { ...f.settings, rollup: { ...r, filters: [NOT_OPTIONAL] } } }).where(eq(fields.id, f.id));
       }
     }
+  }
+
+  // GST rates: the ones in force first, then the old ones marked as old; rates the admin added stay.
+  for (const f of await db.select({ id: fields.id, settings: fields.settings }).from(fields).innerJoin(objects, eq(objects.id, fields.objectId)).where(and(eq(objects.orgId, orgId), eq(fields.apiName, 'gstRate'), eq(fields.type, 'picklist')))) {
+    const have = f.settings.values ?? [];
+    const std = GST_RATE_CHOICES.filter((c) => have.some((x) => x.value === c.value) || c.value === '40').map(({ value, label }) => {
+      const own = have.find((x) => x.value === value);
+      return { ...own, value, label: own?.label && own.label !== value ? own.label : (label ?? value) };
+    });
+    const extra = have.filter((x) => !GST_RATE_CHOICES.some((c) => c.value === x.value));
+    await db.update(fields).set({ settings: { ...f.settings, values: [...std, ...extra] } }).where(eq(fields.id, f.id));
   }
 
   // Dropdown values added to standard fields.
@@ -564,11 +601,13 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
   }
 
   // Tabs for the new objects (and new pages) in the standard apps the workspace already had.
+  // Workspaces at version 20 or later have had the offered pages: one that is gone was taken away.
   const missingApis = new Set(missing.map((o) => o.apiName));
+  const lateTabs = new Set<string>(from < 20 ? [...PAGE_TABS, ...SERVICE_TABS, ...CRM_PAGE_TABS.map(([k]) => k)] : []);
   for (const a of appRows) {
     const std = STANDARD_APPS.find((x) => x.apiName === a.apiName);
     if (!std || a.apiName === CRM_APP) continue; // the CRM's tabs are placed below
-    const add = std.navItems.filter((k) => !a.navItems.includes(k) && (missingApis.has(k) || NEW_PAGE_TABS.includes(k)));
+    const add = std.navItems.filter((k) => !a.navItems.includes(k) && (missingApis.has(k) || lateTabs.has(k)));
     if (!add.length) continue;
     const nav = [...a.navItems];
     for (const k of add) {
@@ -590,7 +629,7 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
   // The CRM's new service tabs.
   const crm = appRows.find((a) => a.apiName === CRM_APP);
   if (crm) {
-    const add = NEW_CRM_TABS.filter((k) => !crm.navItems.includes(k));
+    const add = SERVICE_TABS.filter((k) => CRM_TABS.includes(k) && (missingApis.has(k) || lateTabs.has(k)) && !crm.navItems.includes(k));
     if (add.length && crm.navItems.length + add.length <= MAX_TABS) {
       const at = crm.navItems.indexOf('Product');
       const pos = at >= 0 ? at : crm.navItems.filter((k) => k !== 'forecast' && k !== 'reports').length;
@@ -600,8 +639,8 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
     // The sales pages: the call queue before the forecast, analysis after it.
     const nav = [...crm.navItems];
     // The service pages, each before the tab of its records.
-    for (const [k, after, before] of [['calls', 'FollowUp', ''], ['analysis', 'forecast', ''], ['helpdesk', '', 'Ticket'], ['livechat', '', 'ChatConversation'], ['booking', '', 'Appointment'], ['projects', '', 'Project'], ['timesheets', '', 'Timesheet'], ['planning', 'timesheets', '']] as const) {
-      if (nav.includes(k) || nav.length >= MAX_TABS) continue;
+    for (const [k, after, before] of CRM_PAGE_TABS) {
+      if (!CRM_TABS.includes(k) || !lateTabs.has(k) || nav.includes(k) || nav.length >= MAX_TABS) continue;
       const at = before && nav.includes(before) ? nav.indexOf(before) : after && nav.includes(after) ? nav.indexOf(after) + 1 : nav.includes('reports') ? nav.indexOf('reports') : nav.length;
       nav.splice(at, 0, k);
     }
@@ -624,5 +663,8 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
       await db.update(pageLayouts).set({ layout: { ...l.layout, widgets } }).where(eq(pageLayouts.id, l.id));
     }
   }
+
+  // Pages with the key fields and apps with the main tabs (version 21), once: later choices are the admin's.
+  if (from < 21) await simplifyWorkspace(db, orgId, (o) => defaultLayout(o, []), new Set([...newParts, ...missingApis, ...lateTabs]));
   return missingApps.map((a) => a.label);
 }

@@ -10,6 +10,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
+import { act } from '@/lib/data/once';
 import { RecordError, saveRecord } from '@/lib/data/records';
 import { isId, isoDay, num, rawRecord, str } from '@/lib/finance/system';
 import { SCRAP_REASONS } from '@/lib/metadata/inventory-objects';
@@ -52,12 +53,13 @@ export async function confirmWorkOrder(appHref: string, id: string): Promise<Act
   });
 }
 
-export async function produceWorkOrder(appHref: string, id: string, input: { qty: number; lot?: string; consume?: Record<string, number> }): Promise<ActionResult> {
+export async function produceWorkOrder(appHref: string, id: string, input: { qty: number; lot?: string; consume?: Record<string, number> }, requestKey?: string): Promise<ActionResult> {
   const { cu, ok } = await canEdit('WorkOrder');
   if (!APP.test(appHref) || !isId(id) || !ok || !objectAccess(cu, 'StockMove').create) return { ok: false, error: "You can't record production" };
   const consume: Record<string, number> = {};
   for (const [k, v] of Object.entries(input?.consume ?? {}).slice(0, 500)) if (isId(k) && Number.isFinite(Number(v)) && Number(v) >= 0) consume[k] = Number(v);
-  return run(async () => done(appHref, await produce(cu, id, { qty: num(input?.qty), lot: str(input?.lot).slice(0, 4000), consume: Object.keys(consume).length ? consume : undefined })));
+  const made = { qty: num(input?.qty), lot: str(input?.lot).slice(0, 4000), consume: Object.keys(consume).length ? consume : undefined };
+  return act<ActionResult>(cu, requestKey, `produce ${id}`, made, async () => done(appHref, await produce(cu, id, made)));
 }
 
 export async function checkWorkOrder(appHref: string, id: string): Promise<ActionResult> {
@@ -94,15 +96,16 @@ export async function operationAction(appHref: string, opId: string, what: 'star
   const why = typeof reason === 'string' ? reason : str(reason?.reason);
   const { cu, ok } = await canEdit('MfgOperation');
   if (!APP.test(appHref) || !isId(opId) || !ok) return { ok: false, error: "You can't work on operations" };
-  return run(async () => done(appHref, what === 'start' ? await startOperation(cu, opId) : what === 'pause' ? await pauseOperation(cu, opId, why) : await finishOperation(cu, opId)));
+  return act<ActionResult>(cu, null, what, opId, async () => done(appHref, what === 'start' ? await startOperation(cu, opId) : what === 'pause' ? await pauseOperation(cu, opId, why) : await finishOperation(cu, opId)));
 }
 
-export async function recordOperation(appHref: string, opId: string, input: { qty: number; rejected?: number; lots?: Record<string, string> }): Promise<ActionResult> {
+export async function recordOperation(appHref: string, opId: string, input: { qty: number; rejected?: number; lots?: Record<string, string> }, requestKey?: string): Promise<ActionResult> {
   const { cu, ok } = await canEdit('MfgOperation');
   if (!APP.test(appHref) || !isId(opId) || !ok) return { ok: false, error: "You can't work on operations" };
   const lots: Record<string, string> = {};
   for (const [k, v] of Object.entries(input?.lots ?? {}).slice(0, 200)) if (isId(k) && str(v).trim()) lots[k] = str(v).trim().slice(0, 200);
-  return run(async () => done(appHref, await recordQuantity(cu, opId, num(input?.qty), num(input?.rejected), lots)));
+  const [good, rejected] = [num(input?.qty), num(input?.rejected)];
+  return act<ActionResult>(cu, requestKey, `record ${opId}`, [good, rejected, lots], async () => done(appHref, await recordQuantity(cu, opId, good, rejected, lots)));
 }
 
 export async function saveSteps(appHref: string, opId: string, n: number): Promise<ActionResult> {
@@ -131,11 +134,11 @@ export async function shopQualityAlert(appHref: string, opId: string, input: { t
   });
 }
 
-export async function shopScrap(appHref: string, opId: string, input: { product: string; qty: number; reason: string }): Promise<ActionResult> {
+export async function shopScrap(appHref: string, opId: string, input: { product: string; qty: number; reason: string }, requestKey?: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(opId) || !isId(input?.product) || !objectAccess(cu, 'StockMove').create) return { ok: false, error: "You can't record scrap" };
   if (!(num(input.qty) > 0)) return { ok: false, error: 'Enter the quantity scrapped' };
-  return run(async () => {
+  return act<ActionResult>(cu, requestKey, `scrap ${opId}`, input, async () => {
     const op = await rawRecord(cu.org.id, 'MfgOperation', opId);
     const wo = op ? await rawRecord(cu.org.id, 'WorkOrder', op.data.workOrder) : null;
     const product = await rawRecord(cu.org.id, 'Product', input.product);

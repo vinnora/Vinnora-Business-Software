@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Fragment, isValidElement, Suspense } from 'react';
 import { AlertTriangle, ArrowRight, Box, CalendarClock, CheckCircle2, Clock, Download, FileSpreadsheet, Flame, PhoneCall, Send, SlidersHorizontal, TrendingUp, Users } from 'lucide-react';
 import { HomeTrendCard } from '@/components/home/home-trend';
+import { DesktopNote } from '@/components/mobile/desktop-only';
 import { PeriodFilter } from '@/components/home/period-filter';
 import { resolvePeriod } from '@/lib/fleet/period';
 import { HealthCards, ToneMetric, TONES } from '@/components/home/home-colour';
@@ -311,7 +312,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">
+          <h1 className="text-2xl font-semibold phone:text-xl">
             {greeting(cu.org.timezone)}, {firstName}
           </h1>
           <p className="text-sm text-muted">{d ? `${formatDateIN(d.today)} · here is what needs you today.` : own ? own.summary : app.description}</p>
@@ -321,41 +322,51 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
           return <PeriodFilter key={`${p?.key}-${p?.from}-${p?.to}`} period={p?.key ?? ''} from={p?.from ?? ''} to={p?.to ?? ''} />;
         })()}
         {!customizing && (
-          <Link href={`${base}?customize=1`} className="btn-ghost !p-2" title="Customise this dashboard" aria-label="Customise this dashboard">
+          <Link href={`${base}?customize=1`} className="btn-ghost !p-2 phone:hidden" title="Customise this dashboard" aria-label="Customise this dashboard">
             <SlidersHorizontal className="h-4 w-4" />
           </Link>
         )}
       </div>
 
       {customizing && (
-        <HomeCustomizer
-          key={typeof sp.edit === 'string' ? sp.edit : 'all'}
-          app={app.apiName}
-          home={base}
-          items={customItems}
-          extras={layout?.extra ?? []}
-          components={components}
-          editId={typeof sp.edit === 'string' ? sp.edit : undefined}
-          canEveryone={hasSystemPermission(cu, 'customizeApplication')}
-          everyoneSet={Boolean(cu.org.settings.homeDefaults?.[app.apiName])}
-          objects={[...objs.values()].filter((o) => usable(o.apiName)).map((o) => ({ apiName: o.apiName, label: o.pluralLabel })).sort((a, b) => a.label.localeCompare(b.label))}
-        />
+        <>
+          <DesktopNote backHref={base} backLabel="Back to Home" />
+          <div className="phone:hidden">
+            <HomeCustomizer
+              key={typeof sp.edit === 'string' ? sp.edit : 'all'}
+              app={app.apiName}
+              home={base}
+              items={customItems}
+              extras={layout?.extra ?? []}
+              components={components}
+              editId={typeof sp.edit === 'string' ? sp.edit : undefined}
+              canEveryone={hasSystemPermission(cu, 'customizeApplication')}
+              everyoneSet={Boolean(cu.org.settings.homeDefaults?.[app.apiName])}
+              objects={[...objs.values()].filter((o) => usable(o.apiName)).map((o) => ({ apiName: o.apiName, label: o.pluralLabel })).sort((a, b) => a.label.localeCompare(b.label))}
+            />
+          </div>
+        </>
       )}
 
       {own?.health && shown('health') && <HealthCards health={own.health} />}
 
       {tilePieces.length > 0 && (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 phone:[&>*:nth-child(n+7)]:hidden">
           {arrange(tilePieces, layout).map((p) => (
             <Fragment key={p.key}>{p.node}</Fragment>
           ))}
         </div>
       )}
 
-      {trend && shown('trend') && <HomeTrendCard trend={trend} />}
+      {/* Charts, report links and exports are for larger screens: a phone has the numbers and what needs doing. */}
+      {trend && shown('trend') && (
+        <div className="phone:hidden">
+          <HomeTrendCard trend={trend} />
+        </div>
+      )}
 
       {chartPieces.some((p) => p.node) && (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 phone:hidden">
           {arrange(chartPieces, layout).map((p) => (
             <Fragment key={p.key}>{p.node}</Fragment>
           ))}
@@ -363,7 +374,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
       )}
 
       {inApp('inventory') && objectAccess(cu, 'StockMove').read && (
-        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Inventory reports">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm phone:hidden" aria-label="Inventory reports">
           <span className="text-muted">Inventory:</span>
           {[
             ['overview', 'To do'],
@@ -384,7 +395,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
       )}
 
       {inApp('manufacturing') && objectAccess(cu, 'WorkOrder').read && (
-        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Manufacturing reports">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm phone:hidden" aria-label="Manufacturing reports">
           <span className="text-muted">Manufacturing:</span>
           {[
             ['overview', 'To do'],
@@ -404,7 +415,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
       )}
 
       {inApp('analysis') && objectAccess(cu, 'Deal').read && (
-        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Sales analysis">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm phone:hidden" aria-label="Sales analysis">
           <span className="text-muted">Sales analysis:</span>
           {[
             ['kpis', 'KPIs (invoiced, MRR, churn, CAC)'],
@@ -420,7 +431,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
       )}
 
       {app.apiName === 'finance' && objectAccess(cu, 'Invoice').read && (
-        <form method="get" action="/api/exports/sales-register" className="card flex flex-wrap items-center gap-3 p-4">
+        <form method="get" action="/api/exports/sales-register" className="card flex flex-wrap items-center gap-3 p-4 phone:hidden">
           <FileSpreadsheet className="h-5 w-5 text-el" />
           <div className="min-w-0 flex-1">
             <p className="font-medium">Monthly Sales Register</p>
@@ -452,7 +463,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {arrange(listPieces, layout).map((p) => (
           <Fragment key={p.key}>{p.node}</Fragment>
         ))}

@@ -5,8 +5,10 @@
  * server process. Server-only.
  */
 import { eq, sql } from 'drizzle-orm';
-import { getDb } from '@/lib/db';
+import { getDb, inTransactionNow } from '@/lib/db';
+import { withLock } from '@/lib/db/lock';
 import { apps, orgs } from '@/lib/db/schema';
+import { reportError } from '@/lib/ops/report';
 import { installStandardApps } from './seed';
 import { METADATA_VERSION } from './standard-objects';
 
@@ -20,8 +22,11 @@ async function check(orgId: string) {
   // A workspace that has no apps at all is still being created by sign-up.
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(apps).where(eq(apps.orgId, orgId));
   if (!n) return;
-  await db.transaction(async (tx) => {
-    await installStandardApps(tx as never, orgId);
+  await withLock(`apps:${orgId}`, async () => {
+    const tx = await getDb();
+    const [now] = await tx.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId));
+    if ((now?.settings.metadataVersion ?? 0) >= METADATA_VERSION) return; // Another server was first.
+    await installStandardApps(tx as never, orgId, now?.settings.metadataVersion);
     // Merge into the settings as they are now, not as read above.
     await tx
       .update(orgs)
@@ -32,11 +37,13 @@ async function check(orgId: string) {
 
 export function ensureStandardApps(orgId: string): Promise<void> {
   let p = checked.get(orgId);
+  // Inside a save: part of it, and not remembered, as the save may yet be undone.
+  if (!p && inTransactionNow()) return check(orgId);
   if (!p) {
     p = check(orgId).catch((e) => {
       // Never block the workspace; try again on the next request.
       checked.delete(orgId);
-      console.error('Updating the standard apps failed', e);
+      reportError('upgrade', e, 'updating the standard apps');
     });
     checked.set(orgId, p);
   }

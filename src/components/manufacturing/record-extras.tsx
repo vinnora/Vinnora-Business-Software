@@ -56,7 +56,7 @@ export async function MfgButtons({ cu, object, record, appHref }: { cu: CU; obje
     const op = (await operations(orgId, id)).find((o) => ['In Progress', 'Paused', 'Ready'].includes(str(o.data.status)));
     return (
       <>
-        {edit && objectAccess(cu, 'StockMove').create && <MiniForm primary action={produceWorkOrder.bind(null, appHref, id)} fields={fields} label="Produce" submit="Put into stock" busy="Producing…" title="Consume the components and put the finished goods into stock" />}
+        {edit && objectAccess(cu, 'StockMove').create && <MiniForm primary keyed action={produceWorkOrder.bind(null, appHref, id)} fields={fields} label="Produce" submit="Put into stock" busy="Producing…" title="Consume the components and put the finished goods into stock" />}
         <ActionButton action={checkWorkOrder.bind(null, appHref, id)} label="Check components" busy="Checking…" icon={<RefreshCw className="h-4 w-4" />} />
         {edit && <ActionButton action={scheduleOne.bind(null, appHref, id)} label="Schedule" busy="Scheduling…" title="Plan its operations at the first free capacity of their work centers" icon={<CalendarClock className="h-4 w-4" />} />}
         {op && (

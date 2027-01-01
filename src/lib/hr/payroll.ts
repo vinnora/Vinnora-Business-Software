@@ -13,8 +13,10 @@ import { describeObject } from '@/lib/metadata/describe';
 import { adminContext, isId, isoDay, num, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { eqData } from '@/lib/inventory/stock';
 import { INPUT_TYPES } from '@/lib/metadata/hr-objects';
+import { reportError } from '@/lib/ops/report';
 import { eachDay, employees, holidayDays, hrSave, isCurrent, publicHoliday, scheduleOf, weekday, type Schedule, type Values } from './common';
 import { balances, leaveType } from './leave';
+import { carValue, monthlyTds, monthsBetween, NOTHING_DECLARED, pfCeiling, providentFund, RATES_CHECKED_TO, taxYear, yearStart, type Declared, type YearPay } from './statutory';
 
 type Result = { ok: true; message: string; id?: string } | { ok: false; error: string };
 
@@ -42,34 +44,9 @@ export function professionalTax(state: string, gross: number, month: number): nu
   }
 }
 
-/** Yearly income tax under the new regime (FY 2025-26 onwards) on taxable income after the standard deduction; with the 87A rebate and 4% cess. */
-export function incomeTax(taxable: number): number {
-  if (taxable <= 1200000) return 0;
-  const slabs: [number, number][] = [
-    [400000, 0],
-    [800000, 0.05],
-    [1200000, 0.1],
-    [1600000, 0.15],
-    [2000000, 0.2],
-    [2400000, 0.25],
-    [Infinity, 0.3],
-  ];
-  let tax = 0;
-  let low = 0;
-  for (const [high, rate] of slabs) {
-    if (taxable > low) tax += (Math.min(taxable, high) - low) * rate;
-    low = high;
-  }
-  // Marginal relief just above ₹12 lakh: tax never more than the income above it.
-  tax = Math.min(tax, taxable - 1200000);
-  return Math.round(tax * 1.04);
-}
-export const STANDARD_DEDUCTION = 75000;
-
-export const pfOf = (basic: number) => Math.round(Math.min(basic, 15000) * 0.12);
 export const esiOf = (gross: number, rate: number) => (gross <= 21000 ? Math.ceil(gross * rate) : 0);
-/** Taxable car perquisite a month (Rule 3): ₹1,800, or ₹2,400 above 1.6 litres, plus ₹900 with a chauffeur. */
-export const carPerquisite = (v: RawRecord) => (v.data.personalUse === false ? 0 : (num(v.data.engineCc) > 1600 ? 2400 : 1800) + (v.data.chauffeur === true ? 900 : 0));
+/** Taxable value a month of a company car also used privately. */
+export const carPerquisite = (v: RawRecord, day = isoDay()) => (v.data.personalUse === false ? 0 : carValue(day, num(v.data.engineCc), v.data.chauffeur === true));
 
 /* ------------------------------------------------------------------ */
 /* Contracts and structures                                            */
@@ -238,6 +215,7 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
   const vars: Record<string, number> = { wage, basic, hra, paidDays, workingDays, overtimeHours: overtime, homeDays, gross: wage };
   let partOfWage = 0;
   let extra = 0;
+  let recurring = 0; // of `extra`, what a full month usually brings: the rest is paid once
   let deductions = 0;
   let reimbursements = 0;
   let perquisites = 0;
@@ -263,7 +241,10 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
       const cat = str(r.data.category) || 'Earning';
       if (cat === 'Earning') {
         if (r.data.partOfWage === true) partOfWage += value;
-        else extra += value;
+        else {
+          extra += value;
+          if (type !== 'Per Overtime Hour' && !/overtime/i.test(str(r.data.formula))) recurring += type === 'Fixed Amount' || !ratio ? value : value / ratio;
+        }
         vars.gross = wage + extra;
       } else if (cat === 'Deduction') deductions += value;
       else if (cat === 'Reimbursement') reimbursements += value;
@@ -289,6 +270,7 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
       lines.push({ name, code, category: 'Earning', amount: value, basis });
     }
   };
+  recurring += num(last.data.mealAllowance) + num(last.data.mobileAllowance) + num(last.data.homeOfficeAllowance) * homeDays;
   benefit('Meal Allowance', 'MEAL', num(last.data.mealAllowance) * ratio, 'Contract, for the days paid');
   benefit('Mobile & Internet', 'MOBILE', num(last.data.mobileAllowance), 'Contract');
   benefit('Home-office Allowance', 'HOME_OFFICE', num(last.data.homeOfficeAllowance) * homeDays, `${homeDays} day(s) worked from home`);
@@ -322,28 +304,33 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
   }
   // Company car: a perquisite, taxed but not paid.
   for (const veh of await rawRecords(orgId, 'Vehicle', eqData('driver', emp.id), 20)) {
-    const value = carPerquisite(veh);
+    const value = carPerquisite(veh, to);
     if (!value) continue;
     perquisites += value;
-    lines.push({ name: `Company car ${veh.name}`, code: 'CAR', category: 'Perquisite (not paid)', amount: value, basis: 'Rule 3: ₹1,800 a month (₹2,400 above 1.6 litres) + ₹900 with a chauffeur' });
+    lines.push({ name: `Company car ${veh.name}`, code: 'CAR', category: 'Perquisite (not paid)', amount: value, basis: 'Taxable value a month by engine size, more with a chauffeur' });
   }
 
   // Statutory deductions.
   const gross = round2(wage + extra);
   const noPf = !on(structure, 'applyPf');
   const noEsi = !on(structure, 'applyEsi');
-  const pf = noPf ? 0 : pfOf(basic);
+  const ceiling = pfCeiling(from, to);
+  const fund = noPf ? null : providentFund(basic, ceiling, { pension: emp.data.noPension !== true, voluntaryPct: num(emp.data.vpfPct) });
+  const pf = fund?.employee ?? 0;
+  const vpf = fund?.voluntary ?? 0;
   const esi = noEsi ? 0 : esiOf(gross, 0.0075);
   const state = str(cu.org.settings?.hr?.ptState);
   const pt = on(structure, 'applyPt') && state ? professionalTax(state, gross, Number(from.slice(5, 7))) : 0;
   let tds = 0;
+  let taxBasis = '';
   if (on(structure, 'applyTds')) {
-    const yearly = (num(last.data.wage) + (gross - wage)) * 12 + perquisites * 12;
-    tds = Math.round(incomeTax(Math.max(0, yearly - STANDARD_DEDUCTION)) / 12);
+    const y = await yearTax(cu, { slip, emp, contracts: await contractsOf(orgId, emp.id), from, to, gross, basic, hra, pf, vpf, pt, perquisites, recurring, lastWage: num(last.data.wage), structure, noPf, checks });
+    tds = y.tds;
+    taxBasis = y.basis;
   }
   deductions = round2(deductions);
   reimbursements = round2(reimbursements);
-  const net = round2(gross - pf - esi - pt - tds - deductions + reimbursements);
+  const net = round2(gross - pf - vpf - esi - pt - tds - deductions + reimbursements);
 
   lines.unshift(
     { name: 'Basic + DA', code: 'BASIC', category: 'Earning', amount: basic, basis: `${Math.round(pctOf(structure, 'basicPct', 50) * 100)}% of the wage earned` },
@@ -351,18 +338,19 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
     { name: 'Special Allowance', code: 'SPECIAL', category: 'Earning', amount: special, basis: 'Rest of the wage' },
   );
   const stat: Line[] = [
-    { name: 'Provident Fund (Employee 12%)', code: 'PF', category: 'Deduction', amount: pf, basis: '12% of basic up to ₹15,000' },
+    { name: 'Provident Fund (Employee 12%)', code: 'PF', category: 'Deduction', amount: pf, basis: `12% of basic up to ₹${ceiling}` },
+    { name: 'Voluntary Provident Fund', code: 'VPF', category: 'Deduction', amount: vpf, basis: `${num(emp.data.vpfPct)}% of basic` },
     { name: 'ESI (Employee 0.75%)', code: 'ESI', category: 'Deduction', amount: esi, basis: 'Gross up to ₹21,000' },
     { name: 'Professional Tax', code: 'PT', category: 'Deduction', amount: pt, basis: state ? `${state} slab` : 'No state set in People settings' },
-    { name: 'Income Tax (TDS)', code: 'TDS', category: 'Deduction', amount: tds, basis: 'New regime, projected yearly pay less ₹75,000' },
-    { name: 'Provident Fund (Employer 12%)', code: 'PF_ER', category: 'Employer Contribution', amount: pf, basis: '12% of basic up to ₹15,000' },
+    { name: 'Income Tax (TDS)', code: 'TDS', category: 'Deduction', amount: tds, basis: taxBasis },
+    { name: 'Provident Fund (Employer 12%)', code: 'PF_ER', category: 'Employer Contribution', amount: pf, basis: `₹${fund?.pension ?? 0} to pension (EPS), ₹${pf - (fund?.pension ?? 0)} to the provident fund` },
+    { name: 'PF Insurance and Administration', code: 'PF_CHARGES', category: 'Employer Contribution', amount: fund?.charges ?? 0, basis: '0.5% insurance (EDLI) and 0.5% administration' },
     { name: 'ESI (Employer 3.25%)', code: 'ESI_ER', category: 'Employer Contribution', amount: noEsi ? 0 : esiOf(gross, 0.0325), basis: 'Gross up to ₹21,000' },
   ];
   lines.push(...stat.filter((l) => l.amount));
 
   // Checks before paying.
   if (!str(decryptValue(emp.data.bankAccount)) || !str(emp.data.ifsc)) checks.push('No salary bank account or IFSC: can’t be paid by bank transfer');
-  if (tds > 0 && !str(emp.data.pan)) checks.push('No PAN: TDS must be at 20% (section 206AA)');
   if (pf > 0 && !str(emp.data.uan)) checks.push('No UAN for PF');
   if (net <= 0) checks.push('Net pay is zero or below');
   if (!(paidDays > 0)) checks.push('No paid days in the period');
@@ -400,6 +388,10 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
     perquisites: round2(perquisites),
     noPf,
     noEsi,
+    pfCeiling: ceiling,
+    pfPension: fund?.pension ?? 0,
+    pfCharges: fund?.charges ?? 0,
+    vpf,
     overtimeHours: overtime,
     contract: last.id || undefined,
     salaryStructure: structure?.id,
@@ -410,6 +402,124 @@ export async function computePayslip(cu: CU, slipId: string): Promise<Result> {
   await replaceChildren(cu, 'PayslipLine', slip.id, lines.map((l, i) => ({ name: l.name, code: l.code, category: l.category, sequence: (i + 1) * 10, amount: l.amount, quantity: l.quantity, rate: l.rate, rule: l.rule, basis: l.basis })));
   await replaceChildren(cu, 'WorkEntryLine', slip.id, entries.map((e) => ({ name: e.name, code: e.code, workEntryType: wet.get(e.code)?.id, days: e.days, hours: e.hours, amount: e.amount, contract: e.contract ?? undefined })));
   return { ok: true, message: `${slip.name}: ${paidDays} of ${workingDays} days paid, net ₹${net}${checks.length ? ` · ${checks.length} check(s)` : ''}` };
+}
+
+/** The declaration for the tax year, with what it lets off. Rejected ones don't count. */
+async function declarationOf(orgId: string, employeeId: string, year: string): Promise<{ declared: Declared; record: RawRecord | null }> {
+  const record = (await rawRecords(orgId, 'TaxDeclaration', eqData('employee', employeeId), 100)).find((d) => d.data.taxYear === year && d.data.status !== 'Rejected') ?? null;
+  if (!record) return { declared: NOTHING_DECLARED, record };
+  const v = record.data;
+  return {
+    record,
+    declared: {
+      regime: v.regime === 'Old' ? 'Old' : 'New',
+      previousIncome: num(v.previousIncome),
+      previousTds: num(v.previousTds),
+      section80C: num(v.section80C),
+      nps: num(v.nps),
+      health: num(v.healthInsurance),
+      homeLoanInterest: num(v.homeLoanInterest),
+      rentPaid: num(v.rentPaid),
+      metro: v.metro === true,
+      other: num(v.otherDeductions),
+    },
+  };
+}
+
+interface TaxInput {
+  slip: RawRecord;
+  emp: RawRecord;
+  contracts: RawRecord[];
+  from: string;
+  to: string;
+  gross: number;
+  basic: number;
+  hra: number;
+  pf: number;
+  vpf: number;
+  pt: number;
+  perquisites: number;
+  /** Allowances a usual month brings on top of the wage. */
+  recurring: number;
+  lastWage: number;
+  structure: RawRecord | null;
+  noPf: boolean;
+  checks: string[];
+}
+/**
+ * Tax to deduct this month: what was paid since April, this month, and the usual pay for the months
+ * left. Pay that comes once (bonus, overtime, encashment) is counted once.
+ */
+async function yearTax(cu: CU, i: TaxInput): Promise<{ tds: number; basis: string }> {
+  const orgId = cu.org.id;
+  const start = yearStart(i.to);
+  const year = taxYear(i.to);
+  const { declared, record } = await declarationOf(orgId, i.emp.id, year);
+
+  // Payslips of earlier months this year, and others already approved for this month.
+  const paid = new Map<number, Values[]>();
+  let drafts = 0;
+  let pfShort = 0;
+  for (const p of await rawRecords(orgId, 'Payslip', eqData('employee', i.emp.id), 500)) {
+    if (p.id === i.slip.id) continue;
+    const done = ['Approved', 'Paid'].includes(str(p.data.status));
+    const period = await periodOf(orgId, p);
+    if (!period.to || period.to < start || period.from > i.to || (period.from >= i.from && !done)) continue;
+    if (!done) drafts++;
+    const v = await slipValues(cu, p);
+    const m = monthsBetween(start, period.to);
+    paid.set(m, [...(paid.get(m) ?? []), v]);
+    // Paid on the old ceiling, before the new one was known here.
+    if (done && p.data.noPf !== true && !num(p.data.pfCeiling)) pfShort += providentFund(num(v.basic), pfCeiling(period.from, period.to)).employee - num(v.pfEmployee);
+  }
+  if (pfShort > 0) i.checks.push(`PF on earlier payslips used the old wage limit: ₹${pfShort} short for the employee and the same for the employer. Ask your accountant how to pay it`);
+  const before = [...paid.values()].flat();
+  const sum = (f: (v: Values) => number) => before.reduce((s, v) => s + f(v), 0);
+
+  const now = monthsBetween(start, i.to);
+  const leaves = str(i.emp.data.lastWorkingDay);
+  const end = leaves && leaves < i.to ? now : leaves && monthsBetween(start, leaves) < 11 ? monthsBetween(start, leaves) : 11;
+  // The usual pay of a month still to come: the contract then, or today's.
+  const monthPay = (m: number) => {
+    const first = new Date(Date.UTC(Number(start.slice(0, 4)), 3 + m, 1)).toISOString().slice(0, 10);
+    const c = onDay(i.contracts.filter((x) => str(x.data.status) !== 'Cancelled' && str(x.data.status) !== 'Draft'), first);
+    let wage = num(c?.data.wage) || i.lastWage;
+    if (leaves && m === monthsBetween(start, leaves)) wage *= Math.min(1, Number(leaves.slice(8, 10)) / 30);
+    const basic = wage * pctOf(i.structure, 'basicPct', 50);
+    const mid = `${first.slice(0, 8)}28`;
+    return { gross: wage + i.recurring, basic, hra: basic * pctOf(i.structure, 'hraPct', 40), pf: i.noPf ? 0 : providentFund(basic, pfCeiling(first, mid)).employee + (basic * num(i.emp.data.vpfPct)) / 100 };
+  };
+
+  // Months worked here this year with no payslip, e.g. when payroll moved here in September. Unless the
+  // declaration gives those amounts, they count at the usual pay with their share of tax deducted.
+  const joined = str(i.emp.data.dateOfJoining) || str(i.contracts[0]?.data.startDate) || i.from;
+  const firstMonth = Math.max(0, joined > start ? monthsBetween(start, joined) : 0);
+  const gaps: number[] = [];
+  for (let m = firstMonth; m < now; m++) if (!paid.has(m)) gaps.push(m);
+  const given = declared.previousIncome > 0 || declared.previousTds > 0;
+  const estimated = given ? [] : gaps;
+  if (estimated.length) i.checks.push(`No payslip here for ${estimated.length} earlier month(s) this tax year: pay and tax for them are estimated. Enter the real amounts in a tax declaration for ${year}`);
+  else if (!gaps.length && !given && joined > start && !record) i.checks.push(`Joined during ${year}: ask for the pay and tax from the previous employer and enter them in a tax declaration`);
+
+  const expected = [...estimated, ...Array.from({ length: Math.max(0, end - now) }, (_, k) => now + 1 + k)].map(monthPay);
+  const all = (f: (x: ReturnType<typeof monthPay>) => number) => expected.reduce((s, x) => s + f(x), 0);
+  const pay: YearPay = {
+    income: sum((v) => num(v.gross) + num(v.perquisites)) + i.gross + i.perquisites + all((x) => x.gross + i.perquisites),
+    basic: sum((v) => num(v.basic)) + i.basic + all((x) => x.basic),
+    hra: sum((v) => num(v.hra)) + i.hra + all((x) => x.hra),
+    employeePf: sum((v) => num(v.pfEmployee) + num(v.vpf)) + i.pf + i.vpf + all((x) => x.pf),
+    professionalTax: sum((v) => num(v.professionalTax)) + i.pt * (1 + expected.length),
+  };
+  const born = str(i.emp.data.dateOfBirth);
+  const age = born ? Number(start.slice(0, 4)) + 1 - Number(born.slice(0, 4)) - (born.slice(5) > '03-31' ? 1 : 0) : 0;
+  const t = monthlyTds(pay, declared, { day: i.to, deducted: sum((v) => num(v.tds)), monthsLeft: 1 + expected.length, hasPan: Boolean(str(i.emp.data.pan)), age });
+
+  if (t.noPan) i.checks.push('No PAN: tax is taken at 20%, or the normal rate when higher');
+  if (drafts) i.checks.push(`${drafts} earlier payslip(s) this tax year are not approved yet: the tax here counts on them`);
+  if (i.to > RATES_CHECKED_TO) i.checks.push(`Income tax rates for ${year} have not been checked: last year’s are used`);
+  if (declared.regime === 'Old' && Number(i.to.slice(5, 7)) <= 3 && record?.data.status !== 'Proofs Accepted') i.checks.push('Tax declaration: the proofs are not accepted yet');
+  const inr = (n: number) => Math.round(n).toLocaleString('en-IN');
+  return { tds: t.month, basis: `${declared.regime} regime ${year}: tax ₹${inr(t.annualTax)} on ₹${inr(t.taxable)} for the year, over ${1 + expected.length} month(s)${sum((v) => num(v.tds)) + declared.previousTds > 0 ? ` after ₹${inr(sum((v) => num(v.tds)) + declared.previousTds)} deducted` : ''}` };
 }
 
 async function replaceChildren(cu: CU, object: string, slipId: string, rows: Values[]) {
@@ -505,6 +615,7 @@ interface Totals {
   net: number;
   pfEmp: number;
   pfEr: number;
+  pfCharges: number;
   esiEmp: number;
   esiEr: number;
   pt: number;
@@ -513,7 +624,7 @@ interface Totals {
   reimb: number;
 }
 export async function runTotals(cu: CU, runId: string, statuses: string[]): Promise<{ totals: Totals; slips: { slip: RawRecord; v: Values }[] }> {
-  const t: Totals = { gross: 0, net: 0, pfEmp: 0, pfEr: 0, esiEmp: 0, esiEr: 0, pt: 0, tds: 0, other: 0, reimb: 0 };
+  const t: Totals = { gross: 0, net: 0, pfEmp: 0, pfEr: 0, pfCharges: 0, esiEmp: 0, esiEr: 0, pt: 0, tds: 0, other: 0, reimb: 0 };
   const slips: { slip: RawRecord; v: Values }[] = [];
   for (const p of await runSlips(cu.org.id, runId)) {
     if (!statuses.includes(str(p.data.status))) continue;
@@ -521,7 +632,8 @@ export async function runTotals(cu: CU, runId: string, statuses: string[]): Prom
     slips.push({ slip: p, v });
     t.gross += num(v.gross);
     t.net += num(v.netPay);
-    t.pfEmp += num(v.pfEmployee);
+    t.pfEmp += num(v.pfEmployee) + num(v.vpf);
+    t.pfCharges += num(v.pfCharges);
     t.pfEr += num(v.pfEmployer);
     t.esiEmp += num(v.esiEmployee);
     t.esiEr += num(v.esiEmployer);
@@ -556,9 +668,9 @@ export async function approveRun(cu: CU, runId: string): Promise<Result> {
     narration: `Payroll ${ref}`,
     lines: [
       { account: ACCOUNT.salaries, debit: t.gross, description: 'Gross salaries' },
-      { account: ACCOUNT.employerContributions, debit: round2(t.pfEr + t.esiEr), description: 'Employer PF and ESI' },
+      { account: ACCOUNT.employerContributions, debit: round2(t.pfEr + t.pfCharges + t.esiEr), description: 'Employer PF, PF charges and ESI' },
       { account: ACCOUNT.employeePayable, debit: t.reimb, description: 'Expense claims paid with salaries' },
-      { account: ACCOUNT.pfPayable, credit: round2(t.pfEmp + t.pfEr) },
+      { account: ACCOUNT.pfPayable, credit: round2(t.pfEmp + t.pfEr + t.pfCharges) },
       { account: ACCOUNT.esiPayable, credit: round2(t.esiEmp + t.esiEr) },
       { account: ACCOUNT.ptPayable, credit: t.pt },
       { account: ACCOUNT.tdsPayable, credit: t.tds },
@@ -566,7 +678,7 @@ export async function approveRun(cu: CU, runId: string): Promise<Result> {
       { account: ACCOUNT.salaryPayable, credit: t.net },
     ],
   }).catch((e) => {
-    console.error('[payroll] posting', e);
+    reportError('payroll', e, 'posting');
     return null;
   });
   return { ok: true, message: `${slips.length} payslip(s) approved; net pay ₹${t.net}${je ? ', journal entry posted' : ' (no journal entry: load the accounting setup in Settings → Finance)'}` };
@@ -688,15 +800,19 @@ export function simulate(wage: number, s: RawRecord | null, o: { meal?: number; 
   const special = round2(Math.max(0, wage - basic - hra));
   const benefits = round2(num(o.meal) + num(o.mobile));
   const gross = round2(wage + benefits);
-  const pf = on(s, 'applyPf') ? pfOf(basic) : 0;
+  const today = isoDay();
+  const fund = on(s, 'applyPf') ? providentFund(basic, pfCeiling(today, today)) : null;
+  const pf = fund?.employee ?? 0;
   const esi = on(s, 'applyEsi') ? esiOf(gross, 0.0075) : 0;
   const esiEr = on(s, 'applyEsi') ? esiOf(gross, 0.0325) : 0;
   const pt = on(s, 'applyPt') && o.ptState ? professionalTax(o.ptState, gross, 4) : 0;
   const perq = num(o.perquisite);
-  const tds = on(s, 'applyTds') ? Math.round(incomeTax(Math.max(0, (gross + perq) * 12 - STANDARD_DEDUCTION)) / 12) : 0;
+  const year: YearPay = { income: (gross + perq) * 12, basic: basic * 12, hra: hra * 12, employeePf: pf * 12, professionalTax: pt * 12 };
+  const tds = on(s, 'applyTds') ? monthlyTds(year, NOTHING_DECLARED, { day: today, deducted: 0, monthsLeft: 12, hasPan: true }).month : 0;
   const net = round2(gross - pf - esi - pt - tds);
-  const cost = round2(gross + pf + esiEr);
-  return { wage, basic, hra, special, benefits, gross, pf, esi, pt, tds, net, pfEmployer: pf, esiEmployer: esiEr, perquisite: perq, costMonthly: cost, costYearly: round2(cost * 12) };
+  const pfEmployer = pf + (fund?.charges ?? 0);
+  const cost = round2(gross + pfEmployer + esiEr);
+  return { wage, basic, hra, special, benefits, gross, pf, esi, pt, tds, net, pfEmployer, esiEmployer: esiEr, perquisite: perq, costMonthly: cost, costYearly: round2(cost * 12) };
 }
 
 /** The monthly wage whose yearly cost to the company is a given CTC. */

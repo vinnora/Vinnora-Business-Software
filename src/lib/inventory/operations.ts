@@ -6,11 +6,13 @@
  * landed costs spread over a purchase order's receipts, and rentals going out and coming back.
  * Server-only.
  */
+import type { Tasks } from '@/lib/ops/tasks';
 import { sql } from 'drizzle-orm';
-import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { withLock } from '@/lib/db/lock';
+import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { dispatchOrder, kitOf, unitInfo } from '@/lib/sales/fulfil';
 import { OPEN_SO } from './replenish';
-import { addDays, asEngine, clean, eqData, isStocked, quants, removalOrder, revalue, round3, type Quant, type Values } from './stock';
+import { addDays, asEngine, clean, eqData, isStocked, quants, removalOrder, revalue, round3, round6, type Quant, type Values } from './stock';
 
 type Result = { ok: true; message: string } | { ok: false; error: string };
 const save = async (cu: CU, object: string, id: string | null, v: Values) => (await import('@/lib/data/records')).saveRecord(cu, object, id, v, { quiet: true, skipDuplicateCheck: true });
@@ -21,6 +23,10 @@ const save = async (cu: CU, object: string, id: string | null, v: Values) => (aw
 
 /** Starts a count: one line per product, location and lot in its scope, with the book quantity. */
 export async function startCount(cu: CU, countId: string): Promise<Result> {
+  return withLock(`count:${cu.org.id}:${countId}`, () => startNow(cu, countId));
+}
+
+async function startNow(cu: CU, countId: string): Promise<Result> {
   const orgId = cu.org.id;
   const count = await rawRecord(orgId, 'StockCount', countId);
   if (!count) return { ok: false, error: 'Count not found' };
@@ -94,16 +100,13 @@ export async function applyCount(cu: CU, countId: string) {
 }
 
 /** Daily: recurring counts that are due get their next count. */
-export async function recurringCounts(cu: CU, today: string) {
-  let n = 0;
-  for (const c of await rawRecords(cu.org.id, 'StockCount', eqData('status', 'Done'), 2000)) {
+export async function recurringCounts(work: Tasks, cu: CU, today: string) {
+  await work.each('counts', await rawRecords(cu.org.id, 'StockCount', eqData('status', 'Done'), 2000), async (c) => {
     const next = str(c.data.nextCountDate);
-    if (!next || next > today || !RECUR[str(c.data.recurrence)]) continue;
+    if (!next || next > today || !RECUR[str(c.data.recurrence)]) return;
     await save(cu, 'StockCount', null, clean({ warehouse: c.data.warehouse, location: c.data.location, productCategory: c.data.productCategory, countDate: next, countedBy: c.data.countedBy, status: 'Draft', recurrence: c.data.recurrence, notes: `Repeats ${c.name}` }));
     await patchData(cu.org.id, c.id, { nextCountDate: null });
-    n++;
-  }
-  return n;
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -133,6 +136,12 @@ export async function returnLineDefaults(cu: CU, next: Values) {
   if (num(p?.data.costPrice) > 0) next.unitValue = num(p!.data.costPrice);
 }
 
+/** The warehouse a return goes through: its own, the order's, else the first one. */
+export async function returnWarehouse(orgId: string, ret: Values) {
+  const so = await rawRecord(orgId, 'SalesOrder', ret.salesOrder);
+  return str(ret.warehouse) || str(so?.data.warehouse) || (await rawRecords(orgId, 'Warehouse', undefined, 1))[0]?.id;
+}
+
 /**
  * A return marked Received: each line comes back into stock along its route. Restock puts it away,
  * Assess holds it in the quality hold area with a quality check, Refurbish keeps it in the
@@ -143,8 +152,7 @@ export async function receiveReturn(cu: CU, returnId: string) {
   const ret = await rawRecord(orgId, 'ReturnOrder', returnId);
   if (!ret) return;
   if ((await rawRecords(orgId, 'StockMove', eqData('returnOrder', returnId), 1)).length) return;
-  const so = await rawRecord(orgId, 'SalesOrder', ret.data.salesOrder);
-  const warehouse = str(ret.data.warehouse) || str(so?.data.warehouse) || (await rawRecords(orgId, 'Warehouse', undefined, 1))[0]?.id;
+  const warehouse = await returnWarehouse(orgId, ret.data);
   if (!isId(warehouse)) return;
   const day = isoDay();
   const toVendor = ret.data.returnType === 'Return to Vendor';
@@ -177,6 +185,10 @@ export async function receiveReturn(cu: CU, returnId: string) {
 
 /** A credit note for a received customer return, at the value of its goods (GST at the products' rates). */
 export async function returnCreditNote(cu: CU, returnId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  return withLock(`return-credit:${cu.org.id}:${returnId}`, () => creditNow(cu, returnId));
+}
+
+async function creditNow(cu: CU, returnId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const ret = await rawRecord(orgId, 'ReturnOrder', returnId);
   if (!ret) return { ok: false, error: 'Return not found' };
@@ -324,6 +336,10 @@ export async function pickList(orgId: string, batchId: string): Promise<{ batch:
  * stays on the order as a backorder. The batch is Done.
  */
 export async function validateBatch(cu: CU, batchId: string): Promise<Result> {
+  return withLock(`batch:${cu.org.id}:${batchId}`, () => validateNow(cu, batchId));
+}
+
+async function validateNow(cu: CU, batchId: string): Promise<Result> {
   const orgId = cu.org.id;
   const batch = await rawRecord(orgId, 'PickBatch', batchId);
   if (!batch) return { ok: false, error: 'Batch not found' };
@@ -410,6 +426,10 @@ export async function packDispatch(cu: CU, orderId: string, moveIds: string[], c
  * movement is split off as its own movement; the stock and its valuation entry stay as they were.
  */
 export async function splitPackage(cu: CU, packageId: string, take: Record<string, number>): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  return withLock(`package:${cu.org.id}:${packageId}`, () => splitNow(cu, packageId, take));
+}
+
+async function splitNow(cu: CU, packageId: string, take: Record<string, number>): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const pkg = await rawRecord(orgId, 'StockPackage', packageId);
   if (!pkg) return { ok: false, error: 'Package not found' };
@@ -439,8 +459,9 @@ export async function splitPackage(cu: CU, packageId: string, take: Record<strin
 
 /**
  * Spreads every applied landed cost of a purchase order over its Done goods receipts (by value,
- * quantity, weight, volume or equally) as a landed cost per unit, values the products again and
- * posts the cost into stock (when perpetual valuation is on).
+ * quantity, weight, volume or equally) as a landed cost per unit, and values the products again. With
+ * perpetual valuation, that moves the cost from purchases into stock, and into cost of goods sold for
+ * what has already been delivered.
  */
 export async function applyLandedCosts(cu: CU, poId: string) {
   const orgId = cu.org.id;
@@ -466,23 +487,10 @@ export async function applyLandedCosts(cu: CU, poId: string) {
     await patchData(orgId, c.id, { allocation: total > 0 ? `Split by ${by.toLowerCase()}:\n${lines.join('\n')}` : `Nothing to split by ${by.toLowerCase()}: the receipts have no ${by.toLowerCase()}.` });
   }
   for (const m of receipts) {
-    const v = round2(perUnit.get(m.id) ?? 0);
+    const v = round6(perUnit.get(m.id) ?? 0);
     if (num(m.data.landedUnitCost) !== v) await patchData(orgId, m.id, { landedUnitCost: v || null });
   }
   for (const id of products.keys()) await revalue(cu, id);
-}
-
-/** The valuation entry of a landed cost: from purchases into stock (perpetual valuation only). */
-export async function postLandedCost(cu: CU, cost: RawRecord, applied: boolean) {
-  const { post, unpost } = await import('@/lib/finance/posting');
-  const source = `LandedCost:${cost.id}`;
-  if (!applied) return unpost(cu.org.id, source);
-  if (!cu.org.settings?.inventory?.perpetual) return;
-  const { ACCOUNT } = await import('@/lib/finance/chart');
-  const actor = (await adminContext(cu.org.id)) ?? cu;
-  await post(actor, { source, entryDate: str(cost.data.costDate) || isoDay(), journal: 'General', reference: cost.name, narration: `Landed cost ${cost.name}: ${str(cost.data.costType)}`, lines: [{ account: ACCOUNT.inventory, debit: num(cost.data.amount) }, { account: ACCOUNT.purchases, credit: num(cost.data.amount) }] }).catch((e) =>
-    console.error('[inventory] landed cost posting', e),
-  );
 }
 
 /* ------------------------------------------------------------------ */

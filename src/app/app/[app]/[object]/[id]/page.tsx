@@ -2,10 +2,12 @@ import { subscribedApps } from '@/lib/pricing';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Fragment, Suspense } from 'react';
-import { ArrowRightLeft, Eye, EyeOff, ExternalLink, FileCode2, FileDown, LayoutPanelTop, Pencil, Plus } from 'lucide-react';
+import { ArrowRightLeft, Eye, EyeOff, ExternalLink, FileCode2, FileDown, LayoutPanelTop, Pencil, Phone, Plus } from 'lucide-react';
 import { setRelatedListHidden } from '@/lib/prefs/actions';
 import { EmailDocumentButton } from '@/components/finance/email-document-button';
 import { ObjectIcon } from '@/components/icons';
+import { DesktopNote } from '@/components/mobile/desktop-only';
+import { MoreActions, PhoneFold } from '@/components/mobile/more-actions';
 import { BackButton } from '@/components/records/back-button';
 import { DeleteRecordButton } from '@/components/records/delete-button';
 import { ProformaButton } from '@/components/records/proforma-button';
@@ -65,6 +67,9 @@ export default function RecordPage(props: PageProps<'/app/[app]/[object]/[id]'>)
   );
 }
 
+/** Phones leave out the fields with nothing in them. */
+const shown = (v: unknown) => v !== null && v !== undefined && v !== '' && v !== false && !(Array.isArray(v) && !v.length);
+
 /** Dropdown that drives the stage tracker, if the object has one. */
 const STAGE_FIELDS = ['stage', 'status'];
 const RELATED_LIMIT = 6;
@@ -92,6 +97,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   // Each related list is its own set of queries; a record with dozens of them loads the first few and links the rest.
   const listLimit = sp.related === 'all' ? Infinity : RELATED_LIMIT;
   const highlights = columnFields(cu, obj, layout.highlights || []);
+  const call = columnFields(cu, obj, ['mobile', 'phone']).filter((f) => f.type === 'phone').map((f) => String(record.values[f.apiName] ?? '').replace(/[^\d+]/g, '')).find(Boolean);
   const appHref = `/app/${app}`;
   const self = `${appHref}/${obj.apiName}/${record.id}`;
   const docUrl = isPrintable(obj.apiName) ? `${await siteOrigin()}${sharePath(obj.apiName, record.id)}` : undefined;
@@ -171,69 +177,87 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
       {/* Header */}
       {/* No overflow-hidden here: the action buttons open pop-ups; the band below rounds its own corners. */}
       <div className="card">
-        <div className="flex flex-wrap items-start gap-3 p-5">
+        <div className="flex flex-wrap items-start gap-3 p-5 phone:gap-2 phone:p-4">
           <BackButton listHref={`${appHref}/${obj.apiName}`} listLabel={obj.pluralLabel} />
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-el text-white">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-el text-white phone:hidden">
             <ObjectIcon name={obj.icon} className="h-5 w-5" />
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-xs uppercase tracking-wide text-muted">{obj.label}</p>
-            <h1 className="truncate text-2xl font-semibold">{String(record.values.name || '(no name)')}</h1>
+            <h1 className="truncate text-2xl font-semibold phone:whitespace-normal phone:break-words phone:text-xl">{String(record.values.name || '(no name)')}</h1>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {/* Phones: call, message and edit at hand, everything else behind More. */}
+          <div className={`flex flex-wrap gap-2 phone:w-full phone:[&>a]:px-2.5 phone:[&>button]:px-2.5 ${editing ? 'phone:hidden' : ''}`}>
+            {call && (
+              <a href={`tel:${call}`} className="btn-primary desk:hidden">
+                <Phone className="h-4 w-4" /> Call
+              </a>
+            )}
             {wa && <WhatsAppMenu target={wa} />}
-            <SalesButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
-            <InventoryButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
-            <MfgButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
-            <PurchaseButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
-            <HrButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
-            <MarketingButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
-            <ServiceButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
-            {obj.apiName === 'Quotation' && objectAccess(cu, 'Invoice').create && <ProformaButton appHref={appHref} quotationId={record.id} />}
-            {obj.apiName === 'Customer' && financeOf(cu.org.settings).portal.enabled && (
-              <a href={portalPath(record.id)} target="_blank" rel="noreferrer" className="btn-secondary" title="The customer's own page: quotations, orders and invoices with pay links. Copy the address to share it.">
-                <ExternalLink className="h-4 w-4" /> Portal
-              </a>
-            )}
-            {obj.apiName === 'Invoice' && Number(record.values.balanceDue) > 0 && record.values.status !== 'Draft' && record.values.status !== 'Cancelled' && (
-              <a href={`${sharePath('Invoice', record.id)}/pay`} target="_blank" rel="noreferrer" className="btn-secondary" title="The page where the customer pays with any UPI app. Copy the address to share it.">
-                <ExternalLink className="h-4 w-4" /> Pay link
-              </a>
-            )}
-            {(obj.apiName === 'PaymentBatch' || (obj.apiName === 'VendorPayment' && record.values.mode === 'Cheque')) && (
-              <Link href={`${appHref}/cheques?${obj.apiName === 'PaymentBatch' ? 'batch' : 'ids'}=${record.id}`} className="btn-secondary">
-                <FileDown className="h-4 w-4" /> {obj.apiName === 'PaymentBatch' ? 'Print cheques' : 'Print cheque'}
-              </Link>
-            )}
-            {isPrintable(obj.apiName) && (
-              <Link href={`/print/${obj.apiName}/${record.id}?app=${app}`} className="btn-secondary" title={`Prints with the ${activeDocTemplate(cu.org.settings, obj.apiName)?.name ?? 'standard'} template`}>
-                <FileDown className="h-4 w-4" /> PDF
-              </Link>
-            )}
-            {hasDocTemplates(obj.apiName) && (
-              // The template every document of this kind prints with, chosen org-wide in Settings.
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-xs text-gray-600" title="The active template, used for every print, PDF and customer link">
-                Template: <b className="font-medium text-gray-800">{activeDocTemplate(cu.org.settings, obj.apiName)?.name ?? 'Standard'}</b>
-                {canCustomize && DOC_TEMPLATE_APP[obj.apiName] === app && (
-                  <Link href={`/setup/objects/${obj.apiName}/templates?app=${app}`} className="text-el hover:underline">
-                    Change
-                  </Link>
-                )}
-              </span>
-            )}
-            {isPrintable(obj.apiName) && !(obj.apiName === 'Invoice' && (record.values.status === 'Draft' || record.values.status === 'Cancelled')) && (
-              <EmailDocumentButton object={obj.apiName} id={record.id} appHref={appHref} label={obj.label} />
-            )}
-            {obj.apiName === 'Invoice' && record.values.status !== 'Draft' && record.values.status !== 'Cancelled' && record.values.invoiceType !== 'Proforma' && (
-              <>
-                <a href={`/api/einvoice/${record.id}?format=gst`} className="btn-secondary" title="GST e-invoice JSON (INV-01 v1.1) to upload to the Invoice Registration Portal">
-                  <FileCode2 className="h-4 w-4" /> e-Invoice
+            <MoreActions>
+              <SalesButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <InventoryButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <MfgButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <PurchaseButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <HrButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <MarketingButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              <ServiceButtons cu={cu} object={obj.apiName} record={record} appHref={appHref} />
+              {obj.apiName === 'Quotation' && objectAccess(cu, 'Invoice').create && <ProformaButton appHref={appHref} quotationId={record.id} />}
+              {obj.apiName === 'Customer' && financeOf(cu.org.settings).portal.enabled && (
+                <a href={portalPath(record.id)} target="_blank" rel="noreferrer" className="btn-secondary" title="The customer's own page: quotations, orders and invoices with pay links. Copy the address to share it.">
+                  <ExternalLink className="h-4 w-4" /> Portal
                 </a>
-                <a href={`/api/einvoice/${record.id}?format=ubl`} className="btn-secondary" title="UBL XML (Peppol BIS Billing 3.0) for customers abroad">
-                  <FileCode2 className="h-4 w-4" /> UBL
+              )}
+              {obj.apiName === 'Invoice' && Number(record.values.balanceDue) > 0 && record.values.status !== 'Draft' && record.values.status !== 'Cancelled' && (
+                <a href={`${sharePath('Invoice', record.id)}/pay`} target="_blank" rel="noreferrer" className="btn-secondary" title="The page where the customer pays with any UPI app. Copy the address to share it.">
+                  <ExternalLink className="h-4 w-4" /> Pay link
                 </a>
-              </>
-            )}
+              )}
+              {(obj.apiName === 'PaymentBatch' || (obj.apiName === 'VendorPayment' && record.values.mode === 'Cheque')) && (
+                <Link href={`${appHref}/cheques?${obj.apiName === 'PaymentBatch' ? 'batch' : 'ids'}=${record.id}`} className="btn-secondary phone:hidden">
+                  <FileDown className="h-4 w-4" /> {obj.apiName === 'PaymentBatch' ? 'Print cheques' : 'Print cheque'}
+                </Link>
+              )}
+              {isPrintable(obj.apiName) && (
+                <Link href={`/print/${obj.apiName}/${record.id}?app=${app}`} className="btn-secondary" title={`Prints with the ${activeDocTemplate(cu.org.settings, obj.apiName)?.name ?? 'standard'} template`}>
+                  <FileDown className="h-4 w-4" /> PDF
+                </Link>
+              )}
+              {hasDocTemplates(obj.apiName) && (
+                // The template every document of this kind prints with, chosen org-wide in Settings.
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-xs text-gray-600 phone:hidden" title="The active template, used for every print, PDF and customer link">
+                  Template: <b className="font-medium text-gray-800">{activeDocTemplate(cu.org.settings, obj.apiName)?.name ?? 'Standard'}</b>
+                  {canCustomize && DOC_TEMPLATE_APP[obj.apiName] === app && (
+                    <Link href={`/setup/objects/${obj.apiName}/templates?app=${app}`} className="text-el hover:underline">
+                      Change
+                    </Link>
+                  )}
+                </span>
+              )}
+              {isPrintable(obj.apiName) && !(obj.apiName === 'Invoice' && (record.values.status === 'Draft' || record.values.status === 'Cancelled')) && (
+                <EmailDocumentButton object={obj.apiName} id={record.id} appHref={appHref} label={obj.label} />
+              )}
+              {obj.apiName === 'Invoice' && record.values.status !== 'Draft' && record.values.status !== 'Cancelled' && record.values.invoiceType !== 'Proforma' && (
+                <>
+                  <a href={`/api/einvoice/${record.id}?format=gst`} className="btn-secondary phone:hidden" title="GST e-invoice JSON (INV-01 v1.1) to upload to the Invoice Registration Portal">
+                    <FileCode2 className="h-4 w-4" /> e-Invoice
+                  </a>
+                  <a href={`/api/einvoice/${record.id}?format=ubl`} className="btn-secondary phone:hidden" title="UBL XML (Peppol BIS Billing 3.0) for customers abroad">
+                    <FileCode2 className="h-4 w-4" /> UBL
+                  </a>
+                </>
+              )}
+              {record.access.delete && (
+                <span className="desk:order-1">
+                  <DeleteRecordButton app={app} object={obj.apiName} id={record.id} label={obj.label} />
+                </span>
+              )}
+              {(shareLevel(cu, obj, { id: record.id, ownerId: String(record.values.ownerId ?? '') || null }) === 'owner' || objectAccess(cu, obj.apiName).modifyAll) && (
+                <span className="desk:order-1">
+                  <ShareButton object={obj.apiName} id={record.id} label={obj.label} />
+                </span>
+              )}
+            </MoreActions>
             {obj.apiName === 'Enquiry' && record.access.edit && record.values.isConverted !== true && (
               <Link href={`${self}/convert`} className="btn-primary">
                 <ArrowRightLeft className="h-4 w-4" /> Convert
@@ -244,17 +268,15 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                 <Pencil className="h-4 w-4" /> Edit
               </Link>
             )}
-            {record.access.delete && <DeleteRecordButton app={app} object={obj.apiName} id={record.id} label={obj.label} />}
-            {(shareLevel(cu, obj, { id: record.id, ownerId: String(record.values.ownerId ?? '') || null }) === 'owner' || objectAccess(cu, obj.apiName).modifyAll) && <ShareButton object={obj.apiName} id={record.id} label={obj.label} />}
             {canCustomize && !editingLayout && (
-              <Link href={`${self}?edit=layout`} className="btn-secondary" title={`Arrange the fields on every ${obj.label.toLowerCase()} page`}>
+              <Link href={`${self}?edit=layout`} className="btn-secondary desk:order-1 phone:hidden" title={`Arrange the fields on every ${obj.label.toLowerCase()} page`}>
                 <LayoutPanelTop className="h-4 w-4" /> Edit page
               </Link>
             )}
           </div>
         </div>
         {highlights.length > 0 && (
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-b-[inherit] border-t border-line bg-el-tint/40 px-5 py-3 sm:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-b-[inherit] border-t border-line bg-el-tint/40 px-5 py-3 sm:grid-cols-4 phone:px-4">
             {highlights.map((f) => (
               <div key={f.apiName} className="min-w-0">
                 <dt className="text-xs text-muted">{f.label}</dt>
@@ -268,35 +290,40 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
       </div>
 
       {editingLayout ? (
-        <LayoutEditor
-          objectApi={obj.apiName}
-          objectLabel={obj.label}
-          doneHref={self}
-          initial={layout}
-          fields={layoutFields(obj)}
-          related={await relatedOptions(cu, obj)}
-          links={await linkOptions(cu, obj)}
-          previews={Object.fromEntries(
-            obj.fields
-              .filter((f) => f.isSystem || fieldAccess(cu, obj.apiName, f.apiName).read)
-              .map((f) => [f.apiName, <FieldValue key={f.apiName} field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} />]),
-          )}
-        />
+        <>
+          <DesktopNote backHref={self} backLabel={`Back to the ${obj.label.toLowerCase()}`} />
+          <div className="phone:hidden">
+            <LayoutEditor
+              objectApi={obj.apiName}
+              objectLabel={obj.label}
+              doneHref={self}
+              initial={layout}
+              fields={layoutFields(obj)}
+              related={await relatedOptions(cu, obj)}
+              links={await linkOptions(cu, obj)}
+              previews={Object.fromEntries(
+                obj.fields
+                  .filter((f) => f.isSystem || fieldAccess(cu, obj.apiName, f.apiName).read)
+                  .map((f) => [f.apiName, <FieldValue key={f.apiName} field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} />]),
+              )}
+            />
+          </div>
+        </>
       ) : (
         <>
           {/* Widgets the admin placed on the page (Edit page → Widgets), in their order. */}
-          {widgets.filter((w) => w.column === 'top').map(renderWidget)}
+          <div className={`space-y-4 empty:hidden ${editing ? 'phone:hidden' : ''}`}>{widgets.filter((w) => w.column === 'top').map(renderWidget)}</div>
 
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             {/* Details */}
             <div className="space-y-4">
               {editing && <RecordForm inline app={app} object={obj.apiName} objectLabel={obj.label} id={record.id} sections={editSections} values={record.values} refNames={record.refNames} cancelHref={self} />}
               {!editing && sections.map((s) => (
-                <section key={s.id} className="card">
-                  <h2 className="border-b border-line px-5 py-2.5 text-sm font-semibold">{s.label}</h2>
-                  <dl className={`grid gap-x-8 px-5 py-3 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+                <section key={s.id} className={`card ${s.id !== 'system' && s.fields.flat().some((f) => shown(record.values[f.apiName])) ? '' : 'phone:hidden'}`}>
+                  <h2 className="border-b border-line px-5 py-2.5 text-sm font-semibold phone:px-4">{s.label}</h2>
+                  <dl className={`grid gap-x-8 px-5 py-3 phone:px-4 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
                     {rowMajor(s.fields).map((f) => f.type === 'spacer' ? <div key={f.apiName} aria-hidden className="hidden md:block" /> : (
-                      <div key={f.apiName} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2">
+                      <div key={f.apiName} className={`grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2 ${shown(record.values[f.apiName]) ? '' : 'phone:hidden'}`}>
                         <dt className="text-xs text-muted">{f.label}</dt>
                         <dd className="min-w-0 break-words text-sm">
                           <FieldValue field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
@@ -306,11 +333,11 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                   </dl>
                 </section>
               ))}
-              {widgets.filter((w) => w.column === 'main').map(renderWidget)}
+              <div className={`space-y-4 empty:hidden ${editing ? 'phone:hidden' : ''}`}>{widgets.filter((w) => w.column === 'main').map(renderWidget)}</div>
             </div>
 
             {/* Side widgets and related lists: stay in view on the right; each user hides the lists they don't need. */}
-            <div className="space-y-4 lg:sticky lg:top-[calc(var(--shell-h,0px)+1.25rem)] lg:max-h-[calc(100vh-var(--shell-h,0px)-2.5rem)] lg:overflow-y-auto lg:pb-2 [scrollbar-width:thin]">
+            <div className={`${editing ? 'phone:hidden' : ''} space-y-4 lg:sticky lg:top-[calc(var(--shell-h,0px)+1.25rem)] lg:max-h-[calc(100vh-var(--shell-h,0px)-2.5rem)] lg:overflow-y-auto lg:pb-2 [scrollbar-width:thin]`}>
               {widgets.filter((w) => w.column === 'side').map(renderWidget)}
               {shownLists.slice(0, listLimit).map((rl) => (
                 <Suspense key={`${rl.object}.${rl.field}`} fallback={<div className="card h-32 animate-pulse" />}>
@@ -322,7 +349,9 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                   <MoreRelated appHref={appHref} parentId={record.id} lists={shownLists.slice(listLimit)} expandHref={`${self}?related=all`} />
                 </Suspense>
               )}
-              <HiddenLists parentApi={obj.apiName} lists={layout.relatedLists.filter((rl) => hiddenLists.includes(`${rl.object}.${rl.field}`))} returnTo={self} />
+              <div className="phone:hidden">
+                <HiddenLists parentApi={obj.apiName} lists={layout.relatedLists.filter((rl) => hiddenLists.includes(`${rl.object}.${rl.field}`))} returnTo={self} />
+              </div>
             </div>
           </div>
         </>
@@ -430,25 +459,30 @@ async function RelatedList({ appHref, parentId, parentApi, childApi, field, colu
   const childBase = `${appHref}/${child.apiName}`;
 
   return (
-    <section className="card">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-        <ObjectIcon name={child.icon} className="h-4 w-4 text-el" />
-        <h2 className="text-sm font-semibold">
-          {title} <span className="font-normal text-muted">({total})</span>
-        </h2>
-        <div className="ml-auto flex items-center gap-1">
+    <PhoneFold
+      heading={
+        <>
+          <ObjectIcon name={child.icon} className="h-4 w-4 text-el" />
+          <h2 className="text-sm font-semibold">
+            {title} <span className="font-normal text-muted">({total})</span>
+          </h2>
+        </>
+      }
+      actions={
+        <>
           {objectAccess(cu, childApi).create && (
             <Link href={`${childBase}/new?${field}=${parentId}&returnTo=${encodeURIComponent(returnTo)}`} className="btn-ghost !px-2 !py-1 text-xs">
               <Plus className="h-3.5 w-3.5" /> New
             </Link>
           )}
-          <form action={setRelatedListHidden.bind(null, parentApi, `${childApi}.${field}`, true, returnTo)}>
+          <form className="phone:hidden" action={setRelatedListHidden.bind(null, parentApi, `${childApi}.${field}`, true, returnTo)}>
             <button className="grid h-7 w-7 place-items-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700" title={`Hide ${title} on every record like this (only for you)`} aria-label={`Hide ${title}`}>
               <EyeOff className="h-3.5 w-3.5" />
             </button>
           </form>
-        </div>
-      </div>
+        </>
+      }
+    >
       {records.length === 0 ? (
         <p className="px-4 py-4 text-sm text-muted">None yet.</p>
       ) : (
@@ -476,7 +510,7 @@ async function RelatedList({ appHref, parentId, parentApi, childApi, field, colu
           View all
         </Link>
       )}
-    </section>
+    </PhoneFold>
   );
 }
 
@@ -496,13 +530,14 @@ async function MoreRelated({ appHref, parentId, lists, expandHref }: { appHref: 
   ).filter((l) => l !== null);
   if (!links.length) return null;
   return (
-    <section className="card">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-        <h2 className="text-sm font-semibold">More related ({links.length})</h2>
-        <Link href={expandHref} className="ml-auto text-xs text-el hover:underline" scroll={false}>
+    <PhoneFold
+      heading={<h2 className="text-sm font-semibold">More related ({links.length})</h2>}
+      actions={
+        <Link href={expandHref} className="text-xs text-el hover:underline phone:hidden" scroll={false}>
           Show all here
         </Link>
-      </div>
+      }
+    >
       <ul className="grid gap-0.5 px-2 py-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         {links.map((l) => (
           <li key={l.key}>
@@ -513,7 +548,7 @@ async function MoreRelated({ appHref, parentId, lists, expandHref }: { appHref: 
           </li>
         ))}
       </ul>
-    </section>
+    </PhoneFold>
   );
 }
 

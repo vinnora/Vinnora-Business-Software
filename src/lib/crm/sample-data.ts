@@ -81,7 +81,7 @@ class Loader {
       input[k] = v;
     }
     try {
-      const { id } = await saveRecord(this.cu, api, null, input, { quiet: true, skipDuplicateCheck: true, channel: 'import' });
+      const { id } = await asEngine({ sample: true }, () => saveRecord(this.cu, api, null, input, { quiet: true, skipDuplicateCheck: true, channel: 'import' }));
       this.ids.push(id);
       return id;
     } catch (e) {

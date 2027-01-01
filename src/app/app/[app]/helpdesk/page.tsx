@@ -60,13 +60,13 @@ async function Helpdesk({ params, searchParams }: PageProps<'/app/[app]/helpdesk
                 New ticket
               </Link>
             )}
-            <Link href={`${appHref}/HelpdeskTeam`} className="btn-secondary">
+            <Link href={`${appHref}/HelpdeskTeam`} className="btn-secondary phone:hidden">
               Teams
             </Link>
-            <Link href={`${appHref}/SlaPolicy`} className="btn-secondary">
+            <Link href={`${appHref}/SlaPolicy`} className="btn-secondary phone:hidden">
               SLA policies
             </Link>
-            <Link href={`${appHref}/TicketStageMessage`} className="btn-secondary">
+            <Link href={`${appHref}/TicketStageMessage`} className="btn-secondary phone:hidden">
               Stage messages
             </Link>
           </div>

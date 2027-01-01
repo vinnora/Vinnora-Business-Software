@@ -76,8 +76,17 @@ export function writeZip(files: { name: string; data: Buffer | string }[]): Buff
 
 export class ZipError extends Error {}
 
-/** Read every file in a ZIP archive: name → contents. Supports stored and deflated entries. */
-export function readZip(buf: Buffer): Map<string, Buffer> {
+/** Limits on what an uploaded archive may unpack to: a small file can be made to expand to gigabytes. */
+const MAX_ENTRIES = 2000;
+const MAX_UNPACKED = 80 * 1024 * 1024;
+const TOO_BIG = 'This spreadsheet is too large to open. Split it into smaller files.';
+const DAMAGED = 'The .xlsx file is damaged';
+
+/**
+ * Open a ZIP archive: returns a reader that unpacks one file at a time (undefined when there is no
+ * such file). Supports stored and deflated entries. Everything unpacked counts towards one limit.
+ */
+export function openZip(buf: Buffer): (name: string) => Buffer | undefined {
   // End of central directory: search backwards (a comment may follow it).
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
@@ -88,27 +97,35 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
   }
   if (eocd < 0) throw new ZipError('This is not a valid .xlsx file');
   const count = buf.readUInt16LE(eocd + 10);
+  if (count > MAX_ENTRIES) throw new ZipError(TOO_BIG);
   let p = buf.readUInt32LE(eocd + 16);
-  const out = new Map<string, Buffer>();
+  const entries = new Map<string, { method: number; compSize: number; localOff: number }>();
   for (let i = 0; i < count; i++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new ZipError('The .xlsx file is damaged');
-    const method = buf.readUInt16LE(p + 10);
-    const compSize = buf.readUInt32LE(p + 20);
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new ZipError(DAMAGED);
     const nameLen = buf.readUInt16LE(p + 28);
-    const extraLen = buf.readUInt16LE(p + 30);
-    const commentLen = buf.readUInt16LE(p + 32);
-    const localOff = buf.readUInt32LE(p + 42);
-    const name = buf.toString('utf8', p + 46, p + 46 + nameLen);
-    p += 46 + nameLen + extraLen + commentLen;
-
-    if (buf.readUInt32LE(localOff) !== 0x04034b50) throw new ZipError('The .xlsx file is damaged');
-    const lNameLen = buf.readUInt16LE(localOff + 26);
-    const lExtraLen = buf.readUInt16LE(localOff + 28);
-    const start = localOff + 30 + lNameLen + lExtraLen;
-    const data = buf.subarray(start, start + compSize);
-    if (method === 0) out.set(name, Buffer.from(data));
-    else if (method === 8) out.set(name, inflateRawSync(data));
-    else throw new ZipError('The .xlsx file uses an unsupported compression method');
+    entries.set(buf.toString('utf8', p + 46, p + 46 + nameLen), { method: buf.readUInt16LE(p + 10), compSize: buf.readUInt32LE(p + 20), localOff: buf.readUInt32LE(p + 42) });
+    p += 46 + nameLen + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
   }
-  return out;
+
+  let left = MAX_UNPACKED;
+  return (name) => {
+    const e = entries.get(name);
+    if (!e) return undefined;
+    if (e.localOff + 30 > buf.length || buf.readUInt32LE(e.localOff) !== 0x04034b50) throw new ZipError(DAMAGED);
+    const start = e.localOff + 30 + buf.readUInt16LE(e.localOff + 26) + buf.readUInt16LE(e.localOff + 28);
+    const data = buf.subarray(start, start + e.compSize);
+    let out: Buffer;
+    if (e.method === 0) out = data;
+    else if (e.method === 8) {
+      if (left <= 0) throw new ZipError(TOO_BIG);
+      try {
+        out = inflateRawSync(data, { maxOutputLength: left });
+      } catch (err) {
+        throw new ZipError((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' ? TOO_BIG : DAMAGED);
+      }
+    } else throw new ZipError('The .xlsx file uses an unsupported compression method');
+    left -= out.length;
+    if (left < 0) throw new ZipError(TOO_BIG);
+    return out;
+  };
 }

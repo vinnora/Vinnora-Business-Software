@@ -5,7 +5,7 @@
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
-import { getDb } from '@/lib/db';
+import { getDb, inTransaction } from '@/lib/db';
 import { objects, recordComments, recordFiles, records } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
@@ -26,7 +26,12 @@ export function mergeableFields(cu: CU, obj: NonNullable<Awaited<ReturnType<type
   });
 }
 
-export async function mergeRecords(cu: CU, apiName: string, masterId: string, ids: string[], picks: Record<string, string>) {
+/** Merges all of it, or nothing. */
+export function mergeRecords(cu: CU, apiName: string, masterId: string, ids: string[], picks: Record<string, string>) {
+  return inTransaction(() => mergeNow(cu, apiName, masterId, ids, picks));
+}
+
+async function mergeNow(cu: CU, apiName: string, masterId: string, ids: string[], picks: Record<string, string>) {
   const all = [...new Set([masterId, ...ids])];
   if (all.length < 2) throw new RecordError('Choose at least two records to merge');
   if (all.length > MAX_MERGE) throw new RecordError(`You can merge up to ${MAX_MERGE} records at a time`);
@@ -48,6 +53,14 @@ export async function mergeRecords(cu: CU, apiName: string, masterId: string, id
     const v = raw.get(from)![f.apiName];
     if (f.type === 'encrypted') encrypted[f.apiName] = v;
     else input[f.apiName] = v ?? '';
+  }
+
+  // What is in the books is cancelled, never merged away.
+  const { deleteRefusal } = await import('@/lib/finance/issued');
+  for (const o of others) {
+    const row = raw.get(o.record.id)!;
+    const no = await deleteRefusal(cu, apiName, { id: o.record.id, name: String(row.name ?? ''), ownerId: null, data: row });
+    if (no) throw new RecordError(no);
   }
 
   const db = await getDb();

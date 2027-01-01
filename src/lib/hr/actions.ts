@@ -374,6 +374,23 @@ export async function hireApplicant(appHref: string, applicantId: string): Promi
   return run(() => hire(cu, applicantId), appHref);
 }
 
+/** Sends a new joining form (bank, PAN, Aadhaar); links sent before stop working. */
+export async function sendJoiningForm(appHref: string, employeeId: string): Promise<ActionResult> {
+  const cu = await requireUser();
+  const emp = isId(employeeId) ? await rawRecord(cu.org.id, 'Employee', employeeId) : null;
+  if (!APP.test(appHref) || !isHr(cu) || !emp) return bad('Only HR sends joining forms');
+  if (str(emp.data.bankAccount)) return bad('Bank details are already on record: change them here instead');
+  const { sendWelcome } = await import('./recruit');
+  return run(async () => ({ ok: true, message: (await sendWelcome(cu, employeeId)).message }), appHref);
+}
+
+export async function stopJoiningForm(appHref: string, employeeId: string): Promise<ActionResult> {
+  const cu = await requireUser();
+  if (!APP.test(appHref) || !isHr(cu) || !isId(employeeId)) return bad('Only HR can stop joining forms');
+  const { revokePublicLinks } = await import('@/lib/public-links');
+  return run(async () => ({ ok: true, message: (await revokePublicLinks(cu.org.id, 'welcome', employeeId)) ? 'The link no longer works' : 'There was no open link' }), appHref);
+}
+
 /* Planning ------------------------------------------------------------ */
 
 export async function offerShiftSwap(appHref: string, shiftId: string): Promise<ActionResult> {

@@ -10,12 +10,14 @@ import { after } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
+import { act } from '@/lib/data/once';
 import { deleteRecord, getRecord, RecordError, saveRecord } from '@/lib/data/records';
 import { records } from '@/lib/db/schema';
 import { isId, isoDay, num, rawRecord, rawRecords, str } from '@/lib/finance/system';
 import { describeObject } from '@/lib/metadata/describe';
 import { CALL_OUTCOMES } from '@/lib/metadata/standard-objects';
 import { allowedFrom, routeTemplate, type RoutedEmail } from '@/lib/templates/email-routing';
+import { reportError } from '@/lib/ops/report';
 import { documentEmail, isFollowing } from './rules';
 import { enrichFromEmail } from './enrich';
 import { dispatchOrder, type DispatchInput } from './fulfil';
@@ -153,14 +155,15 @@ export async function quotationToOrder(appHref: string, quotationId: string): Pr
 }
 
 /** Dispatches all or part of an order from a warehouse: stock goes out (kits as their components) and the order's lines and status follow. */
-export async function dispatchSalesOrder(appHref: string, orderId: string, input: DispatchInput): Promise<ActionResult> {
+export async function dispatchSalesOrder(appHref: string, orderId: string, input: DispatchInput, requestKey?: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(orderId) || !isId(input?.warehouse)) return { ok: false, error: !isId(input?.warehouse) ? 'Choose the warehouse it goes from' : 'Invalid request' };
   if (!objectAccess(cu, 'StockMove').create) return { ok: false, error: "You can't record stock movements" };
   const quantities: Record<string, number> = {};
   for (const [k, q] of Object.entries(input.quantities ?? {}).slice(0, 500)) if (isId(k) && Number.isFinite(q) && q > 0) quantities[k] = q;
-  return run(async () => {
-    const r = await dispatchOrder(cu, orderId, { warehouse: input.warehouse, quantities, trackingNumber: typeof input.trackingNumber === 'string' ? input.trackingNumber : undefined, packages: Number(input.packages) || undefined });
+  const sent: DispatchInput = { warehouse: input.warehouse, quantities, trackingNumber: typeof input.trackingNumber === 'string' ? input.trackingNumber : undefined, packages: Number(input.packages) || undefined };
+  return act<ActionResult>(cu, requestKey, `dispatch ${orderId}`, sent, async () => {
+    const r = await dispatchOrder(cu, orderId, sent);
     if (!r.ok) return r;
     revalidatePath(`${appHref}/SalesOrder/${orderId}`);
     return { ok: true, message: `Dispatched: ${r.moves} stock movement${r.moves === 1 ? '' : 's'}` };
@@ -346,7 +349,9 @@ export async function logQueuedCall(
           const subject = await renderTemplate(cu, obj, rel.id, rel.values, str(t.data.subject));
           const text = await renderTemplate(cu, obj, rel.id, rel.values, str(t.data.body));
           await saveRecord(cu, 'FollowUp', null, { ...link, name: `Emailed: ${subject}`.slice(0, 255), type: 'Email', status: 'Completed', dueDate: isoDay(), comments: `To ${to}\n\n${text}`.slice(0, 5000) });
-          after(() => sendEmail({ fromName: cu.user.name || cu.org.name, replyTo: cu.user.email, to: [to], subject, text }).then((r) => r.status === 'failed' && console.error('[call email]', r.message)));
+          after(() => sendEmail({ fromName: cu.user.name || cu.org.name, replyTo: cu.user.email, to: [to], subject, text }).then((r) => {
+            if (r.status === 'failed') reportError('call email', r.message);
+          }));
           message += ` · emailed ${to}`;
         } else message += ' · no email address to write to';
       }

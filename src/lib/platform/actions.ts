@@ -7,14 +7,20 @@
  * is written to the workspace's log. Suspension and plan changes also go to the subscriber's own audit
  * trail, as "Vinnora staff" (the staffer's name is in the details, never their email).
  */
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { APP_KEYS, isAppKey, type AppKey } from '@/lib/app-catalog';
 import { audit, type AuditEntry } from '@/lib/audit/log';
+import { razorpayConfigured } from '@/lib/billing/razorpay';
+import { reconcile } from '@/lib/billing/settle';
 import { getDb } from '@/lib/db';
-import { orgs, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
+import { clearLimit, limitKey } from '@/lib/auth/limits';
+import { endSessions } from '@/lib/auth/session';
+import { removeTwoStep, tellUser } from '@/lib/auth/two-step';
+import { billingPayments, orgs, users, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
 import { formatDateIN } from '@/lib/india';
 import { appsLabel, isPlanKey, planOf, quote, subscribedApps, TERM_MONTHS, TERMS } from '@/lib/pricing';
+import { reportError } from '@/lib/ops/report';
 import { platformAdmin, vinnoraOrgId } from './access';
 
 export type Result = { ok: true; message: string } | { ok: false; error: string };
@@ -63,7 +69,7 @@ async function change(orgId: string, make: (org: OrgRow, cu: Admin) => Made): Pr
   } catch (e) {
     // Only our own messages reach the screen; anything else is logged on the server.
     if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
-    console.error('Subscriber console', e);
+    reportError('subscriber console', e);
     return { ok: false, error: 'Something went wrong. Nothing was changed.' };
   }
 }
@@ -146,6 +152,30 @@ export async function setSubscriberPlan(orgId: string, input: PlanInput): Promis
   });
 }
 
+/** For a subscriber whose only administrator lost their phone and recovery codes. Check who is asking first. */
+export async function resetSubscriberTwoStep(orgId: string, userId: string, reason: string): Promise<Result> {
+  await platformAdmin();
+  const why = String(reason ?? '').trim().slice(0, 300);
+  const db = await getDb();
+  const [who] = await db.select({ name: users.name, email: users.email }).from(users).where(and(eq(sql`${users.id}::text`, String(userId)), eq(sql`${users.orgId}::text`, String(orgId)))).limit(1);
+  const r = await change(orgId, (org, cu) => {
+    if (org.id === vinnoraOrgId()) throw new ConsoleError('For Vinnora’s own people, use Settings → Users.');
+    if (!who) throw new ConsoleError('User not found');
+    if (why.length < 3) throw new ConsoleError('Say how you checked who is asking.');
+    return {
+      set: { platform: { ...org.platform, log: logged(org.platform, cu, 'two-step', `${who.name}: ${why}`) } },
+      message: `${who.name} can set up a new authenticator app the next time they sign in.`,
+      audit: { action: 'user.two-step-reset', summary: `Reset two-step sign-in of ${who.name}`, href: `/setup/users/${userId}`, details: { reason: why } },
+    };
+  });
+  if (!r.ok) return r;
+  await removeTwoStep(userId);
+  await endSessions(userId);
+  await clearLimit(limitKey('code', userId));
+  await tellUser(who, 'Your two-step sign-in was reset', 'Vinnora removed the authenticator app from your user, as you asked, and signed you out. You can set up a new one the next time you sign in.');
+  return r;
+}
+
 export async function saveSubscriberNotes(orgId: string, notes: string): Promise<Result> {
   const text = String(notes ?? '').trim().slice(0, 2000);
   return change(orgId, (org, cu) => {
@@ -154,6 +184,43 @@ export async function saveSubscriberNotes(orgId: string, notes: string): Promise
     void _old;
     return { set: { platform: { ...rest, ...(text ? { notes: text } : {}), log: logged(org.platform, cu, 'notes', text ? 'Notes updated' : 'Notes cleared') } }, message: 'Notes saved.' };
   });
+}
+
+/** A payment listed for a look has been dealt with: matched by hand, refunded, or not ours. */
+export async function resolvePayment(id: string, note: string): Promise<Result> {
+  const text = String(note ?? '').trim().slice(0, 300);
+  try {
+    const cu = await platformAdmin();
+    if (text.length < 3) throw new ConsoleError('Say what was done, so the next person knows.');
+    const db = await getDb();
+    const done = await db
+      .update(billingPayments)
+      .set({ resolvedAt: new Date(), resolution: `${text} (${cu.user.name})` })
+      .where(and(eq(billingPayments.id, id), isNull(billingPayments.resolvedAt)))
+      .returning({ id: billingPayments.id });
+    if (!done.length) throw new ConsoleError('This payment is already dealt with.');
+    revalidatePath('/setup/subscribers', 'layout');
+    return { ok: true, message: 'Taken off the list.' };
+  } catch (e) {
+    if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
+    reportError('subscriber console', e);
+    return { ok: false, error: 'Something went wrong. Nothing was changed.' };
+  }
+}
+
+/** Compares payments with Razorpay now, and issues the invoices still missing. */
+export async function checkPayments(): Promise<Result> {
+  try {
+    await platformAdmin();
+    const r = await reconcile(30);
+    revalidatePath('/setup/subscribers', 'layout');
+    const made = [r.activated && `${r.activated} plan${r.activated === 1 ? '' : 's'} switched on`, r.invoices && `${r.invoices} invoice${r.invoices === 1 ? '' : 's'} issued`, r.creditNotes && `${r.creditNotes} credit note${r.creditNotes === 1 ? '' : 's'} issued`, r.unmatched && `${r.unmatched} payment${r.unmatched === 1 ? '' : 's'} to look at`].filter(Boolean);
+    return { ok: true, message: !razorpayConfigured() ? 'Razorpay is not set up on this server, so only missing invoices were checked.' : made.length ? `${made.join(', ')}.` : 'Everything matches.' };
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Only administrators')) return { ok: false, error: e.message };
+    reportError('subscriber console', e);
+    return { ok: false, error: 'Could not reach Razorpay. Try again in a minute.' };
+  }
 }
 
 /**

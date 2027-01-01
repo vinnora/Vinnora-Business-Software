@@ -357,10 +357,13 @@ export async function financeHome(cu: CU, base: string): Promise<AppHomeData> {
   const invMonth = (invoices ?? []).filter((i) => ISSUED_INVOICE(i) && monthOf(day(i.values.invoiceDate)) === t.month);
   const expMonth = (expenses ?? []).filter((e) => monthOf(day(e.values.expenseDate)) === t.month);
   if (invoices) {
-    const gstOut = invMonth.reduce((a, i) => a + num(i.values.totalTax), 0);
-    const gstIn = billsMonth.filter((b) => b.values.itcEligible !== false && b.values.reverseCharge !== true).reduce((a, b) => a + num(b.values.gstAmount), 0) + expMonth.reduce((a, e) => a + (e.values.vendorGstin ? num(e.values.gstAmount) : 0), 0);
-    const net = gstOut - gstIn;
-    metrics.push({ key: 'gst', label: 'GST payable this month', value: net < 0 ? `${formatINRShort(-net)} credit` : formatINRShort(net), sub: `${formatINRShort(gstOut)} collected · ${formatINRShort(gstIn)} input credit`, href: `${base}/Invoice` });
+    const rcm = (r: RecordView) => r.values.reverseCharge === true && r.values.taxInTotal !== true;
+    // Sales under reverse charge collect no tax; purchases under it are paid here and usually claimed back.
+    const gstOut = invMonth.reduce((a, i) => a + (rcm(i) ? 0 : num(i.values.totalTax)), 0);
+    const gstRcm = billsMonth.filter(rcm).reduce((a, b) => a + num(b.values.gstAmount), 0);
+    const gstIn = billsMonth.filter((b) => b.values.itcEligible !== false).reduce((a, b) => a + num(b.values.gstAmount), 0) + expMonth.reduce((a, e) => a + (e.values.vendorGstin ? num(e.values.gstAmount) : 0), 0);
+    const net = gstOut + gstRcm - gstIn;
+    metrics.push({ key: 'gst', label: 'GST payable this month', value: net < 0 ? `${formatINRShort(-net)} credit` : formatINRShort(net), sub: `${formatINRShort(gstOut)} collected · ${gstRcm ? `${formatINRShort(gstRcm)} reverse charge · ` : ''}${formatINRShort(gstIn)} input credit`, href: `${base}/Invoice` });
     const sales = invMonth.reduce((a, i) => a + num(i.values.subtotal), 0);
     const costs = billsMonth.reduce((a, b) => a + num(b.values.taxableAmount), 0) + expMonth.reduce((a, e) => a + num(e.values.amount) - num(e.values.gstAmount), 0);
     metrics.push({ key: 'earned', label: 'Earned this month', value: `${sales - costs < 0 ? '−' : ''}${formatINRShort(Math.abs(sales - costs))}`, sub: `${formatINRShort(sales)} sales − ${formatINRShort(costs)} bills & expenses, before tax`, alert: sales - costs < 0, href: `${base}/statements` });

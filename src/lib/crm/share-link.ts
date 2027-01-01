@@ -7,6 +7,7 @@ import { and, eq } from 'drizzle-orm';
 import { userContext } from '@/lib/auth/current';
 import { getSecret } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
+import { appUrl } from '@/lib/env';
 import { objects, records } from '@/lib/db/schema';
 import { isPrintable } from './documents';
 
@@ -66,9 +67,14 @@ export async function openPortalToken(token: string) {
   return null;
 }
 
-/** This site's address for links sent to customers: APP_URL when set, else the request's host. */
+/**
+ * This site's address for links: APP_URL. Only in development may it come from the request, whose
+ * headers the visitor controls: a forged one would send password-reset links to another site.
+ */
 export async function siteOrigin(): Promise<string> {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+  const url = appUrl();
+  if (url) return url;
+  if (process.env.NODE_ENV === 'production') throw new Error('APP_URL must be set in production');
   const { headers } = await import('next/headers');
   const h = await headers();
   const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';

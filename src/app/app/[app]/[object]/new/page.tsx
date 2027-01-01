@@ -72,11 +72,11 @@ async function NewRecord({ params, searchParams }: PageProps<'/app/[app]/[object
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex items-center gap-3">
-        <span className="grid h-10 w-10 place-items-center rounded-lg bg-el text-white">
+        <span className="grid h-10 w-10 place-items-center rounded-lg bg-el text-white phone:hidden">
           <ObjectIcon name={obj.icon} className="h-5 w-5" />
         </span>
         <div>
-          <p className="text-xs uppercase tracking-wide text-muted">{obj.label}</p>
+          <p className="text-xs uppercase tracking-wide text-muted phone:hidden">{obj.label}</p>
           <h1 className="text-xl font-semibold">
             New {obj.label}
             {chosenRt && <span className="ml-2 text-sm font-normal text-muted">({chosenRt.label})</span>}

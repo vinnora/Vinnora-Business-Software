@@ -6,7 +6,7 @@
  */
 import type { DashboardComponent } from '../dashboard/types';
 import { sql } from 'drizzle-orm';
-import { boolean, customType, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
   dataType: () => 'bytea',
@@ -443,7 +443,7 @@ export const automationRuns = pgTable(
       .references(() => automations.id, { onDelete: 'cascade' }),
     recordId: uuid('record_id'),
     recordName: text('record_name'),
-    /** success | partial | failed */
+    /** success | partial | failed | skipped | sending */
     status: text('status').notNull(),
     steps: jsonb('steps').$type<AutomationStepResult[]>().notNull().default([]),
     createdAt: createdAt(),
@@ -481,6 +481,29 @@ export const records = pgTable(
     index('records_owner').on(t.ownerId),
     index('records_name').on(t.orgId, t.name),
   ],
+);
+
+/**
+ * Private links sent to people without a login (an employee's joining form). Only a hash of the token
+ * is stored; a link works once, until it expires, unless it is revoked.
+ */
+export const publicLinks = pgTable(
+  'public_links',
+  {
+    id: id(),
+    orgId: orgId(),
+    purpose: text('purpose').notNull(),
+    recordId: uuid('record_id')
+      .notNull()
+      .references(() => records.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdById: uuid('created_by_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('public_links_record').on(t.orgId, t.purpose, t.recordId)],
 );
 
 /** Field history: one row per changed field (or a created / deleted / merged event). */
@@ -738,6 +761,8 @@ export interface InventorySettings {
   perpetual?: boolean;
   /** Movements dated before this day are not posted (the day perpetual valuation was switched on). */
   perpetualFrom?: string;
+  /** More going out than is in stock: refused (the default), allowed with a to-do for the warehouse, or allowed. */
+  belowZero?: 'block' | 'warn' | 'allow';
   /** Reordering rules set to Automatic raise draft orders in the daily run (on unless switched off). */
   autoReplenish?: boolean;
   /** Days before a lot expires that the warehouse is alerted, for products without their own. */
@@ -932,7 +957,7 @@ export interface PlatformEvent {
   at: string;
   /** The staff member's name and email. */
   by: string;
-  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer';
+  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer' | 'two-step';
   detail: string;
 }
 
@@ -1131,9 +1156,263 @@ export type AutomationAction =
 
 export interface AutomationStepResult {
   action: AutomationAction['type'];
-  status: 'done' | 'skipped' | 'failed';
+  status: 'done' | 'skipped' | 'failed' | 'sending';
   message: string;
 }
+
+/**
+ * What subscribers pay Vinnora (src/lib/billing). Kept apart from the workspace, with no foreign key to
+ * it: the payments and tax invoices stay when a workspace is deleted.
+ */
+export const billingOrders = pgTable(
+  'billing_orders',
+  {
+    id: id(),
+    orgId: uuid('org_id').notNull(),
+    razorpayOrderId: text('razorpay_order_id').notNull().unique(),
+    /** What is paid for, as quoted when the checkout was started. */
+    selection: jsonb('selection').$type<SubscriptionOrder>().notNull(),
+    /** Rupees, with GST. */
+    amount: integer('amount').notNull(),
+    status: text('status').$type<'open' | 'paid'>().notNull().default('open'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('billing_orders_org').on(t.orgId, t.createdAt)],
+);
+
+export const billingPayments = pgTable(
+  'billing_payments',
+  {
+    id: id(),
+    razorpayPaymentId: text('razorpay_payment_id').notNull().unique(),
+    razorpayOrderId: text('razorpay_order_id'),
+    /** Blank until the payment is matched to a workspace's checkout. */
+    orgId: uuid('org_id'),
+    amountPaise: integer('amount_paise').notNull(),
+    status: text('status').$type<'applied' | 'unmatched'>().notNull().default('unmatched'),
+    /** What it paid for (status applied). */
+    payment: jsonb('payment').$type<SubscriptionPayment>(),
+    /** Why Vinnora's staff should look at it; cleared from their list by resolvedAt. */
+    problem: text('problem'),
+    alertedAt: timestamp('alerted_at', { withTimezone: true }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolution: text('resolution'),
+    /** How it reached us: checkout, webhook, hourly check, or before (from before this table). */
+    via: text('via').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('billing_payments_org').on(t.orgId, t.createdAt)],
+);
+
+export const billingRefunds = pgTable('billing_refunds', {
+  id: id(),
+  razorpayRefundId: text('razorpay_refund_id').notNull().unique(),
+  razorpayPaymentId: text('razorpay_payment_id').notNull(),
+  amountPaise: integer('amount_paise').notNull(),
+  createdAt: createdAt(),
+});
+
+/** The company on either side of Vinnora's invoice, as it was on the day. */
+export interface BillingParty {
+  name: string;
+  gstin?: string;
+  address?: string;
+  city?: string;
+  pincode?: string;
+  stateCode?: string;
+}
+
+/** Vinnora's GST invoices and credit notes. Never changed once issued (only emailedAt is filled in). */
+export const billingInvoices = pgTable(
+  'billing_invoices',
+  {
+    id: id(),
+    kind: text('kind').$type<'invoice' | 'credit_note'>().notNull(),
+    number: text('number').notNull().unique(),
+    /** YYYY-MM-DD in India. */
+    issuedOn: text('issued_on').notNull(),
+    orgId: uuid('org_id').notNull(),
+    razorpayPaymentId: text('razorpay_payment_id').notNull(),
+    razorpayRefundId: text('razorpay_refund_id').unique(),
+    /** On a credit note: the invoice it is against. */
+    againstId: uuid('against_id'),
+    seller: jsonb('seller').$type<BillingParty>().notNull(),
+    buyer: jsonb('buyer').$type<BillingParty>().notNull(),
+    placeOfSupply: text('place_of_supply').notNull(),
+    description: text('description').notNull(),
+    sac: text('sac').notNull(),
+    /** All amounts in paise. */
+    taxable: integer('taxable').notNull(),
+    cgst: integer('cgst').notNull(),
+    sgst: integer('sgst').notNull(),
+    igst: integer('igst').notNull(),
+    roundOff: integer('round_off').notNull(),
+    total: integer('total').notNull(),
+    emailedAt: timestamp('emailed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('billing_invoices_org').on(t.orgId, t.createdAt),
+    uniqueIndex('billing_invoices_payment').on(t.razorpayPaymentId).where(sql`kind = 'invoice'`),
+  ],
+);
+
+/** The last number used in each series (VIN/26-27), and when payments were last compared with Razorpay. */
+export const billingCounters = pgTable('billing_counters', {
+  key: text('key').primaryKey(),
+  last: integer('last').notNull(),
+});
+
+/** An email as the sender takes it. */
+export interface EmailMessage {
+  fromName: string;
+  replyTo?: string | null;
+  to: string[];
+  subject: string;
+  text: string;
+}
+export type OutboxMessage =
+  | { kind: 'email'; payload: EmailMessage }
+  | { kind: 'whatsapp' | 'sms'; payload: { to: string; text: string } }
+  | { kind: 'webhook'; payload: { hook: string; body: string } };
+
+/**
+ * Messages to send, written together with the change they are about (src/lib/automation/outbox.ts). A row
+ * goes when its message has gone out; one that kept failing stays for a month.
+ */
+export const outbox = pgTable(
+  'outbox',
+  {
+    id: id(),
+    orgId: orgId(),
+    kind: text('kind').$type<OutboxMessage['kind']>().notNull(),
+    payload: jsonb('payload').$type<OutboxMessage['payload']>().notNull(),
+    /** The automation run and step to update with the outcome. */
+    runId: uuid('run_id'),
+    step: integer('step'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull().defaultNow(),
+    failedAt: timestamp('failed_at', { withTimezone: true }),
+    error: text('error'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('outbox_next').on(t.nextAt)],
+);
+
+/**
+ * Requests that went through, by the key their form or program sent, with the answer they got: a repeat
+ * gets that answer again (src/lib/data/once.ts). Kept for a week.
+ */
+export const requestKeys = pgTable(
+  'request_keys',
+  {
+    orgId: orgId(),
+    key: text('key').notNull(),
+    hash: text('hash').notNull(),
+    result: jsonb('result').$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.key] }), index('request_keys_created').on(t.createdAt)],
+);
+
+/** What goes wrong on the server, one row per problem (src/lib/ops/report.ts). No personal data. Kept for 180 days. */
+export const serviceErrors = pgTable(
+  'service_errors',
+  {
+    /** Fingerprint of the area and message. */
+    id: text('id').primaryKey(),
+    area: text('area').notNull(),
+    what: text('what').notNull().default(''),
+    message: text('message').notNull(),
+    stack: text('stack').notNull().default(''),
+    /** The workspace it last happened in, if known. */
+    orgId: uuid('org_id'),
+    count: integer('count').notNull().default(1),
+    firstAt: timestamp('first_at', { withTimezone: true }).notNull().defaultNow(),
+    lastAt: timestamp('last_at', { withTimezone: true }).notNull().defaultNow(),
+    alertedAt: timestamp('alerted_at', { withTimezone: true }),
+  },
+  (t) => [index('service_errors_last').on(t.lastAt)],
+);
+
+/** When each job that runs on its own last worked: "scheduler", and "backup", written by ops/backup.sh. */
+export const serviceState = pgTable('service_state', {
+  name: text('name').primaryKey(),
+  okAt: timestamp('ok_at', { withTimezone: true }),
+  failedAt: timestamp('failed_at', { withTimezone: true }),
+  error: text('error'),
+});
+
+/** The daily jobs (src/lib/ops/daily.ts), one row per workspace, job and day of its calendar. Kept for 90 days. */
+export const jobRuns = pgTable(
+  'job_runs',
+  {
+    orgId: orgId(),
+    job: text('job').notNull(),
+    day: text('day').notNull(),
+    status: text('status').$type<'running' | 'done' | 'failed'>().notNull(),
+    attempts: integer('attempts').notNull().default(1),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    /** Renewed every minute while it runs; an old one means its server is gone. */
+    beatAt: timestamp('beat_at', { withTimezone: true }).notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    nextAt: timestamp('next_at', { withTimezone: true }),
+    error: text('error'),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.job, t.day] }), index('job_runs_day').on(t.day)],
+);
+
+/** Who is signed in where (src/lib/auth/session.ts). Deleting a row signs that browser out. */
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    id: id(),
+    orgId: orgId(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** In a sandbox opened from the live workspace: the live user who opened it. */
+    liveUserId: uuid('live_user_id').references(() => users.id, { onDelete: 'cascade' }),
+    /** Whether a code was given as well as the password. */
+    twoStep: boolean('two_step').notNull().default(false),
+    ip: text('ip'),
+    device: text('device').notNull().default(''),
+    createdAt: createdAt(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('user_sessions_user').on(t.userId), index('user_sessions_live_user').on(t.liveUserId)],
+);
+
+/** Users with two-step sign-in on (src/lib/auth/two-step.ts). */
+export const userTwoStep = pgTable('user_two_step', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  orgId: orgId(),
+  /** The authenticator app's secret, encrypted. */
+  secret: text('secret').notNull(),
+  /** The last 30-second step a code was used for: a code works once. */
+  lastStep: integer('last_step').notNull(),
+  /** Fingerprints of the recovery codes not used yet. */
+  recovery: jsonb('recovery').$type<string[]>().notNull(),
+  createdAt: createdAt(),
+});
+
+/** Tries at passwords and codes (src/lib/auth/limits.ts). */
+export const signInLimits = pgTable('sign_in_limits', {
+  key: text('key').primaryKey(),
+  tries: integer('tries').notNull(),
+  blockedUntil: timestamp('blocked_until', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Addresses the server no longer emails (src/lib/automation/blocked.ts). */
+export const emailBlocks = pgTable('email_blocks', {
+  email: text('email').primaryKey(),
+  reason: text('reason').$type<'bounced' | 'complained'>().notNull(),
+  detail: text('detail').notNull().default(''),
+  createdAt: createdAt(),
+});
 
 export interface FilterCondition {
   field: string;

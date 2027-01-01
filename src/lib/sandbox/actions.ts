@@ -1,16 +1,17 @@
 'use server';
 
 /** Create, open, delete and deploy from sandboxes. Administrators only. */
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { audit } from '@/lib/audit/log';
 import { hasSystemPermission, isDeveloper, requireUser, userContext } from '@/lib/auth/current';
-import { createSession } from '@/lib/auth/session';
+import { createSession, readSession } from '@/lib/auth/session';
 import { loadSampleData } from '@/lib/crm/sample-data';
 import { getDb } from '@/lib/db';
 import { orgs, profiles, users, type DeployedItem } from '@/lib/db/schema';
-import { cloneWorkspace, counterpartUser, findSandbox, isLiveWorkspace, listSandboxes, liveEmail, MAX_SANDBOXES, SANDBOX_NAME_RE, sandboxEmail } from './clone';
+import { reportError } from '@/lib/ops/report';
+import { cloneWorkspace, counterpartUser, findSandbox, isLiveWorkspace, listSandboxes, MAX_SANDBOXES, SANDBOX_NAME_RE, sandboxEmail } from './clone';
 import { deployToLive } from './deploy';
 
 export type SandboxResult = { ok: true; message?: string } | { ok: false; error: string };
@@ -26,7 +27,7 @@ class SandboxError extends Error {}
 
 function fail(e: unknown): { ok: false; error: string } {
   if (e instanceof SandboxError) return { ok: false, error: e.message };
-  console.error('[sandbox]', e);
+  reportError('sandbox', e);
   return { ok: false, error: 'Something went wrong. Please try again.' };
 }
 
@@ -81,7 +82,7 @@ export async function deleteSandbox(sandboxOrgId: string): Promise<SandboxResult
 
 /** Switch the session to the same person's user in the sandbox. */
 export async function openSandbox(sandboxOrgId: string): Promise<SandboxResult> {
-  let target: { userId: string; orgId: string } | null = null;
+  let target: { userId: string; orgId: string; twoStep: boolean; liveUserId: string } | null = null;
   let cu: Awaited<ReturnType<typeof requireAdmin>>;
   let sandboxName = '';
   try {
@@ -90,7 +91,7 @@ export async function openSandbox(sandboxOrgId: string): Promise<SandboxResult> 
     if (!sbx?.sandboxName) throw new SandboxError('Sandbox not found');
     const userId = await counterpartUser(sbx.id, sandboxEmail(cu.user.email, sbx.sandboxName));
     if (!userId) throw new SandboxError(`You don't have a user in sandbox ${sbx.sandboxName}`);
-    target = { userId, orgId: sbx.id };
+    target = { userId, orgId: sbx.id, twoStep: Boolean((await readSession())?.twoStep), liveUserId: cu.user.id };
     sandboxName = sbx.sandboxName;
   } catch (e) {
     return fail(e);
@@ -100,17 +101,22 @@ export async function openSandbox(sandboxOrgId: string): Promise<SandboxResult> 
   redirect('/');
 }
 
-/** From a sandbox, switch back to the same person's user in the live workspace. */
+/**
+ * From a sandbox, switch back to the live user who opened it. Someone who signed in to the sandbox
+ * itself has shown only its password and code, which open nothing in the live workspace.
+ */
 export async function backToLive(): Promise<SandboxResult> {
-  let target: { userId: string; orgId: string } | null = null;
+  let target: { userId: string; orgId: string; twoStep: boolean } | null = null;
   let cu: Awaited<ReturnType<typeof requireUser>>;
   try {
     cu = await requireUser();
     if (!cu.org.parentOrgId || !cu.org.sandboxName) throw new SandboxError('You are already in the live workspace');
-    const email = liveEmail(cu.user.email, cu.org.sandboxName);
-    const userId = email ? await counterpartUser(cu.org.parentOrgId, email) : null;
-    if (!userId) throw new SandboxError('You have no active user in the live workspace');
-    target = { userId, orgId: cu.org.parentOrgId };
+    const here = await readSession();
+    if (!here?.liveUserId) throw new SandboxError('You signed in to this sandbox directly. Sign out, then sign in to the live workspace.');
+    const db = await getDb();
+    const [live] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, here.liveUserId), eq(users.orgId, cu.org.parentOrgId), eq(users.isActive, true))).limit(1);
+    if (!live) throw new SandboxError('You have no active user in the live workspace');
+    target = { userId: live.id, orgId: cu.org.parentOrgId, twoStep: here.twoStep };
   } catch (e) {
     return fail(e);
   }
@@ -127,10 +133,10 @@ export async function deploy(chosen: string[]): Promise<DeployResult> {
     const cu = await requireAdmin();
     if (!cu.org.parentOrgId || !cu.org.sandboxName) throw new SandboxError('Deploy from a sandbox');
     if (!Array.isArray(chosen) || !chosen.length) throw new SandboxError('Choose at least one change to deploy');
-    // The person must also be an administrator in the live workspace.
-    const email = liveEmail(cu.user.email, cu.org.sandboxName);
-    const liveUserId = email ? await counterpartUser(cu.org.parentOrgId, email) : null;
-    const live = liveUserId ? await userContext(liveUserId, cu.org.parentOrgId) : null;
+    // The person must also be an administrator in the live workspace, and have come from there.
+    const liveUserId = (await readSession())?.liveUserId;
+    if (!liveUserId) throw new SandboxError('Open this sandbox from the live workspace to deploy from it');
+    const live = await userContext(liveUserId, cu.org.parentOrgId);
     if (!live || !hasSystemPermission(live, 'customizeApplication') || !isDeveloper(live)) throw new SandboxError('Only administrators of the live workspace can deploy to it');
     const items = await deployToLive(cu.org, chosen.slice(0, 500).map(String), { liveUserId: live.user.id, name: live.user.name });
     const ok = items.filter((i) => i.result !== 'failed');

@@ -309,7 +309,7 @@ function TypeSettings({
     case 'percent':
       return (
         <section className="card grid gap-4 p-5 sm:grid-cols-3">
-          {num('scale', 'Decimal places', 0, type === 'currency' ? 4 : 8)}
+          {num('scale', 'Decimal places', 0, type === 'currency' ? 6 : 8)}
           <label className="block">
             <span className="mb-1 block text-xs font-medium">Default value</span>
             <input type="number" className="field-input" value={(s.defaultValue as number | undefined) ?? ''} onChange={(e) => set({ defaultValue: e.target.value === '' ? undefined : Number(e.target.value) })} />

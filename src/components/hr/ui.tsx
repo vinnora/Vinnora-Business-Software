@@ -1,5 +1,6 @@
 /** Layout pieces shared by the People pages (My Space, People, Time Off, Payroll). Server components. */
 import Link from 'next/link';
+import { desktopOnlyView } from '@/lib/shell/phone';
 import { ViewSwitch } from '@/components/shell/view-switch';
 
 export const TH = 'px-4 py-2 text-left text-xs font-medium text-muted';
@@ -44,9 +45,9 @@ export const Empty = ({ text }: { text: string }) => <p className="px-5 py-4 tex
 
 export function Tabs({ base, views, current, label }: { base: string; views: readonly (readonly [string, string])[]; current: string; label: string }) {
   return (
-    <nav className="flex flex-wrap gap-1 border-b border-line" aria-label={label}>
+    <nav className="flex flex-wrap gap-1 border-b border-line phone:flex-nowrap phone:overflow-x-auto phone:[scrollbar-width:none]" aria-label={label}>
       {views.map(([k, text]) => (
-        <Link key={k} href={`${base}?view=${k}`} aria-current={current === k ? 'page' : undefined} className={`-mb-px border-b-2 px-3 py-2 text-sm ${current === k ? 'border-el font-medium text-el' : 'border-transparent text-muted hover:text-gray-900'}`}>
+        <Link key={k} href={`${base}?view=${k}`} aria-current={current === k ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 px-3 py-2 text-sm ${desktopOnlyView(base, k) ? 'phone:hidden' : ''} ${current === k ? 'border-el font-medium text-el' : 'border-transparent text-muted hover:text-gray-900'}`}>
           {text}
         </Link>
       ))}
@@ -54,13 +55,14 @@ export function Tabs({ base, views, current, label }: { base: string; views: rea
   );
 }
 
-export function Head({ title, text, action }: { title: string; text: string; action?: React.ReactNode }) {
+/** `facts`: the text says something about this record, so phones show it too; otherwise it explains the page and they leave it out. */
+export function Head({ title, text, action, facts }: { title: string; text: string; action?: React.ReactNode; facts?: boolean }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
         <div>
           <h1 className="text-2xl font-semibold">{title}</h1>
-          <p className="text-sm text-muted">{text}</p>
+          <p className={`text-sm text-muted ${facts ? '' : 'phone:hidden'}`}>{text}</p>
         </div>
         <ViewSwitch />
       </div>

@@ -12,6 +12,7 @@ import type { FilterCondition } from '@/lib/db/schema';
 import { gstSummary, ledgerMovements } from '@/lib/finance/statements';
 import { describeObject } from '@/lib/metadata/describe';
 import { listObjects } from '@/lib/metadata/queries';
+import { reportError } from '@/lib/ops/report';
 
 type CU = NonNullable<Awaited<ReturnType<typeof apiUser>>>;
 type Json = Record<string, unknown>;
@@ -153,7 +154,7 @@ async function callTool(cu: CU, name: string, args: Json): Promise<unknown> {
       if (!isDay(args.from) || !isDay(args.to)) throw new ToolError('Give from and to as YYYY-MM-DD');
       if (args.statement === 'gst_summary') {
         const g = await gstSummary(cu, args.from, args.to, args.basis === 'cash' ? 'cash' : 'accrual');
-        return { totals: g.totals, outward: g.outward, creditNotes: g.credits, inward: g.inward };
+        return { totals: g.totals, outward: g.outward, creditNotes: g.credits, reverseCharge: g.reverse, inward: g.inward, gstr3bBoxes: g.boxes };
       }
       const rows = (await ledgerMovements(cu, args.from, args.to)).filter((r) => r.opening || r.debit || r.credit);
       if (args.statement === 'profit_and_loss') {
@@ -197,7 +198,7 @@ async function handle(cu: CU, msg: Json): Promise<Json | null> {
         return reply(id, { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], structuredContent: Array.isArray(out) ? { items: out } : out });
       } catch (e) {
         const known = e instanceof ToolError || e instanceof RecordError || e instanceof AccessError;
-        if (!known) console.error('[mcp]', name, e);
+        if (!known) reportError('mcp', e, name);
         const extra = e instanceof RecordError && Object.keys(e.fieldErrors).length ? ` ${JSON.stringify(e.fieldErrors)}` : '';
         return reply(id, { isError: true, content: [{ type: 'text', text: known ? `${(e as Error).message}${extra}` : 'Something went wrong' }] });
       }

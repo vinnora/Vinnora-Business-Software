@@ -6,7 +6,9 @@
  * add them to a list, create an enquiry or a follow-up for sales. A test run puts one person through
  * the journey without waiting. Server-only.
  */
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { userContext } from '@/lib/auth/current';
+import { getDb } from '@/lib/db';
 import { records } from '@/lib/db/schema';
 import { compile, evaluate, type Value } from '@/lib/formula/engine';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
@@ -14,6 +16,7 @@ import { eqData } from '@/lib/inventory/stock';
 import { filterPeople, listPeople, reachable, type Channel } from './audience';
 import { bump, insertRows, originFor, personOf, shortCode, type Person, type Result, type Values } from './common';
 import { sendTrace } from './mailing';
+import { isAudienceObject, publicData, readableData, updateProblem } from './privacy';
 import { sendWa } from './senders';
 
 interface Done {
@@ -184,13 +187,29 @@ export async function advance(admin: CU, j: RawRecord, participants: RawRecord[]
   return ran;
 }
 
+/**
+ * Who the step acts for: the person who last saved it. Journeys run in the background, so what a step
+ * may read and change is limited to what that person may, not what the administrator may.
+ */
+async function stepAuthor(orgId: string, stepId: string): Promise<CU | null> {
+  const db = await getDb();
+  const [row] = await db.select({ by: records.updatedById }).from(records).where(and(eq(records.id, stepId), eq(records.orgId, orgId))).limit(1);
+  return row?.by ? await userContext(row.by, orgId) : null;
+}
+
 /** Does one step for one person. */
 async function runStep(admin: CU, j: RawRecord, s: Step, p: RawRecord): Promise<Done> {
   const orgId = admin.org.id;
   const at = new Date().toISOString();
   const d = s.r.data;
+  if (!isAudienceObject(str(p.data.personObject)) && !(p.data.isTest && str(p.data.personObject) === 'User')) return { step: s.r.id, at, result: 'skipped: journeys can’t include these records' };
   const person = await personAt(orgId, p);
-  if (str(d.condition).startsWith('=') && !truthy(formulaValue(str(d.condition).slice(1), person.data))) return { step: s.r.id, at, result: 'skipped: Only If was false' };
+  // Formulas and updates: with the rights of the step's author.
+  const needsAuthor = str(d.condition).startsWith('=') || ['Update Rating', 'Update Record'].includes(str(d.action));
+  const author = needsAuthor ? await stepAuthor(orgId, s.r.id) : null;
+  if (needsAuthor && !author) return { step: s.r.id, at, result: 'skipped: whoever set up this step no longer has access, save the step again' };
+  const visible = author ? readableData(author, person.object, person.data) : publicData(person.object, person.data);
+  if (str(d.condition).startsWith('=') && !truthy(formulaValue(str(d.condition).slice(1), visible))) return { step: s.r.id, at, result: 'skipped: Only If was false' };
   const action = str(d.action);
   try {
     switch (action) {
@@ -256,8 +275,10 @@ async function runStep(admin: CU, j: RawRecord, s: Step, p: RawRecord): Promise<
         const field = action === 'Update Rating' ? 'rating' : str(d.updateField);
         const raw = action === 'Update Rating' ? str(d.updateValue) || str(d.content) : str(d.updateValue);
         if (!/^[a-zA-Z][a-zA-Z0-9]*$/.test(field)) return { step: s.r.id, at, result: 'skipped: say which field to update' };
+        const why = author && person.object !== 'User' ? await updateProblem(author, person.object, field) : null;
+        if (why) return { step: s.r.id, at, result: `skipped: ${why}`.slice(0, 120) };
         if (p.data.isTest) return { step: s.r.id, at, result: `test: would set ${field}` };
-        const value = raw.startsWith('=') ? formulaValue(raw.slice(1), person.data) : raw;
+        const value = raw.startsWith('=') ? formulaValue(raw.slice(1), visible) : raw;
         const { saveRecord } = await import('@/lib/data/records');
         await saveRecord(admin, person.object, person.id, { [field]: value }, { quiet: true, skipDuplicateCheck: true });
         return { step: s.r.id, at, result: `${field} = ${String(value).slice(0, 40)}` };

@@ -65,7 +65,7 @@ const save = (s: Saved) => {
   }
 };
 
-export function MascotCompanion({ raised = false }: { raised?: boolean }) {
+export function MascotCompanion() {
   const [ready, setReady] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [pos, setPos] = useState<{ right: number; bottom: number } | null>(null);
@@ -253,14 +253,13 @@ export function MascotCompanion({ raised = false }: { raised?: boolean }) {
 
   if (!ready) return null;
 
-  // On phones the CRM's tab bar sits at the bottom; stand above it.
-  const base = pos ?? { right: 16, bottom: raised && window.innerWidth < 768 ? 84 : 16 };
+  const base = pos ?? { right: 16, bottom: 16 };
   if (hidden) {
     return (
       <button
         type="button"
         onClick={show}
-        className="fixed z-30 flex items-center overflow-hidden rounded-l-full border border-r-0 border-line bg-white py-1 pl-1 pr-2 shadow-md hover:pr-3 print:hidden"
+        className="max-md:[html[data-form-open]_&]:hidden fixed z-30 flex items-center overflow-hidden rounded-l-full border border-r-0 border-line bg-white py-1 pl-1 pr-2 shadow-md hover:pr-3 print:hidden"
         style={{ right: 0, bottom: base.bottom }}
         title="Bring the pangolin back"
         aria-label="Bring the pangolin back"
@@ -274,7 +273,8 @@ export function MascotCompanion({ raised = false }: { raised?: boolean }) {
   return (
     <div
       ref={box}
-      className="group fixed z-30 touch-none select-none print:hidden"
+      // Out of the way of a record form's Save bar on phones.
+      className="group fixed z-30 touch-none select-none print:hidden max-md:[html[data-form-open]_&]:hidden"
       style={{ right: base.right, bottom: base.bottom, transform: `translateX(${-offset}px)`, transition: dragging ? 'none' : 'transform 3.4s linear' }}
     >
       {say && (

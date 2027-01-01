@@ -1,0 +1,55 @@
+# Runs on every pull request. Make "check" a required status check for main (docs/operations.md), so a
+# change that breaks posting, permissions or the separation of workspaces can't be merged.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx next typegen
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Browser test
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:browser
+      - name: A backup can be restored
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+          export PATH=/usr/lib/postgresql/17/bin:$PATH
+          openssl rand -hex 32 > "$RUNNER_TEMP/passphrase"
+          psql "$TEST_DATABASE_URL" -c 'create database restored'
+          DATABASE_URL=postgres://postgres:test@localhost:5432/browser_test RESTORE_URL=postgres://postgres:test@localhost:5432/restored BACKUP_PASSPHRASE_FILE="$RUNNER_TEMP/passphrase" BACKUP_DIR="$RUNNER_TEMP/backups" bash ops/prove-restore.sh
+      - name: Known security problems in packages
+        run: npm audit --omit=dev --audit-level=high

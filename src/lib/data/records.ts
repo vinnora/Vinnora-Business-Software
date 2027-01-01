@@ -5,13 +5,14 @@
  */
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
-import { getDb } from '@/lib/db';
+import { getDb, inTransaction, inTransactionNow } from '@/lib/db';
 import { fields as fieldsTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
 import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engine';
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
 import { stateCodeOf, STATES } from '@/lib/india';
-import { fieldAccess, objectAccess, recordAccess } from './access';
+import { reportError } from '@/lib/ops/report';
+import { AccessError, fieldAccess, objectAccess, recordAccess } from './access';
 import { matchCondition, resolveToken } from './conditions';
 import { decryptValue, maskValue } from './crypto';
 import { findDuplicates, type DuplicateMatchResult } from './duplicates';
@@ -46,6 +47,9 @@ export class RecordError extends Error {
   }
 }
 
+/** The save was refused by a rule, a right or a missing value, as opposed to something breaking. */
+export const isRefusal = (e: unknown) => e instanceof RecordError || e instanceof AccessError;
+
 /** The record matches existing records under a duplicate rule. */
 export class DuplicateError extends RecordError {
   constructor(
@@ -58,7 +62,21 @@ export class DuplicateError extends RecordError {
   }
 }
 
+/** Someone else changed the same fields after the form was opened. */
+export class ConflictError extends RecordError {
+  constructor(
+    fieldErrors: Record<string, string>,
+    /** Their values, as the record form sends them. */
+    public theirs: Record<string, string[]>,
+    by: string | null,
+  ) {
+    super(`${by ?? 'Someone'} changed this record while you were editing. Check the highlighted fields, then save again to keep your values.`, 409, fieldErrors);
+  }
+}
+
 export interface SaveOptions {
+  /** What fields being changed were when the person opened the form: a field changed since then is a conflict. */
+  was?: Record<string, unknown>;
   /** Save even when a "warn" duplicate rule matches (blocking rules still stop the save). */
   allowDuplicates?: boolean;
   /** Internal (merging): don't check duplicate rules at all. */
@@ -98,6 +116,47 @@ export function flatten(r: Row): Record<string, unknown> {
     updatedAt: r.updatedAt?.toISOString(),
     recordTypeId: r.recordTypeId,
   };
+}
+
+const comparable = (v: unknown) => JSON.stringify(v === undefined || v === '' || v === false || (Array.isArray(v) && !v.length) ? null : typeof v === 'string' ? v.replace(/\r\n/g, '\n') : v);
+
+/** A value in the form it is compared in: cleaned up like a saved one, and date-times to the minute (as the form shows them). */
+function cleaned(f: FieldDef, v: unknown): string {
+  let c = v;
+  try {
+    c = coerceValue(f, v);
+  } catch {
+    // A dropdown value that was switched off since: compared as it is.
+  }
+  return comparable(f.type === 'datetime' && typeof c === 'string' ? c.slice(0, 16) : c);
+}
+
+/** A stored value as the record form sends it. */
+function asFormValue(f: FieldDef, v: unknown): string[] {
+  if (f.type === 'checkbox') return v === true || v === 'true' ? ['true'] : [];
+  if (f.type === 'multipicklist') return ['', ...(Array.isArray(v) ? v.map(String) : [])];
+  if (isBlank(v)) return [''];
+  if (f.type === 'datetime') return [new Date(Date.parse(String(v)) + 5.5 * 3600_000).toISOString().slice(0, 16)];
+  return [typeof v === 'object' ? JSON.stringify(v) : String(v)];
+}
+
+/** Stops the save when a field this person changed was also changed by someone else since they opened the form. */
+async function checkConflicts(obj: ObjectDef, before: Record<string, unknown>, next: Record<string, unknown>, was: Record<string, unknown>) {
+  const errors: Record<string, string> = {};
+  const theirs: Record<string, string[]> = {};
+  for (const f of obj.fields) {
+    // Encrypted values are shown masked, so what the form opened with can't be compared.
+    if (!(f.apiName in was) || f.type === 'encrypted' || isComputed(f.type)) continue;
+    const now = before[f.apiName];
+    if (cleaned(f, now) === cleaned(f, was[f.apiName]) || cleaned(f, now) === cleaned(f, next[f.apiName])) continue;
+    theirs[f.apiName] = asFormValue(f, now);
+    const shown = isBlank(now) ? 'cleared' : isRelationship(f.type) || typeof now === 'object' ? 'changed' : `changed to “${theirs[f.apiName].join(', ').replace('T', f.type === 'datetime' ? ' ' : 'T').slice(0, 80) || 'No'}”`;
+    errors[f.apiName] = `${f.label} was ${shown} while you were editing`;
+  }
+  if (!Object.keys(errors).length) return;
+  const db = await getDb();
+  const [who] = before.updatedById ? await db.select({ name: users.name }).from(users).where(eq(users.id, String(before.updatedById))).limit(1) : [];
+  throw new ConflictError(errors, theirs, who?.name ?? null);
 }
 
 /* ------------------------------------------------------------------ */
@@ -504,7 +563,35 @@ async function runValidationRules(cu: CU, obj: ObjectDef, values: Record<string,
  * Create or update. `input` holds field api names → submitted values; fields the user can't edit
  * and computed fields are ignored.
  */
-export async function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions = {}) {
+export function saveRecord(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions = {}): Promise<{ id: string; notices: string[] }> {
+  return allOrNothing(() => saveLocked(cu, apiName, id, input, opts));
+}
+
+/**
+ * The record, its history, and everything that follows from it in stock, the books and other records:
+ * all saved, or nothing. Messages wait in the outbox until then.
+ */
+export async function allOrNothing<T>(fn: () => Promise<T>): Promise<T> {
+  const outermost = !inTransactionNow();
+  try {
+    return await inTransaction(fn);
+  } catch (e) {
+    if (!outermost || e instanceof RecordError || e instanceof AccessError) throw e;
+    reportError('records', e, 'nothing was saved');
+    throw new RecordError('Something went wrong, so nothing was saved. Please try again.', 500);
+  }
+}
+
+async function saveLocked(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions): Promise<{ id: string; notices: string[] }> {
+  if (apiName !== 'StockMove') return saveNow(cu, apiName, id, input, opts);
+  // One movement of a product at a time, from the check that there is enough to the new balance.
+  const { rawRecord } = await import('@/lib/finance/system');
+  const { withStock } = await import('@/lib/inventory/stock');
+  const was = id ? await rawRecord(cu.org.id, 'StockMove', id) : null;
+  return withStock(cu.org.id, [was?.data.product, input.product], () => saveNow(cu, apiName, id, input, opts));
+}
+
+async function saveNow(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions): Promise<{ id: string; notices: string[] }> {
   const obj = await requireObject(cu, apiName);
   const db = await getDb();
   const gate = opts.accessAs && opts.accessAs.org.id === cu.org.id ? opts.accessAs : cu;
@@ -542,6 +629,7 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
       else throw e;
     }
   }
+  if (before && opts.was) await checkConflicts(obj, before, next, opts.was);
 
   // A person's name is First Name + Last Name. A single name (imports, web forms, the API) is split.
   const has = (api: string) => Boolean(obj.byApi[api]);
@@ -693,8 +781,33 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
 
   const ownerId = typeof next.ownerId === 'string' ? next.ownerId : cu.user.id;
   let savedId: string;
+  // The record as it was just before this save: history and automations compare with it.
+  let prior = before;
+  const saved: Record<string, unknown> = { ...next, ...data, name, ownerId, recordTypeId };
   if (existing) {
-    await db.update(records).set({ name, data, ownerId, updatedById: cu.user.id, updatedAt: new Date() }).where(eq(records.id, existing.id));
+    const old = existing;
+    const fresh = await db.transaction(async (tx) => {
+      // Locked and read again: another save may have finished since this one read the record. Only what
+      // this save changed is written, so the other one's changes stay, and so do values kept beside the
+      // fields (connection tokens, kiosk PINs, signatures).
+      const [row] = await tx.select().from(records).where(and(eq(records.id, old.id), eq(records.isDeleted, false))).for('update').limit(1);
+      if (!row) throw new RecordError('This record was deleted while you were editing it', 404);
+      const merged = { ...row.data };
+      for (const f of obj.fields) {
+        if (f.isSystem || f.type === 'formula' || f.type === 'rollup') continue;
+        const k = f.apiName;
+        if (JSON.stringify(data[k] ?? null) === JSON.stringify(old.data[k] ?? null)) continue;
+        if (data[k] === undefined) delete merged[k];
+        else merged[k] = data[k];
+      }
+      const set = { name: name === old.name ? row.name : name, ownerId: ownerId === old.ownerId ? row.ownerId : ownerId, data: merged };
+      await tx.update(records).set({ ...set, updatedById: cu.user.id, updatedAt: new Date() }).where(eq(records.id, old.id));
+      for (const f of obj.fields) if (!f.isSystem && f.type !== 'formula' && f.type !== 'rollup') saved[f.apiName] = merged[f.apiName];
+      saved.name = set.name;
+      saved.ownerId = set.ownerId;
+      return row;
+    });
+    prior = flatten(fresh);
     savedId = existing.id;
   } else {
     const [created] = await db
@@ -703,43 +816,83 @@ export async function saveRecord(cu: CU, apiName: string, id: string | null, inp
       .returning({ id: records.id });
     savedId = created.id;
   }
-  const saved = { ...next, ...data, name, ownerId, recordTypeId };
-  if (obj.trackHistory) await writeHistory(cu, obj, savedId, before, saved);
+  if (obj.trackHistory) await writeHistory(cu, obj, savedId, prior, saved);
   // Loaded lazily: the automation engine imports this module, and a static import back would be a
   // cycle that the production bundle resolves in the wrong order.
   const { runAutomations } = await import('@/lib/automation/engine');
-  if (!opts.quiet) await runAutomations(cu, obj, savedId, saved, before);
-  await afterSave(cu, obj, savedId, saved, !existing, opts.quiet, before);
+  if (!opts.quiet) await runAutomations(cu, obj, savedId, saved, prior);
+  await afterSave(cu, obj, savedId, saved, !existing, opts.quiet, prior);
   // Success alert rules: ids of the messages to show on the next page.
-  const notices = (await matchingAlertRules(cu, obj, 'success', saved, before)).map((r) => r.id);
+  const notices = (await matchingAlertRules(cu, obj, 'success', saved, prior)).map((r) => r.id);
   return { id: savedId, notices };
 }
 
-/** Move to the recycle bin. Children on a Parent Link go with the parent. */
-export async function deleteRecord(cu: CU, apiName: string, id: string) {
+interface Doomed {
+  obj: ObjectDef;
+  id: string;
+  name: string;
+  values: Record<string, unknown>;
+}
+
+/** The records on Parent Links below one, all the way down. */
+async function childrenOf(cu: CU, apiName: string, id: string): Promise<Doomed[]> {
+  const db = await getDb();
+  const all = await db.select({ apiName: objects.apiName }).from(objects).where(eq(objects.orgId, cu.org.id));
+  const links: { child: ObjectDef; field: string; parent: string }[] = [];
+  for (const o of all) {
+    const child = await describeObject(cu.org.id, o.apiName);
+    for (const f of child?.fields ?? []) if (f.type === 'masterdetail' && f.settings.referenceTo) links.push({ child: child!, field: f.apiName, parent: f.settings.referenceTo });
+  }
+  const out: Doomed[] = [];
+  const seen = new Set([id]);
+  let level = [{ apiName, id }];
+  while (level.length) {
+    const next: typeof level = [];
+    for (const p of level) {
+      for (const l of links.filter((x) => x.parent === p.apiName)) {
+        const kids = await db
+          .select({ id: records.id, name: records.name, data: records.data })
+          .from(records)
+          .where(and(eq(records.objectId, l.child.id), eq(records.isDeleted, false), sql`${records.data}->>${l.field} = ${p.id}`));
+        for (const k of kids) {
+          if (seen.has(k.id)) continue;
+          seen.add(k.id);
+          out.push({ obj: l.child, id: k.id, name: k.name, values: { ...k.data, name: k.name } });
+          next.push({ apiName: l.child.apiName, id: k.id });
+        }
+      }
+    }
+    level = next;
+  }
+  return out;
+}
+
+/**
+ * Move to the recycle bin. Children on a Parent Link go with the parent. Refused, for the record and
+ * everything under it alike, when one of them is in the books or is completed stock.
+ */
+export function deleteRecord(cu: CU, apiName: string, id: string): Promise<void> {
+  return allOrNothing(() => deleteNow(cu, apiName, id));
+}
+
+async function deleteNow(cu: CU, apiName: string, id: string) {
   const { object: obj, record } = await getRecord(cu, apiName, id);
   if (!record.access.delete) throw new RecordError(`You can't delete this ${obj.label.toLowerCase()}`, 403);
   const db = await getDb();
-  const now = new Date();
-  await db.update(records).set({ isDeleted: true, deletedAt: now, updatedById: cu.user.id }).where(eq(records.id, id));
+  const [row] = await db.select({ name: records.name, data: records.data }).from(records).where(eq(records.id, id)).limit(1);
+  const kids = await childrenOf(cu, apiName, id);
+  // Loaded lazily: the finance rules import this module.
+  const { deleteRefusal } = await import('@/lib/finance/issued');
+  for (const d of [{ obj, id, name: row.name, values: row.data }, ...kids]) {
+    const no = await deleteRefusal(cu, d.obj.apiName, { id: d.id, name: d.name, ownerId: null, data: d.values });
+    if (no) throw new RecordError(no);
+  }
+  await db
+    .update(records)
+    .set({ isDeleted: true, deletedAt: new Date(), updatedById: cu.user.id })
+    .where(and(eq(records.orgId, cu.org.id), inArray(records.id, [id, ...kids.map((k) => k.id)])));
   if (obj.trackHistory) await writeHistory(cu, obj, id, null, null, 'deleted');
   await afterDelete(cu, obj, id, record.values);
-
-  // Cascade to Parent Link children (one level per object; deeper levels follow recursively).
-  const allObjects = await db.select({ apiName: objects.apiName }).from(objects).where(eq(objects.orgId, cu.org.id));
-  for (const o of allObjects) {
-    const child = await describeObject(cu.org.id, o.apiName);
-    if (!child) continue;
-    for (const f of child.fields.filter((x) => x.type === 'masterdetail' && x.settings.referenceTo === apiName)) {
-      const kids = await db
-        .select({ id: records.id })
-        .from(records)
-        .where(and(eq(records.objectId, child.id), eq(records.isDeleted, false), sql`${records.data}->>${f.apiName} = ${id}`));
-      for (const k of kids) {
-        await db.update(records).set({ isDeleted: true, deletedAt: now, updatedById: cu.user.id }).where(eq(records.id, k.id));
-      }
-    }
-  }
 }
 
 /** In-memory version of a filter condition (roll-up filters, workflow criteria). */

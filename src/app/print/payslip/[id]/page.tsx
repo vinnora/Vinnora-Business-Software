@@ -66,7 +66,7 @@ async function Payslip({ params }: PageProps<'/print/payslip/[id]'>) {
   const ded = lines.filter((l) => str(l.data.category) === 'Deduction' && num(l.data.amount));
   const info = lines.filter((l) => ['Employer Contribution', 'Perquisite (not paid)'].includes(str(l.data.category)) && num(l.data.amount));
   const earnRows = earn.length ? earn.map((l) => [l.name, num(l.data.amount)] as [string, number]) : ([['Basic + DA', num(v.basic)], ['HRA', num(v.hra)], ['Special allowance', num(v.specialAllowance)], ['Other earnings', num(v.otherEarnings)]] as [string, number][]).filter(([, n]) => n);
-  const dedRows = ded.length ? ded.map((l) => [l.name, num(l.data.amount)] as [string, number]) : ([['PF', num(v.pfEmployee)], ['ESI', num(v.esiEmployee)], ['Professional tax', num(v.professionalTax)], ['Income tax (TDS)', num(v.tds)], ['Other deductions', num(v.otherDeductions)]] as [string, number][]).filter(([, n]) => n);
+  const dedRows = ded.length ? ded.map((l) => [l.name, num(l.data.amount)] as [string, number]) : ([['PF', num(v.pfEmployee)], ['Voluntary PF', num(v.vpf)], ['ESI', num(v.esiEmployee)], ['Professional tax', num(v.professionalTax)], ['Income tax (TDS)', num(v.tds)], ['Other deductions', num(v.otherDeductions)]] as [string, number][]).filter(([, n]) => n);
   const net = num(v.netPay);
   const period = run ? `${formatDateIN(run.data.periodStart)} – ${formatDateIN(run.data.periodEnd)}` : '';
   const row = (k: string, val: React.ReactNode) => (

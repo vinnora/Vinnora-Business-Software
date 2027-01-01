@@ -8,6 +8,7 @@
  * Invoices, payments, vendor bills and journal entries already exist; FINANCE_FIELD_ADDITIONS links
  * them to the objects here. Existing workspaces get all of it from the metadata upgrade.
  */
+import { GST_RATE_CHOICES } from '@/lib/gst-rates';
 import { SALES_PICKLIST_ADDITIONS } from './sales-objects';
 import { INVENTORY_FORMULA_UPDATES, INVENTORY_PICKLIST_ADDITIONS } from './inventory-objects';
 import { MANUFACTURING_PICKLIST_ADDITIONS } from './manufacturing-objects';
@@ -265,7 +266,7 @@ const finance: StdObject[] = [
       date('endDate', 'End Date'),
       num('quantity', 'Quantity', 2, { settings: { precision: 18, scale: 2, defaultValue: 1 } }),
       money('unitPrice', 'Price per Period', { required: true }),
-      pick('gstRate', 'GST Rate (%)', withDefault('18', '0', '5', '12', '18', '28')),
+      pick('gstRate', 'GST Rate (%)', GST_RATE_CHOICES),
       formula('recurringAmount', 'Amount per Period', SUBSCRIPTION_AMOUNT, 'currency', { locked: true }),
       formula(
         'mrr',
@@ -804,6 +805,23 @@ export const FINANCE_EXTRA_OBJECTS = finance;
 const OPEN_CREDIT = [where('status', 'Issued'), where('settlement', 'Adjust Against Invoice')];
 const PAID_OUT = [where('status', 'Draft', 'notEquals'), where('status', 'Cancelled', 'notEquals'), where('status', 'Bounced', 'notEquals')];
 
+const CHARGED_TAX = 'IF(AND(reverseCharge, NOT(taxInTotal)), 0, totalTax)';
+export const INVOICE_GRAND_TOTAL = `ROUND(subtotal + ${CHARGED_TAX} + BLANKVALUE(shippingCharges, 0), IF(roundToRupee, 0, 2))`;
+export const INVOICE_ROUND_OFF = `grandTotal - (subtotal + ${CHARGED_TAX} + BLANKVALUE(shippingCharges, 0))`;
+/** Under reverse charge the vendor is owed the value only; the GST is paid to the government. */
+export const BILL_TOTAL = 'taxableAmount + IF(AND(reverseCharge, NOT(taxInTotal)), 0, BLANKVALUE(gstAmount, 0))';
+/** Reverse-charge documents from before this was handled had the tax in their total, and the books agree with that. */
+const taxInTotal = check('taxInTotal', 'Tax Included Despite Reverse Charge', { locked: true, helpText: 'Set on older reverse-charge documents whose total included the GST. Leave it as it is.' });
+
+/** Payments that count: one that bounced, was refunded or was cancelled leaves the invoice due again. */
+export const GOOD_PAYMENT = [where('status', 'Bounced', 'notEquals'), where('status', 'Refunded', 'notEquals'), where('status', 'Cancelled', 'notEquals')];
+
+/** Roll-ups that gained filters; workspaces whose roll-up still has none get them. */
+export const ROLLUP_FILTER_UPDATES = [
+  { object: 'Invoice', field: 'amountReceived', filters: GOOD_PAYMENT },
+  { object: 'Invoice', field: 'tdsDeducted', filters: GOOD_PAYMENT },
+];
+
 /** Fields the accounting objects add to invoices, payments, bills, journal entries and customers. */
 export const FINANCE_FIELD_ADDITIONS: Record<string, StdField[]> = {
   Invoice: [
@@ -821,7 +839,8 @@ export const FINANCE_FIELD_ADDITIONS: Record<string, StdField[]> = {
     check('overCreditLimit', 'Allow Over Credit Limit', { helpText: 'Ticked by an approver when the customer is over their credit limit.' }),
     link('paymentTerm', 'Payment Term', 'PaymentTerm', { relationshipLabel: 'Invoices', helpText: "Sets the due date. Filled from the customer's payment term." }),
     check('roundToRupee', 'Round Total to Rupee', { helpText: 'Filled from Settings → Finance for new invoices.' }),
-    formula('roundOff', 'Round Off', 'grandTotal - (subtotal + totalTax + BLANKVALUE(shippingCharges, 0))', 'currency', { locked: true }),
+    formula('roundOff', 'Round Off', INVOICE_ROUND_OFF, 'currency', { locked: true }),
+    taxInTotal,
     dt('emailedAt', 'Last Emailed', { locked: true }),
   ],
   Payment: [
@@ -843,6 +862,7 @@ export const FINANCE_FIELD_ADDITIONS: Record<string, StdField[]> = {
     url('scanUrl', 'Scanned Bill (for OCR)', { helpText: 'Link to the PDF or photo. With an AI key set up, its details can be read automatically.' }),
     link('sourceDocument', 'Source Document', 'CapturedDocument', { relationshipLabel: 'Bills', locked: true }),
     link('paymentTerm', 'Payment Term', 'PaymentTerm', { relationshipLabel: 'Vendor Bills' }),
+    taxInTotal,
     pick('matchStatus', '3-way Match', vals('Matched', 'Not Received', 'Quantity Mismatch', 'Price Mismatch', 'Over-billed', 'No Purchase Order'), { locked: true }),
     area('matchNotes', 'Match Details', { locked: true }),
     check('matchOverride', 'Approve Despite Mismatch', { helpText: 'A finance manager can tick this to approve and pay a bill that does not match its purchase order and receipts.' }),
@@ -883,14 +903,9 @@ export const FINANCE_FIELD_ADDITIONS: Record<string, StdField[]> = {
   StockMove: [link('invoice', 'Invoice', 'Invoice', { relationshipLabel: 'Deliveries Invoiced', locked: true })],
 };
 
-/**
- * Formulas whose standard definition changed. Workspaces still using the old expression get the new
- * one; a workspace that edited the formula keeps its own.
- */
-export const INVOICE_GRAND_TOTAL = 'ROUND(subtotal + totalTax + BLANKVALUE(shippingCharges, 0), IF(roundToRupee, 0, 2))';
-
 /** Dropdown values added since a workspace was created; appended where the field is missing them. */
 export const PICKLIST_ADDITIONS: { object: string; field: string; values: string[] }[] = [
+  { object: 'Payment', field: 'status', values: ['Cancelled'] },
   { object: 'PaymentAcquirer', field: 'provider', values: ['Google Pay for Business', 'Authorize.Net'] },
   { object: 'CapturedDocument', field: 'status', values: ['Expense Created'] },
   ...SALES_PICKLIST_ADDITIONS,
@@ -903,9 +918,16 @@ export const PICKLIST_ADDITIONS: { object: string; field: string; values: string
   ...SERVICE_PICKLIST_ADDITIONS,
 ];
 
+/**
+ * Formulas whose standard definition changed. Workspaces still using the old expression get the new
+ * one; a workspace that edited the formula keeps its own.
+ */
 export const FORMULA_UPDATES: { object: string; field: string; from: string; to: string }[] = [
   { object: 'Subscription', field: 'recurringAmount', from: 'ROUND(BLANKVALUE(quantity, 1) * unitPrice, 2)', to: SUBSCRIPTION_AMOUNT },
   { object: 'Invoice', field: 'grandTotal', from: 'subtotal + totalTax + BLANKVALUE(shippingCharges, 0)', to: INVOICE_GRAND_TOTAL },
+  { object: 'Invoice', field: 'grandTotal', from: 'ROUND(subtotal + totalTax + BLANKVALUE(shippingCharges, 0), IF(roundToRupee, 0, 2))', to: INVOICE_GRAND_TOTAL },
+  { object: 'Invoice', field: 'roundOff', from: 'grandTotal - (subtotal + totalTax + BLANKVALUE(shippingCharges, 0))', to: INVOICE_ROUND_OFF },
+  { object: 'VendorBill', field: 'billTotal', from: 'taxableAmount + BLANKVALUE(gstAmount, 0)', to: BILL_TOTAL },
   {
     object: 'Invoice',
     field: 'balanceDue',

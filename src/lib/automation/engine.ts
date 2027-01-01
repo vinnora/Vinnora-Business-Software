@@ -3,16 +3,15 @@
  *
  * - Record changes (update a field, follow-up, assign owner) happen straight away, so the page the
  *   user lands on after saving already shows them.
- * - Email and WhatsApp go out after the response is sent (next/server `after`), so saving never waits
- *   on a provider, and every run is logged in `automation_runs`.
+ * - Email and WhatsApp go to the outbox and are sent once everything is saved, so saving never waits on
+ *   a provider and a save that is undone sends nothing. Every run is logged in `automation_runs`.
  * - Automation changes are written directly and do not trigger further automations (no loops).
- * - Nothing here can make a save fail: errors are logged against the run.
+ * - Nothing here can make a save fail: an action that fails is undone and logged against the run.
  */
-import { after } from 'next/server';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
-import { getDb } from '@/lib/db';
-import { automationRuns, automations, records, users, type AutomationAction, type AutomationStepResult, type FilterCondition } from '@/lib/db/schema';
+import { attempt, getDb, inTransaction } from '@/lib/db';
+import { automationRuns, automations, records, users, type AutomationAction, type AutomationStepResult, type FilterCondition, type OutboxMessage } from '@/lib/db/schema';
 import { matchCondition } from '@/lib/data/conditions';
 import { calculatedValues, recordGetter } from '@/lib/data/records';
 import { coerceValue, FieldValueError, isBlank } from '@/lib/data/values';
@@ -20,12 +19,13 @@ import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/de
 import { isRelationship } from '@/lib/metadata/field-types';
 import { formatDateIN, formatDateTimeIN, formatINR, formatNumberIN, dateFromToday } from '@/lib/india';
 import { updatableFields } from './form-data';
-import { normalizeMobile, sendEmail, sendWhatsApp } from './senders';
+import { queueMessage, runStatus } from './outbox';
+import { normalizeMobile } from './senders';
 
 type CU = NonNullable<CurrentUser>;
 type Step = AutomationStepResult;
-/** A finished step, or a message to send after the response. */
-type Slot = Step | { action: Step['action']; send: () => Promise<Pick<Step, 'status' | 'message'>> };
+/** A finished step, or a message to send once everything is saved. */
+type Slot = Step | { action: Step['action']; send: OutboxMessage };
 
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -189,7 +189,7 @@ async function runAction(ctx: RecordContext, a: AutomationAction): Promise<Slot>
       const fromName = sender ? `${sender.name} (${cu.org.name})` : cu.org.name;
       const replyTo = sender?.email ?? owner?.email ?? null;
       const recipients = [...to].slice(0, MAX_RECIPIENTS);
-      return { action: 'email', send: () => sendEmail({ fromName, replyTo, to: recipients, subject, text }) };
+      return { action: 'email', send: { kind: 'email', payload: { fromName, replyTo, to: recipients, subject, text } } };
     }
 
     case 'whatsapp': {
@@ -198,7 +198,7 @@ async function runAction(ctx: RecordContext, a: AutomationAction): Promise<Slot>
       if (!to) return skipped('whatsapp', 'No valid mobile number on the record');
       const text = (await ctx.render(a.message)).trim();
       if (!text) return skipped('whatsapp', 'The message is empty');
-      return { action: 'whatsapp', send: () => sendWhatsApp(to, text) };
+      return { action: 'whatsapp', send: { kind: 'whatsapp', payload: { to, text } } };
     }
 
     case 'updateField': {
@@ -298,23 +298,6 @@ async function runAction(ctx: RecordContext, a: AutomationAction): Promise<Slot>
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
 
-function runStatus(steps: Step[]) {
-  const failed = steps.filter((s) => s.status === 'failed').length;
-  const ok = steps.filter((s) => s.status === 'done').length;
-  if (failed) return ok ? 'partial' : 'failed';
-  return ok ? 'success' : 'skipped';
-}
-
-/** Run work after the response when inside a request; otherwise in the background now. */
-function defer(fn: () => Promise<void>) {
-  const job = () => fn().catch((e) => console.error('[automations]', e));
-  try {
-    after(job);
-  } catch {
-    void job();
-  }
-}
-
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
 /**
@@ -322,7 +305,7 @@ const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e)
  * the values before the edit (null for a new record).
  */
 export async function runAutomations(cu: CU, obj: ObjectDef, recordId: string, values: Record<string, unknown>, prior: Record<string, unknown> | null) {
-  try {
+  await attempt('[automations]', async () => {
     const db = await getDb();
     const isNew = !prior;
     const list = (
@@ -349,7 +332,7 @@ export async function runAutomations(cu: CU, obj: ObjectDef, recordId: string, v
       const slots: Slot[] = [];
       for (const action of a.actions) {
         try {
-          slots.push(await runAction(ctx, action));
+          slots.push(await inTransaction(() => runAction(ctx, action)));
         } catch (e) {
           slots.push({ action: action.type, status: 'failed', message: errorMessage(e) });
         }
@@ -359,25 +342,12 @@ export async function runAutomations(cu: CU, obj: ObjectDef, recordId: string, v
     if (!pending.length) return;
 
     const recordName = String(ctx.values.name ?? '');
-    defer(async () => {
-      for (const p of pending) {
-        const steps: Step[] = [];
-        for (const s of p.slots) {
-          if (!('send' in s)) steps.push(s);
-          else {
-            try {
-              steps.push({ action: s.action, ...(await s.send()) });
-            } catch (e) {
-              steps.push({ action: s.action, status: 'failed', message: errorMessage(e) });
-            }
-          }
-        }
-        await db.insert(automationRuns).values({ orgId: cu.org.id, automationId: p.automationId, recordId, recordName, status: runStatus(steps), steps });
-      }
-    });
-  } catch (e) {
-    console.error('[automations]', e);
-  }
+    for (const p of pending) {
+      const steps = p.slots.map((s): Step => ('send' in s ? { action: s.action, status: 'sending', message: s.action === 'email' ? 'Email being sent' : 'WhatsApp being sent' } : s));
+      const [run] = await db.insert(automationRuns).values({ orgId: cu.org.id, automationId: p.automationId, recordId, recordName, status: runStatus(steps), steps }).returning({ id: automationRuns.id });
+      for (const [step, s] of p.slots.entries()) if ('send' in s) await queueMessage(cu.org.id, s.send, { id: run.id, step });
+    }
+  });
 }
 
 /** Fills {{path}} merge fields from a record, as automation messages do (email templates use it). */

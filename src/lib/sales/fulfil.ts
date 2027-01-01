@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { after } from 'next/server';
+import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 
@@ -104,10 +104,11 @@ export async function recountDispatched(cu: CU, orderId: string) {
   }
   const status = all && some ? 'Dispatched' : some ? 'Partially Dispatched' : null;
   if (status && status !== order.data.status && FOLLOWS_DISPATCH.includes(str(order.data.status))) {
-    const { saveRecord } = await import('@/lib/data/records');
+    const { isRefusal, saveRecord } = await import('@/lib/data/records');
     try {
       await saveRecord(cu, 'SalesOrder', orderId, { status });
-    } catch {
+    } catch (e) {
+      if (!isRefusal(e)) throw e;
       // Whoever moved the stock may not be able to edit the order: the status still follows.
       await patchData(orgId, orderId, { status });
     }
@@ -124,6 +125,11 @@ export interface DispatchInput {
 
 /** Dispatches what was entered for each line (all or part of what is left) from a warehouse. Kits go out as their components. */
 export async function dispatchOrder(cu: CU, orderId: string, input: DispatchInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
+  // One at a time, so the same line is never dispatched twice.
+  return withLock(`dispatch:${cu.org.id}:${orderId}`, () => dispatchNow(cu, orderId, input));
+}
+
+async function dispatchNow(cu: CU, orderId: string, input: DispatchInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const { getRecord, saveRecord } = await import('@/lib/data/records');
   const { record: order } = await getRecord(cu, 'SalesOrder', orderId);
@@ -161,7 +167,15 @@ export async function dispatchOrder(cu: CU, orderId: string, input: DispatchInpu
     }
   }
   const made: string[] = [];
-  for (const m of plan) made.push((await saveRecord(cu, 'StockMove', null, Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)), { skipDuplicateCheck: true })).id);
+  const { refuseShort, withStock } = await import('@/lib/inventory/stock');
+  // All of it is there, or nothing leaves.
+  const short = await withStock(orgId, plan.map((m) => m.product), async () => {
+    const missing = await refuseShort(cu, plan.map((m) => ({ product: m.product, warehouse: m.warehouse, qty: num(m.quantity) })));
+    if (missing) return missing;
+    for (const m of plan) made.push((await saveRecord(cu, 'StockMove', null, Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)), { skipDuplicateCheck: true })).id);
+    return null;
+  });
+  if (short) return { ok: false, error: short };
   if (num(input.packages) > 0) {
     const { packDispatch } = await import('@/lib/inventory/operations');
     await packDispatch(cu, orderId, made, Math.round(num(input.packages)), warehouse.id);
@@ -286,7 +300,7 @@ export async function issueGiftCards(cu0: CU, invoiceId: string) {
     { quiet: true, skipDuplicateCheck: true },
   );
   if (to) {
-    const { sendEmail } = await import('@/lib/automation/senders');
-    after(() => sendEmail({ fromName: cu.org.name, to: [to], subject: `Your gift card${issued.length === 1 ? '' : 's'} from ${cu.org.name}`, text }).then((r) => r.status === 'failed' && console.error('[gift card email]', r.message)));
+    const { queueMessage } = await import('@/lib/automation/outbox');
+    await queueMessage(orgId, { kind: 'email', payload: { fromName: cu.org.name, to: [to], subject: `Your gift card${issued.length === 1 ? '' : 's'} from ${cu.org.name}`, text } });
   }
 }

@@ -7,6 +7,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { adminContext, str } from '@/lib/finance/system';
 import { anyRecord } from '@/lib/marketing/tracking';
 import { receiveWebhook, signatureOk } from '@/lib/marketing/whatsapp';
+import { reportError } from '@/lib/ops/report';
 
 async function account(id: string) {
   const a = await anyRecord(id);
@@ -36,6 +37,6 @@ export async function POST(req: NextRequest, ctx: RouteContext<'/api/whatsapp/[a
   } catch {
     return NextResponse.json({ error: 'Bad JSON' }, { status: 400 });
   }
-  await receiveWebhook(admin, a, body).catch((e) => console.error('[whatsapp webhook]', e));
+  await receiveWebhook(admin, a, body).catch((e) => reportError('whatsapp webhook', e));
   return NextResponse.json({ ok: true });
 }

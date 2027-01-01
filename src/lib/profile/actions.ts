@@ -3,6 +3,8 @@
 import bcrypt from 'bcryptjs';
 import { subscribedApps } from '@/lib/pricing';
 import { objectInApp, PAGE_LABELS, pageInApp } from '@/lib/app-scope';
+import { ACCOUNT_TRIES, clearLimit, limitKey, take, waitText } from '@/lib/auth/limits';
+import { endSessions, readSession } from '@/lib/auth/session';
 import { passwordProblem } from '@/lib/auth/sharing';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
@@ -55,9 +57,11 @@ export async function updateMyProfile(input: MyProfileInput): Promise<Result> {
     .limit(1);
   if (dup) return fail('Another account already uses this email');
   await db.update(users).set({ name, email, phone: phone || null, title: title || null }).where(eq(users.id, cu.user.id));
+  const moved = email !== cu.user.email.toLowerCase();
+  if (moved) await endSessions(cu.user.id, (await readSession())?.id);
   await audit(cu, { category: 'users', action: 'user.own-profile-updated', summary: `${name} updated their own details`, href: '/profile', details: changes(cu.user, { name, email, phone: phone || null, title: title || null }) });
   revalidatePath('/', 'layout');
-  return { ok: true, message: 'Your details are saved.' };
+  return { ok: true, message: moved ? 'Your details are saved. Your other devices were signed out.' : 'Your details are saved.' };
 }
 
 export async function changePassword(current: string, next: string): Promise<Result> {
@@ -65,13 +69,18 @@ export async function changePassword(current: string, next: string): Promise<Res
   if (typeof next !== 'string') return fail('Enter a new password');
   const problem = passwordProblem(next, cu.org.settings?.security);
   if (problem) return fail(problem);
+  const key = limitKey('password', cu.user.id);
+  const wait = await take(key, ACCOUNT_TRIES);
+  if (wait) return fail(`Too many wrong passwords. Wait ${waitText(wait)} and try again.`);
   const db = await getDb();
   const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, cu.user.id)).limit(1);
   if (!u || !(await bcrypt.compare(String(current ?? ''), u.hash))) return fail('Your current password is incorrect');
+  await clearLimit(key);
   if (await bcrypt.compare(next, u.hash)) return fail('Choose a password different from the current one');
   await db.update(users).set({ passwordHash: await bcrypt.hash(next, 12) }).where(eq(users.id, cu.user.id));
+  await endSessions(cu.user.id, (await readSession())?.id);
   await audit(cu, { category: 'security', action: 'password.changed', summary: `${cu.user.name} changed their password`, href: '/profile' });
-  return { ok: true, message: 'Password changed.' };
+  return { ok: true, message: 'Password changed. Your other devices were signed out.' };
 }
 
 /* ------------------------------------------------------------------ */

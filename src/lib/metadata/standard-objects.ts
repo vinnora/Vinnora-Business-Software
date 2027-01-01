@@ -7,6 +7,7 @@
  * API names are camelCase; custom objects/fields the admin creates get a `c_` prefix.
  */
 import type { ElementKey } from '@/lib/elements';
+import { UNIT_COST_DECIMALS, UNIT_COST_FIELDS } from './inventory-objects';
 import {
   vals,
   withDefault,
@@ -44,7 +45,7 @@ import {
   type StdObject,
 } from './field-helpers';
 import { APP_OBJECTS, FIELD_ADDITIONS, FINANCE_OBJECTS, FLEET_OBJECTS, MARKETING_OBJECTS, OPERATIONS_OBJECTS, PEOPLE_OBJECTS, SERVICES_OBJECTS } from './app-objects';
-import { INVOICE_GRAND_TOTAL, PICKLIST_ADDITIONS } from './finance-objects';
+import { GOOD_PAYMENT, INVOICE_GRAND_TOTAL, PICKLIST_ADDITIONS } from './finance-objects';
 import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS, SALES_EXTRA_OBJECTS } from './sales-objects';
 
 /** WhatsApp number help. Before version 16 it read OLD_WHATSAPP_HELP; the upgrade swaps it. */
@@ -453,8 +454,8 @@ const sales: StdObject[] = [
       text('eWayBillNo', 'E-way Bill No.'),
       text('irn', 'IRN (e-Invoice)'),
       ...documentTotals('InvoiceLine', 'invoice').map((f) => (f.apiName === 'grandTotal' ? { ...f, settings: { ...f.settings, formula: INVOICE_GRAND_TOTAL } } : f)),
-      rollup('amountReceived', 'Amount Received', 'Payment', 'invoice', 'sum', 'amount'),
-      rollup('tdsDeducted', 'TDS Deducted', 'Payment', 'invoice', 'sum', 'tdsDeducted'),
+      rollup('amountReceived', 'Amount Received', 'Payment', 'invoice', 'sum', 'amount', 'currency', GOOD_PAYMENT),
+      rollup('tdsDeducted', 'TDS Deducted', 'Payment', 'invoice', 'sum', 'tdsDeducted', 'currency', GOOD_PAYMENT),
       formula('balanceDue', 'Balance Due', 'grandTotal - BLANKVALUE(amountReceived, 0) - BLANKVALUE(tdsDeducted, 0) - BLANKVALUE(creditNotes, 0)', 'currency', {
         helpText: 'Grand total less payments received, TDS deducted by the customer and credit notes adjusted.',
       }),
@@ -765,6 +766,10 @@ const withAdditions = (objs: StdObject[]) =>
   });
 
 export const STANDARD_OBJECTS: StdObject[] = withAdditions([...shared, ...sales, ...SALES_EXTRA_OBJECTS, ...service, ...APP_OBJECTS]);
+for (const [object, field] of UNIT_COST_FIELDS) {
+  const f = STANDARD_OBJECTS.find((o) => o.apiName === object)?.fields.find((x) => x.apiName === field);
+  if (f) f.settings = { ...f.settings, scale: UNIT_COST_DECIMALS };
+}
 
 /** Object api names by area, for profile permissions. */
 export const SHARED_OBJECTS = shared.map((o) => o.apiName);
@@ -781,6 +786,7 @@ export interface StdApp {
   label: string;
   element: ElementKey;
   description: string;
+  /** The tabs it starts with: what every business uses. The rest is in Settings → Navigation. */
   navItems: string[];
   /** "New …" buttons on the app's home page. */
   quickCreate: string[];
@@ -796,14 +802,14 @@ export const CRM_APP = 'crm';
  * Version of the standard metadata. Raise it when standard objects, fields, formulas or app tabs
  * change, so existing workspaces are brought up to date once (see upgrade.ts).
  */
-export const METADATA_VERSION = 17;
+export const METADATA_VERSION = 21;
 export const STANDARD_APPS: StdApp[] = [
   {
     apiName: CRM_APP,
     label: 'CRM',
     element: 'fire',
     description: 'Sales & Service. Enquiry to cash and every service after it: deals, GST quotations, orders, invoices, payments, helpdesk with SLAs, live chat, appointments, AMCs, field service and projects.',
-    navItems: ['home', 'Enquiry', 'Customer', 'Contact', 'Deal', 'Quotation', 'SalesOrder', 'Invoice', 'Payment', 'helpdesk', 'Ticket', 'livechat', 'ChatConversation', 'booking', 'Appointment', 'ServiceContract', 'JobCard', 'Visit', 'projects', 'Project', 'timesheets', 'planning', 'Timesheet', 'Product', 'FollowUp', 'calls', 'forecast', 'analysis'],
+    navItems: ['home', 'Enquiry', 'Customer', 'Contact', 'Deal', 'Quotation', 'SalesOrder', 'Invoice', 'Payment', 'Product', 'FollowUp', 'helpdesk', 'Ticket', 'ServiceContract', 'JobCard', 'forecast'],
     quickCreate: ['Enquiry', 'Deal', 'Quotation', 'Ticket'],
   },
   {
@@ -813,29 +819,19 @@ export const STANDARD_APPS: StdApp[] = [
     description: 'Accounting & Invoicing. Full accounting: invoicing, credit notes and subscriptions, online and UPI payments with follow-ups, vendor bills and payments, bank and cash reconciliation, GST, financial statements, assets, analytic accounts, budgets and ESG.',
     navItems: [
       'home',
+      'Customer',
+      'Product',
       'Invoice',
-      'CreditNote',
-      'Subscription',
       'Payment',
-      'OnlinePayment',
+      'CreditNote',
+      'Vendor',
       'VendorBill',
-      'scan',
       'VendorPayment',
-      'PaymentBatch',
+      'ExpenseClaim',
       'BankStatement',
       'JournalEntry',
       'LedgerAccount',
       'statements',
-      'Asset',
-      'DeferralSchedule',
-      'AnalyticAccount',
-      'Budget',
-      'ExpenseClaim',
-      'Customer',
-      'Vendor',
-      'SignRequest',
-      'EsgRecord',
-      'Company',
     ],
     quickCreate: ['Invoice', 'CreditNote', 'VendorBill', 'VendorPayment', 'JournalEntry'],
   },
@@ -844,7 +840,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'Operations',
     element: 'stone',
     description: 'Manufacturing & Inventory. Supply chain from purchase to dispatch: vendors, purchase orders, stock across warehouses, bills of materials, work orders, maintenance, engineering changes and quality.',
-    navItems: ['home', 'inventory', 'barcode', 'manufacturing', 'shopfloor', 'Product', 'StockMove', 'Warehouse', 'StorageLocation', 'StockLot', 'PurchaseOrder', 'PurchaseTender', 'Vendor', 'ReorderRule', 'ReturnOrder', 'PickBatch', 'StockCount', 'RentalOrder', 'BillOfMaterials', 'WorkOrder', 'WorkCenter', 'Routing', 'RepairOrder', 'UnbuildOrder', 'Equipment', 'MaintenanceRequest', 'EngineeringChange', 'QualityCheck', 'QualityAlert', 'SalesOrder'],
+    navItems: ['home', 'Product', 'Vendor', 'PurchaseOrder', 'inventory', 'StockMove', 'Warehouse', 'StockCount', 'SalesOrder', 'BillOfMaterials', 'manufacturing', 'WorkOrder', 'QualityCheck'],
     quickCreate: ['PurchaseOrder', 'WorkOrder', 'StockMove', 'RepairOrder'],
   },
   {
@@ -852,7 +848,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'Marketing',
     element: 'breeze',
     description: 'Campaigns & Journeys. Campaigns that bring in enquiries: social posts, email, SMS and WhatsApp broadcasts, marketing journeys and customer surveys.',
-    navItems: ['home', 'mailings', 'audience', 'social', 'whatsapp', 'Campaign', 'SocialPost', 'EmailCampaign', 'SmsCampaign', 'WhatsappCampaign', 'MarketingJourney', 'Survey', 'SurveyResponse', 'MailingList', 'MarketingLink', 'Enquiry', 'Contact'],
+    navItems: ['home', 'Campaign', 'mailings', 'EmailCampaign', 'whatsapp', 'WhatsappCampaign', 'social', 'SocialPost', 'audience', 'MailingList', 'Contact', 'Enquiry'],
     quickCreate: ['Campaign', 'SocialPost', 'EmailCampaign', 'WhatsappCampaign'],
   },
   {
@@ -860,7 +856,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'People',
     element: 'horizon',
     description: 'HR & Payroll. Human resources: employees with skills, resumes and org chart, onboarding plans, contracts, time off with allocations and accruals, attendance kiosk, payroll with PF, ESI, PT and TDS, recruitment with a careers page and online offers, appraisals with 360° feedback and goals, timesheets and shift planning.',
-    navItems: ['home', 'myspace', 'hr', 'timeoff', 'payroll', 'Employee', 'Department', 'EmployeeContract', 'LeaveRequest', 'LeaveAllocation', 'Attendance', 'PayrollRun', 'Payslip', 'PayslipInput', 'SalaryStructure', 'JobOpening', 'Applicant', 'Appraisal', 'AppraisalGoal', 'ActivityPlan', 'Course', 'Timesheet', 'Shift', 'ExpenseClaim', 'Expense', 'expenses'],
+    navItems: ['home', 'myspace', 'hr', 'Employee', 'Department', 'EmployeeContract', 'Attendance', 'timeoff', 'LeaveRequest', 'payroll', 'PayrollRun', 'Payslip', 'ExpenseClaim', 'JobOpening', 'Applicant'],
     quickCreate: ['LeaveRequest', 'Employee', 'Applicant', 'Timesheet'],
   },
   {
@@ -868,7 +864,7 @@ export const STANDARD_APPS: StdApp[] = [
     label: 'Fleet',
     element: 'trail',
     description: 'Vehicles & Trips. Lorries, tippers, mixers, route and omni buses: the vehicle register with documents, routes and crew, daily trips with diesel and mileage, expenses, service schedules, tyres, workshop job cards and renewals of FC, permit, insurance, road tax and licences.',
-    navItems: ['home', 'fleet', 'Vehicle', 'FleetTrip', 'VehicleLog', 'ServiceSchedule', 'VehicleTyre', 'WorkshopJob', 'FleetRoute', 'VehicleCrew', 'Employee', 'Vendor', 'FleetContract'],
+    navItems: ['home', 'fleet', 'Vehicle', 'FleetRoute', 'VehicleCrew', 'FleetTrip', 'VehicleLog', 'ServiceSchedule', 'WorkshopJob', 'Employee', 'Vendor'],
     quickCreate: ['FleetTrip', 'VehicleLog', 'WorkshopJob', 'Vehicle'],
   },
 ];

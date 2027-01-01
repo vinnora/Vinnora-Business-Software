@@ -134,6 +134,69 @@
       "when": 1798202253784,
       "tag": "0018_audit_trail",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798803711985,
+      "tag": "0019_public_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798805243702,
+      "tag": "0020_books_and_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798806556555,
+      "tag": "0021_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798807858328,
+      "tag": "0022_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798807860786,
+      "tag": "0023_drop_app_locks",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798809548984,
+      "tag": "0024_request_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798810826832,
+      "tag": "0025_service_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798818524954,
+      "tag": "0026_job_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798821557142,
+      "tag": "0027_sign_in_security",
+      "breakpoints": true
     }
   ]
 }

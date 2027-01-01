@@ -1,9 +1,9 @@
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { WebFormSettings } from '@/components/setup/web-form-settings';
 import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
+import { siteOrigin } from '@/lib/crm/share-link';
 import { formableFields } from '@/lib/crm/web-form';
 import { WEB_FORM_DEFAULT_FIELDS, WEB_FORM_REQUIRED } from '@/lib/crm/web-form-fields';
 import { describeObject } from '@/lib/metadata/describe';
@@ -26,9 +26,7 @@ async function Settings() {
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
   const enquiry = await describeObject(cu.org.id, 'Enquiry');
   if (!enquiry) return <p className="card p-8 text-center text-muted">The Enquiry object is missing.</p>;
-  const h = await headers();
-  const host = h.get('x-forwarded-host') || h.get('host') || 'localhost:3000';
-  const proto = h.get('x-forwarded-proto') || (host.startsWith('localhost') ? 'http' : 'https');
+  const origin = await siteOrigin();
   const wf = cu.org.settings?.webForm;
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -37,7 +35,7 @@ async function Settings() {
         <p className="text-sm text-muted">A contact form for your website. Every submission becomes an enquiry: it is scored, routed and runs your enquiry automations (a welcome email, for example).</p>
       </div>
       <WebFormSettings
-        address={wf?.token ? `${proto}://${host}/f/${wf.token}` : null}
+        address={wf?.token ? `${origin}/f/${wf.token}` : null}
         fields={formableFields(enquiry.fields).map((f) => ({ apiName: f.apiName, label: f.apiName === 'name' ? 'Name' : f.label, locked: WEB_FORM_REQUIRED.includes(f.apiName) }))}
         initial={{
           enabled: Boolean(wf?.enabled),

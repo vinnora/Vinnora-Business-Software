@@ -3,7 +3,7 @@
  *
  * RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (Dashboard → Account & Settings → API keys; test keys start
  * rzp_test_). RAZORPAY_WEBHOOK_SECRET is the secret given to the webhook at /api/billing/razorpay
- * (events: payment.captured, order.paid), which activates a plan even if the browser closed after paying.
+ * (events: payment.captured, order.paid, refund.processed), which activates a plan even if the browser closed after paying.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -39,6 +39,12 @@ export interface RazorpayPayment {
   currency: string;
   status: 'created' | 'authorized' | 'captured' | 'refunded' | 'failed';
 }
+export interface RazorpayRefund {
+  id: string;
+  payment_id: string;
+  amount: number;
+  status?: string;
+}
 
 /** `amount` in paise. */
 export function createOrder(amount: number, receipt: string, notes: Record<string, string>) {
@@ -46,6 +52,19 @@ export function createOrder(amount: number, receipt: string, notes: Record<strin
 }
 
 export const fetchPayment = (id: string) => call<RazorpayPayment>(`/payments/${encodeURIComponent(id)}`);
+
+/** Everything since `from`, newest first, page by page. */
+async function listSince<T>(what: 'payments' | 'refunds', from: Date): Promise<T[]> {
+  const out: T[] = [];
+  for (let skip = 0; skip < 5000; skip += 100) {
+    const page = await call<{ items: T[] }>(`/${what}?from=${Math.floor(from.getTime() / 1000)}&count=100&skip=${skip}`);
+    out.push(...page.items);
+    if (page.items.length < 100) break;
+  }
+  return out;
+}
+export const listPayments = (from: Date) => listSince<RazorpayPayment>('payments', from);
+export const listRefunds = (from: Date) => listSince<RazorpayRefund>('refunds', from);
 
 export const capturePayment = (id: string, amount: number) => call<RazorpayPayment>(`/payments/${encodeURIComponent(id)}/capture`, { amount, currency: 'INR' });
 
