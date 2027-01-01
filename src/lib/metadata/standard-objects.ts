@@ -47,6 +47,10 @@ import { APP_OBJECTS, FIELD_ADDITIONS, FINANCE_OBJECTS, FLEET_OBJECTS, MARKETING
 import { INVOICE_GRAND_TOTAL, PICKLIST_ADDITIONS } from './finance-objects';
 import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS, SALES_EXTRA_OBJECTS } from './sales-objects';
 
+/** WhatsApp number help. Before version 16 it read OLD_WHATSAPP_HELP; the upgrade swaps it. */
+export const WHATSAPP_HELP = 'Filled in from Mobile while "Mobile is on WhatsApp" is ticked. Untick it to enter a different number.';
+export const OLD_WHATSAPP_HELP = 'Only when it is different from the mobile number.';
+
 export type { StdField, StdObject } from './field-helpers';
 export { CALL_OUTCOMES, DELIVERY_TERMS, PAYMENT_TERMS } from './field-helpers';
 
@@ -83,6 +87,7 @@ const shared: StdObject[] = [
         { value: 'SEZ', label: 'SEZ' },
       ]),
       ...address('billing', 'Billing'),
+      check('shippingSameAsBilling', 'Shipping Address same as Billing Address'),
       ...address('shipping', 'Shipping'),
       money('annualTurnover', 'Annual Turnover'),
       num('employees', 'Employees'),
@@ -112,7 +117,7 @@ const shared: StdObject[] = [
       text('department', 'Department'),
       phone('mobile', 'Mobile'),
       check('whatsappSameAsMobile', 'Mobile is on WhatsApp', { settings: { defaultValue: true } }),
-      phone('whatsapp', 'WhatsApp Number', { helpText: 'Only when it is different from the mobile number.' }),
+      phone('whatsapp', 'WhatsApp Number', { helpText: WHATSAPP_HELP }),
       phone('phone', 'Office Phone'),
       check('whatsappOptIn', 'WhatsApp Opt-in'),
       email('email'),
@@ -268,7 +273,7 @@ const sales: StdObject[] = [
       text('designation', 'Designation'),
       phone('mobile', 'Mobile'),
       check('whatsappSameAsMobile', 'Mobile is on WhatsApp', { settings: { defaultValue: true } }),
-      phone('whatsapp', 'WhatsApp Number', { helpText: 'Only when it is different from the mobile number.' }),
+      phone('whatsapp', 'WhatsApp Number', { helpText: WHATSAPP_HELP }),
       email('email'),
       url('linkedin', 'LinkedIn'),
       check('whatsappOptIn', 'WhatsApp Opt-in'),
@@ -360,6 +365,7 @@ const sales: StdObject[] = [
       pick('deliveryTerms', 'Delivery / Freight', DELIVERY_TERMS),
       area('termsAndConditions', 'Terms & Conditions', { helpText: 'Filled in from Settings → Quotation Terms on new quotations.' }),
       ...address('billing', 'Bill To'),
+      check('shippingSameAsBilling', 'Ship To same as Bill To'),
       ...address('shipping', 'Ship To'),
     ],
     listColumns: ['name', 'customer', 'status', 'quoteDate', 'grandTotal', 'ownerId'],
@@ -405,6 +411,7 @@ const sales: StdObject[] = [
       ...documentTotals('SalesOrderLine', 'salesOrder'),
       pick('paymentStatus', 'Payment Status', withDefault('Unpaid', 'Unpaid', 'Partially Paid', 'Paid', 'Refunded')),
       ...address('billing', 'Bill To'),
+      check('shippingSameAsBilling', 'Ship To same as Bill To'),
       ...address('shipping', 'Ship To'),
       area('notes', 'Notes'),
     ],
@@ -453,6 +460,7 @@ const sales: StdObject[] = [
       }),
       formula('paymentStatus', 'Payment Status', 'IF(BLANKVALUE(amountReceived, 0) + BLANKVALUE(tdsDeducted, 0) + BLANKVALUE(creditNotes, 0) >= grandTotal, "Paid", IF(BLANKVALUE(amountReceived, 0) + BLANKVALUE(tdsDeducted, 0) + BLANKVALUE(creditNotes, 0) > 0, "Partially Paid", "Unpaid"))', 'text'),
       ...address('billing', 'Bill To'),
+      check('shippingSameAsBilling', 'Ship To same as Bill To'),
       ...address('shipping', 'Ship To'),
     ],
     listColumns: ['name', 'customer', 'invoiceDate', 'status', 'grandTotal', 'balanceDue', 'paymentStatus'],
@@ -708,6 +716,8 @@ const service: StdObject[] = [
     description: 'Field engineers and service partners who can be sent on visits.',
     nameFieldLabel: 'Technician Name',
     fields: [
+      text('firstName', 'First Name'),
+      text('lastName', 'Last Name', { required: true }),
       link('user', 'User', 'User'),
       phone('mobile', 'Mobile'),
       multi('skills', 'Skills', vals('Installation', 'Electrical', 'Mechanical', 'Electronics', 'Plumbing', 'HVAC', 'Software', 'Civil')),
@@ -786,7 +796,7 @@ export const CRM_APP = 'crm';
  * Version of the standard metadata. Raise it when standard objects, fields, formulas or app tabs
  * change, so existing workspaces are brought up to date once (see upgrade.ts).
  */
-export const METADATA_VERSION = 15;
+export const METADATA_VERSION = 17;
 export const STANDARD_APPS: StdApp[] = [
   {
     apiName: CRM_APP,

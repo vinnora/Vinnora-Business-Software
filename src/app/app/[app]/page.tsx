@@ -1,24 +1,29 @@
 import Link from 'next/link';
 import { Fragment, isValidElement, Suspense } from 'react';
-import { AlertTriangle, ArrowRight, Box, CalendarClock, CheckCircle2, Clock, Download, FileSpreadsheet, Flame, PhoneCall, Plus, Send, SlidersHorizontal, TrendingUp, Users } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Box, CalendarClock, CheckCircle2, Clock, Download, FileSpreadsheet, Flame, PhoneCall, Send, SlidersHorizontal, TrendingUp, Users } from 'lucide-react';
 import { HomeTrendCard } from '@/components/home/home-trend';
 import { PeriodFilter } from '@/components/home/period-filter';
+import { resolvePeriod } from '@/lib/fleet/period';
 import { HealthCards, ToneMetric, TONES } from '@/components/home/home-colour';
 import { HomeCustomizer } from '@/components/home/home-customizer';
+import { ComponentCard } from '@/components/dashboard/component-card';
+import { runComponent } from '@/lib/dashboard/engine';
+import { STANDARD_COMPONENTS } from '@/lib/dashboard/standard';
+import { isTileView } from '@/lib/dashboard/types';
 import { objectInApp } from '@/lib/app-scope';
 import type { HomeLayout } from '@/lib/db/schema';
 import { subscribedApps } from '@/lib/pricing';
 import { Pangolin } from '@/components/mascot/pangolin-mood';
 import { appHome, crmExtras, salesTrend, type HomeList, type HomeTone } from '@/lib/home/app-home';
 import { ObjectIcon } from '@/components/icons';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { homeData, type HomeItem } from '@/lib/crm/home';
 import { objectAccess } from '@/lib/data/access';
 import { listRecords } from '@/lib/data/records';
 import { dueReminders, type Reminder } from '@/lib/crm/reminders';
 import { dateFromToday, formatDateIN, formatDateTimeIN, formatINRShort } from '@/lib/india';
 import { getApp, listObjects } from '@/lib/metadata/queries';
-import { CRM_APP, STANDARD_APPS } from '@/lib/metadata/standard-objects';
+import { CRM_APP } from '@/lib/metadata/standard-objects';
 
 export default function AppHome(props: PageProps<'/app/[app]'>) {
   return (
@@ -151,7 +156,11 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
   const objs = new Map((await listObjects(cu.org.id)).map((o) => [o.apiName, o]));
   // The sales & service numbers only for apps that show those objects; every app gets its own record tiles.
   const own = await appHome(cu, app.apiName, base, { period: sp.period, from: sp.from, to: sp.to });
-  const d = !own && DASHBOARD_OBJECTS.some(inApp) ? await homeData(cu) : null;
+  // The dashboard's period (Today, This week, …): none chosen leaves every chart on its own period.
+  const dash = typeof sp.period === 'string' && sp.period ? resolvePeriod({ period: sp.period, from: sp.from, to: sp.to }, dateFromToday(cu.org.timezone, 0)) : null;
+  const span = dash ? { from: dash.from, to: dash.to } : undefined;
+  const phrase = dash?.phrase ?? 'this month';
+  const d = !own && DASHBOARD_OBJECTS.some(inApp) ? await homeData(cu, span) : null;
   const trend = own ? own.trend : app.apiName === CRM_APP && objectAccess(cu, 'Deal').read ? await salesTrend(cu) : null;
   const reminders = !d && objectAccess(cu, 'FollowUp').read ? await dueReminders(cu, 6) : null;
   // Win rate, pipeline by stage, top sellers, service levels and enquiry sources for the sales & service apps.
@@ -163,11 +172,11 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
 
   const metrics = [
     d?.enquiries && inApp('Enquiry') && (
-      <Metric key="enq" href={`${base}/Enquiry`} label="New enquiries this month" value={String(d.enquiries.newThisMonth)} sub={`${d.enquiries.hot} hot · ${d.enquiries.uncontacted} not yet contacted`} />
+      <Metric key="enq" href={`${base}/Enquiry`} label={`New enquiries ${phrase}`} value={String(d.enquiries.newThisMonth)} sub={`${d.enquiries.hot} hot · ${d.enquiries.uncontacted} not yet contacted`} />
     ),
     d?.deals && inApp('Deal') && <Metric key="pipe" href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} label="Open pipeline" value={formatINRShort(d.deals.pipeline)} sub={`${formatINRShort(d.deals.weighted)} weighted`} />,
     d?.deals && inApp('Deal') && (
-      <Metric key="won" href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} label="Won this month" value={formatINRShort(d.deals.wonThisMonth)} sub={`${d.deals.wonCount} deal${d.deals.wonCount === 1 ? '' : 's'}`} />
+      <Metric key="won" href={inApp('forecast') ? `${base}/forecast` : `${base}/Deal`} label={`Won ${phrase}`} value={formatINRShort(d.deals.wonThisMonth)} sub={`${d.deals.wonCount} deal${d.deals.wonCount === 1 ? '' : 's'}`} />
     ),
     d?.invoices && inApp('Invoice') && (
       <Metric key="inv" href={`${base}/Invoice`} label="Payments to collect" value={formatINRShort(d.invoices.due)} sub={d.invoices.overdueCount ? `${formatINRShort(d.invoices.overdue)} overdue on ${d.invoices.overdueCount} invoice${d.invoices.overdueCount > 1 ? 's' : ''}` : 'Nothing overdue'} alert={d.invoices.overdueCount > 0} />
@@ -188,11 +197,9 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
   ].filter(Boolean);
   for (const m of [...(extras?.metrics ?? []), ...(own?.metrics ?? [])]) metrics.push(m.tone ? <ToneMetric key={m.key} m={m} /> : <Metric key={m.key} href={m.href} label={m.label} value={m.value} sub={m.sub} alert={m.alert} />);
 
-  const quickKeys = STANDARD_APPS.find((a) => a.apiName === app.apiName)?.quickCreate ?? app.navItems.filter((k) => !PAGE_TABS.has(k)).slice(0, 4);
-  const quick = quickKeys.filter((k) => inApp(k) && objs.has(k) && objectAccess(cu, k).create);
-
-  // The person's own arrangement of this dashboard: order, what is hidden, and components they added for other objects.
-  const layout = cu.user.preferences?.home?.[app.apiName];
+  // The person's own arrangement of this dashboard (order, what is hidden, its charts and figures), else
+  // the one an admin set for everyone, else the standard one.
+  const layout = cu.user.preferences?.home?.[app.apiName] ?? cu.org.settings.homeDefaults?.[app.apiName];
   const plan = subscribedApps(cu.org.subscription);
   const usable = (api: string) => objs.has(api) && objectAccess(cu, api).read && objectInApp(app, objs.get(api)!, plan);
   const added = (layout?.extra ?? []).filter((x) => usable(x.object));
@@ -202,8 +209,19 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
       .filter((x) => x.kind === 'recent')
       .map(async (x) => ({ x, obj: objs.get(x.object)!, rows: await listRecords(cu, x.object, { pageSize: 6, sortField: 'updatedAt', sortDir: 'desc' }).then((r) => r.records, () => []) })),
   );
+  // Charts and figures: worked out only for the ones on show.
+  const components = (layout?.components ?? STANDARD_COMPONENTS[app.apiName] ?? []).filter((c) => usable(c.object));
+  const results = new Map(
+    await Promise.all(components.filter((c) => !layout?.hidden.includes(`c:${c.id}`)).map(async (c) => [c.id, await runComponent(cu, c, span)] as const)),
+  );
+  const componentPiece = (c: (typeof components)[number]): Piece => {
+    const r = results.get(c.id);
+    return { key: `c:${c.id}`, label: c.title, node: r ? <ComponentCard component={c} result={r} href={`${base}/${c.object}`} editHref={`${base}?customize=1&edit=${encodeURIComponent(c.id)}`} periodName={dash?.label} /> : null };
+  };
+  const chartPieces: Piece[] = components.filter((c) => !isTileView(c.view)).map(componentPiece);
   const tilePieces: Piece[] = [
     ...pieces('m', metrics),
+    ...components.filter((c) => isTileView(c.view)).map(componentPiece),
     ...addedTiles.map(({ x, obj, count }) => ({
       key: `x:${x.id}`,
       label: `${obj.pluralLabel}: number of records`,
@@ -284,6 +302,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
         ...(own?.health ? [{ key: 'health', label: 'Status bars', group: 'Sections' as const, hidden: !shown('health') }] : []),
         ...(trend ? [{ key: 'trend', label: trend.title, group: 'Sections' as const, hidden: !shown('trend') }] : []),
         ...arrange(tilePieces, layout, true).map((p) => ({ key: p.key, label: p.label, group: 'Number tiles' as const, hidden: !shown(p.key), extra: p.key.startsWith('x:') })),
+        ...arrange(chartPieces, layout, true).map((p) => ({ key: p.key, label: p.label, group: 'Charts' as const, hidden: !shown(p.key) })),
         ...arrange(listPieces, layout, true).map((p) => ({ key: p.key, label: p.label, group: 'Lists' as const, hidden: !shown(p.key), extra: p.key.startsWith('x:') })),
       ]
     : [];
@@ -297,19 +316,12 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
           </h1>
           <p className="text-sm text-muted">{d ? `${formatDateIN(d.today)} · here is what needs you today.` : own ? own.summary : app.description}</p>
         </div>
-        {own?.period ? (
-          <PeriodFilter key={`${own.period.key}-${own.period.from}-${own.period.to}`} period={own.period.key} from={own.period.from} to={own.period.to} />
-        ) : quick.length > 0 && (
-          <div className="ml-auto flex flex-wrap gap-2">
-            {quick.map((k) => (
-              <Link key={k} href={`${base}/${k}/new`} className="btn-secondary !py-1.5">
-                <Plus className="h-4 w-4" /> {objs.get(k)!.label}
-              </Link>
-            ))}
-          </div>
-        )}
+        {(() => {
+          const p = own?.period ?? dash;
+          return <PeriodFilter key={`${p?.key}-${p?.from}-${p?.to}`} period={p?.key ?? ''} from={p?.from ?? ''} to={p?.to ?? ''} />;
+        })()}
         {!customizing && (
-          <Link href={`${base}?customize=1`} className={`btn-ghost !p-2 ${own?.period || quick.length ? '' : 'ml-auto'}`} title="Customise this dashboard" aria-label="Customise this dashboard">
+          <Link href={`${base}?customize=1`} className="btn-ghost !p-2" title="Customise this dashboard" aria-label="Customise this dashboard">
             <SlidersHorizontal className="h-4 w-4" />
           </Link>
         )}
@@ -317,10 +329,15 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
 
       {customizing && (
         <HomeCustomizer
+          key={typeof sp.edit === 'string' ? sp.edit : 'all'}
           app={app.apiName}
           home={base}
           items={customItems}
           extras={layout?.extra ?? []}
+          components={components}
+          editId={typeof sp.edit === 'string' ? sp.edit : undefined}
+          canEveryone={hasSystemPermission(cu, 'customizeApplication')}
+          everyoneSet={Boolean(cu.org.settings.homeDefaults?.[app.apiName])}
           objects={[...objs.values()].filter((o) => usable(o.apiName)).map((o) => ({ apiName: o.apiName, label: o.pluralLabel })).sort((a, b) => a.label.localeCompare(b.label))}
         />
       )}
@@ -336,6 +353,14 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
       )}
 
       {trend && shown('trend') && <HomeTrendCard trend={trend} />}
+
+      {chartPieces.some((p) => p.node) && (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {arrange(chartPieces, layout).map((p) => (
+            <Fragment key={p.key}>{p.node}</Fragment>
+          ))}
+        </div>
+      )}
 
       {inApp('inventory') && objectAccess(cu, 'StockMove').read && (
         <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Inventory reports">

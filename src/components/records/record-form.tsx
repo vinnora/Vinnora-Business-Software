@@ -6,6 +6,7 @@ import { Info, Search, X } from 'lucide-react';
 import { focusField, MessageBar, Toasts, type MessageItem, type ToastItem } from '@/components/ui/messages';
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
 import { STATES } from '@/lib/india';
+import { COPY_RULES } from '@/lib/metadata/field-rules';
 import type { SaveMessage } from '@/lib/data/records';
 
 export interface FormField {
@@ -132,6 +133,7 @@ export function RecordForm({
         const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
         startTransition(() => action(fd));
       }}
+      onChange={syncCopies}
       className={inline ? 'space-y-4' : 'space-y-5'}
       noValidate
     >
@@ -228,6 +230,40 @@ function initialPick(f: FormField, controllingValue: string | undefined): string
   return f.prefillFirst ? (opts[0]?.value ?? '') : '';
 }
 
+/**
+ * Copy boxes: ticking "Mobile is on WhatsApp" or "Shipping same as Billing" copies the source fields
+ * to the target fields, and while it stays ticked, edits to a source follow. Unticking leaves the
+ * targets as they are; typing a different value in a target unticks the box, since it no longer holds.
+ */
+function syncCopies(e: React.FormEvent<HTMLFormElement>) {
+  const form = e.currentTarget;
+  const el = e.target as HTMLInputElement;
+  const changed = el.name?.startsWith('f:') ? el.name.slice(2) : '';
+  if (!changed) return;
+  const input = (api: string) => {
+    const x = form.elements.namedItem(`f:${api}`);
+    return x instanceof HTMLInputElement || x instanceof HTMLTextAreaElement || x instanceof HTMLSelectElement ? x : null;
+  };
+  const copy = (src: string, target: string) => {
+    const from = input(src);
+    const to = input(target);
+    if (!from || !to || to.disabled || to.value === from.value) return;
+    if (to instanceof HTMLSelectElement && from.value && ![...to.options].some((o) => o.value === from.value)) return;
+    to.value = from.value;
+  };
+  for (const rule of COPY_RULES) {
+    const box = input(rule.when);
+    if (!(box instanceof HTMLInputElement) || box.type !== 'checkbox') continue;
+    if (changed === rule.when) {
+      if (box.checked) for (const [src, target] of rule.pairs) copy(src, target);
+    } else if (box.checked) {
+      const pair = rule.pairs.find(([src]) => src === changed);
+      if (pair) copy(pair[0], pair[1]);
+      else if (rule.pairs.some(([, target]) => target === changed)) box.checked = false;
+    }
+  }
+}
+
 /** Typing a GSTIN fills an empty State and Place of Supply from its first two digits (e.g. 33 → Tamil Nadu). */
 function fillStateFromGstin(e: React.ChangeEvent<HTMLInputElement>) {
   const code = e.target.value.trim().slice(0, 2);
@@ -279,6 +315,8 @@ function FieldInput({
   const describedBy = error ? `${id}-err` : undefined;
   const common = { id, name, 'aria-invalid': Boolean(error), 'aria-describedby': describedBy, disabled: !f.editable };
 
+  // The empty cell beside Salutation on person records.
+  if (f.type === 'spacer') return <div aria-hidden className="hidden md:block" />;
   let input: React.ReactNode;
   switch (f.type) {
     case 'checkbox':

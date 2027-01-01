@@ -1,8 +1,9 @@
 /**
- * The period a dashboard shows: this or last week, month or year, or custom dates. A week runs
+ * The period a dashboard shows: today, this or last week, month or year, or custom dates. A week runs
  * Monday to Sunday and a year is the Indian financial year (1 April to 31 March). Client-safe.
  */
 export const PERIODS = [
+  ['today', 'Today'],
   ['this_week', 'This Week'],
   ['this_month', 'This Month'],
   ['last_week', 'Last Week'],
@@ -12,6 +13,8 @@ export const PERIODS = [
   ['custom', 'Custom'],
 ] as const;
 export type PeriodKey = (typeof PERIODS)[number][0];
+/** The choices every home dashboard offers (older links to last week or last year still work). */
+export const DASHBOARD_PERIODS = PERIODS.filter(([k]) => ['today', 'this_week', 'this_month', 'last_month', 'this_year', 'custom'].includes(k));
 export const DEFAULT_PERIOD: PeriodKey = 'this_month';
 
 export interface Period {
@@ -50,6 +53,8 @@ export function resolvePeriod(input: { period?: unknown; from?: unknown; to?: un
   const fy = fyYear(today);
   const make = (from: string, to: string, prevFrom: string, prevTo: string, phrase: string, previous: string): Period => ({ key, label, phrase, previous, from, to, prevFrom, prevTo });
   switch (key) {
+    case 'today':
+      return make(today, today, addDays(today, -1), addDays(today, -1), 'today', 'yesterday');
     case 'this_week':
       return make(monday, addDays(monday, 6), addDays(monday, -7), addDays(monday, -1), 'this week', 'last week');
     case 'last_week':

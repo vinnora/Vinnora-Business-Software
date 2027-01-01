@@ -7,6 +7,7 @@ import { FORMULA_UPDATES, PICKLIST_ADDITIONS } from './finance-objects';
 import { FLEET_PICKLIST_REMOVALS } from './fleet-objects';
 import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS } from './sales-objects';
 import { SERVICE_OPTIONAL_FIELDS } from './service-objects';
+import { upgradeNamesAndCopies } from './name-upgrade';
 import { INDUSTRY_PACKS, type IndustryPack } from './industry-objects';
 import {
   CRM_APP,
@@ -175,7 +176,8 @@ function laterPermission(profileName: string, objectApi: string): ObjectPermissi
 /** Default page layout: a details section in two columns, a notes section, the system section. */
 export function defaultLayout(obj: Pick<StdObject, 'fields' | 'highlights'>, children: { object: string; field: string }[]): LayoutDefinition {
   const longText = (f: StdField) => f.type === 'longtext' || f.type === 'richtext' || f.type === 'textarea';
-  const isAddress = (f: StdField) => /^(billing|shipping|mailing|address)(Street|Locality|City|State|Pincode|Country)$/.test(f.apiName);
+  // "Shipping same as Billing" sits at the top of the shipping address.
+  const isAddress = (f: StdField) => /^(billing|shipping|mailing|address)(Street|Locality|City|State|Pincode|Country|SameAsBilling)$/.test(f.apiName);
   const isTotal = (f: StdField) => ['placeOfSupply', 'subtotal', 'totalTax', 'cgst', 'sgst', 'igst', 'shippingCharges', 'grandTotal', 'lineCount', 'amountReceived', 'tdsDeducted', 'creditNotes', 'balanceDue', 'paymentStatus'].includes(f.apiName);
 
   const main = ['name', ...obj.fields.filter((f) => !longText(f) && !isAddress(f) && !isTotal(f)).map((f) => f.apiName), 'ownerId'];
@@ -604,6 +606,23 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
       nav.splice(at, 0, k);
     }
     if (nav.length !== crm.navItems.length) await db.update(apps).set({ navItems: nav }).where(eq(apps.id, crm.id));
+  }
+
+  // People's names as First + Last, and the "same as" copy boxes (version 16).
+  await upgradeNamesAndCopies(db, orgId);
+
+  // The route map on route pages whose widgets were arranged before it existed: on the side, above
+  // Activity (version 17). Layouts still on the default widgets get it from defaultWidgets.
+  const routeId = objId.get('FleetRoute');
+  if (routeId) {
+    for (const l of await db.select().from(pageLayouts).where(eq(pageLayouts.objectId, routeId))) {
+      const w = l.layout.widgets;
+      if (!w || w.some((x) => x.type === 'routeMap')) continue;
+      const at = w.findIndex((x) => x.type === 'activity' && x.column === 'side');
+      const map = { id: 'w-route', type: 'routeMap' as const, column: 'side' as const };
+      const widgets = at >= 0 ? [...w.slice(0, at), map, ...w.slice(at)] : [...w, map];
+      await db.update(pageLayouts).set({ layout: { ...l.layout, widgets } }).where(eq(pageLayouts.id, l.id));
+    }
   }
   return missingApps.map((a) => a.label);
 }

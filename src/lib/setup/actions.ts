@@ -570,7 +570,7 @@ function checkLayout(obj: Awaited<ReturnType<typeof loadObject>>, def: LayoutDef
     highlights: (def.highlights || []).filter((h) => obj.byApi[h]).slice(0, 6),
     readOnly: (def.readOnly || []).filter((h) => obj.byApi[h] && !obj.byApi[h].required),
     required: (def.required || []).filter((h) => obj.byApi[h]),
-    widgets: cleanWidgets(def.widgets, linkFields),
+    widgets: cleanWidgets(def.widgets, linkFields, obj.apiName),
   };
 }
 

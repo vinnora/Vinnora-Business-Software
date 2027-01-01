@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState, useTransition } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Lock, Plus, Search, Trash2, X } from 'lucide-react';
 import type { LayoutDefinition, LayoutSection, LayoutWidget } from '@/lib/db/schema';
-import { WIDGET_INFO, widgetsOf } from '@/lib/layout-widgets';
+import { objectWidgets, WIDGET_INFO, widgetsOf } from '@/lib/layout-widgets';
 import { saveObjectLayout } from '@/lib/setup/actions';
 
 export interface LayoutField {
@@ -67,7 +67,7 @@ export function LayoutEditor({
   const [readOnly, setReadOnly] = useState<string[]>(initial.readOnly || []);
   const [required, setRequired] = useState<string[]>(initial.required || []);
   const [rels, setRels] = useState(initial.relatedLists || []);
-  const [widgets, setWidgets] = useState<LayoutWidget[]>(() => structuredClone(widgetsOf(initial)));
+  const [widgets, setWidgets] = useState<LayoutWidget[]>(() => structuredClone(widgetsOf(initial, objectApi)));
   const [q, setQ] = useState('');
   const [dragging, setDragging] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -274,7 +274,7 @@ export function LayoutEditor({
             <Plus className="h-4 w-4" /> Add Section
           </button>
 
-          <WidgetsPanel widgets={widgets} links={links} onChange={(w) => (touch(), setWidgets(w))} />
+          <WidgetsPanel widgets={widgets} links={links} extra={objectWidgets(objectApi)} onChange={(w) => (touch(), setWidgets(w))} />
 
           {/* Highlights */}
           <section className="card p-4">
@@ -396,7 +396,7 @@ export function LayoutEditor({
  * Blocks of the record page besides fields: add, remove, reorder and move between the main and side
  * columns. Built-in blocks can be on the page once; a linked-record card once per Link field.
  */
-function WidgetsPanel({ widgets, links, onChange }: { widgets: LayoutWidget[]; links: LinkOption[]; onChange: (w: LayoutWidget[]) => void }) {
+function WidgetsPanel({ widgets, links, extra, onChange }: { widgets: LayoutWidget[]; links: LinkOption[]; extra: LayoutWidget['type'][]; onChange: (w: LayoutWidget[]) => void }) {
   const update = (i: number, patch: Partial<LayoutWidget>) => onChange(widgets.map((w, j) => (j === i ? ({ ...w, ...patch } as LayoutWidget) : w)));
   const has = (type: LayoutWidget['type']) => widgets.some((w) => w.type === type);
   const freeLinks = links.filter((l) => !widgets.some((w) => w.type === 'relatedRecord' && w.field === l.field));
@@ -404,6 +404,12 @@ function WidgetsPanel({ widgets, links, onChange }: { widgets: LayoutWidget[]; l
     const id = newId();
     if (value === 'path' || value === 'appPanels') return onChange([{ id, type: value, column: 'top' }, ...widgets]);
     if (value === 'activity') return onChange([...widgets, { id, type: 'activity', column: 'side' }]);
+    if (value === 'routeMap') {
+      // On the side, above Activity when it is there.
+      const at = widgets.findIndex((w) => w.type === 'activity' && w.column === 'side');
+      const w: LayoutWidget = { id, type: 'routeMap', column: 'side' };
+      return onChange(at >= 0 ? [...widgets.slice(0, at), w, ...widgets.slice(at)] : [...widgets, w]);
+    }
     if (value === 'text') return onChange([...widgets, { id, type: 'text', column: 'main', title: 'Note', body: '' }]);
     if (value.startsWith('rel:')) {
       const l = links.find((x) => x.field === value.slice(4));
@@ -412,6 +418,7 @@ function WidgetsPanel({ widgets, links, onChange }: { widgets: LayoutWidget[]; l
   };
   const addable = [
     ...(['path', 'appPanels', 'activity'] as const).filter((t) => !has(t)).map((t) => ({ value: t, label: WIDGET_INFO[t].label })),
+    ...extra.filter((t) => !has(t)).map((t) => ({ value: t, label: WIDGET_INFO[t].label })),
     { value: 'text', label: WIDGET_INFO.text.label },
     ...freeLinks.map((l) => ({ value: `rel:${l.field}`, label: `Linked record: ${l.label}` })),
   ];

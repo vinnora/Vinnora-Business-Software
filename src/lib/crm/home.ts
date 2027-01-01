@@ -51,9 +51,14 @@ async function all(cu: CU, api: string): Promise<RecordView[] | null> {
   }
 }
 
-export async function homeData(cu: CU): Promise<HomeData> {
+/** `span`: the dashboard's period (inclusive YYYY-MM-DD) for new enquiries and won deals; this month when absent. */
+export async function homeData(cu: CU, span?: { from: string; to: string }): Promise<HomeData> {
   const today = dateFromToday(cu.org.timezone, 0);
   const month = today.slice(0, 7);
+  const inSpan = (v: unknown) => {
+    const d = day(v);
+    return span ? Boolean(d) && d >= span.from && d <= span.to : d.startsWith(month);
+  };
   const weekAhead = dateFromToday(cu.org.timezone, 7);
   const [enquiries, deals, invoices, tickets, dueToday, overdue, meetings] = await Promise.all([
     all(cu, 'Enquiry'),
@@ -69,7 +74,7 @@ export async function homeData(cu: CU): Promise<HomeData> {
   const hot = openEnquiries.filter((e) => e.values.rating === 'Hot').sort((a, b) => num(b.values.score) - num(a.values.score));
 
   const openDeals = (deals ?? []).filter((d) => !isClosedStage(d.values.stage) && d.values.forecastCategory !== 'Omitted');
-  const won = (deals ?? []).filter((d) => isWonStage(d.values.stage) && day(d.values.closeDate).startsWith(month));
+  const won = (deals ?? []).filter((d) => isWonStage(d.values.stage) && inSpan(d.values.closeDate));
   const closing = openDeals.filter((d) => day(d.values.closeDate).startsWith(month) || (day(d.values.closeDate) && day(d.values.closeDate) < today));
   const weighted = openDeals.reduce((a, d) => {
     const p = d.values.probability !== undefined && d.values.probability !== null && d.values.probability !== '' ? num(d.values.probability) : (STAGE_PROBABILITY[String(d.values.stage)] ?? 0);
@@ -91,7 +96,7 @@ export async function homeData(cu: CU): Promise<HomeData> {
   return {
     today,
     enquiries: enquiries && {
-      newThisMonth: enquiries.filter((e) => day(e.values.createdAt).startsWith(month)).length,
+      newThisMonth: enquiries.filter((e) => inSpan(e.values.createdAt)).length,
       hot: hot.length,
       uncontacted: openEnquiries.filter((e) => e.values.status === 'New').length,
     },

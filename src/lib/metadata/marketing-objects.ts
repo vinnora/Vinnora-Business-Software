@@ -45,6 +45,8 @@ export const MARKETING_EXTRA_OBJECTS: StdObject[] = [
     nameFieldLabel: 'Name',
     defaultSharing: 'readwrite',
     fields: [
+      text('firstName', 'First Name'),
+      text('lastName', 'Last Name', { required: true }),
       parent('mailingList', 'Mailing List', 'MailingList', 'Subscribers'),
       email('email'),
       phone('mobile', 'Mobile'),

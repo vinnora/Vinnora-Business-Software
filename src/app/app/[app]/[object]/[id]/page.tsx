@@ -39,7 +39,8 @@ import { RecordForm } from '@/components/records/record-form';
 import { getApp } from '@/lib/metadata/queries';
 import { objectInApp } from '@/lib/app-scope';
 import { layoutFields, linkOptions, relatedOptions } from '@/lib/setup/layout-data';
-import { widgetsOf } from '@/lib/layout-widgets';
+import { objectWidgets, widgetsOf } from '@/lib/layout-widgets';
+import { RouteMap } from '@/components/fleet/route-map';
 import type { LayoutWidget } from '@/lib/db/schema';
 import type { Metadata } from 'next';
 
@@ -101,7 +102,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   const editing = !editingLayout && record.access.edit && sp.edit === 'record';
   const editSections = editing ? formSections(cu, obj, layout, false, (await getRecordTypes(cu.org.id, obj.id)).find((r) => r.id === row.recordTypeId)?.picklistValues) : [];
   const stageField = STAGE_FIELDS.map((s) => obj.byApi[s]).find((f) => f?.type === 'picklist' && f.settings.values?.length);
-  const widgets = widgetsOf(layout);
+  const widgets = widgetsOf(layout, obj.apiName);
   const renderWidget = (w: LayoutWidget): React.ReactNode => {
     switch (w.type) {
       case 'appPanels':
@@ -142,6 +143,8 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
             <Activity appHref={appHref} objectApi={obj.apiName} recordId={record.id} canEdit={record.access.edit} />
           </Suspense>
         );
+      case 'routeMap':
+        return objectWidgets(obj.apiName).includes('routeMap') ? <RouteMap key={w.id} values={record.values} editHref={record.access.edit ? `${self}?edit=record` : undefined} /> : null;
       case 'relatedRecord': {
         const f = obj.byApi[w.field];
         const target = f?.settings.referenceTo;
@@ -292,7 +295,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                 <section key={s.id} className="card">
                   <h2 className="border-b border-line px-5 py-2.5 text-sm font-semibold">{s.label}</h2>
                   <dl className={`grid gap-x-8 px-5 py-3 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
-                    {rowMajor(s.fields).map((f) => (
+                    {rowMajor(s.fields).map((f) => f.type === 'spacer' ? <div key={f.apiName} aria-hidden className="hidden md:block" /> : (
                       <div key={f.apiName} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2">
                         <dt className="text-xs text-muted">{f.label}</dt>
                         <dd className="min-w-0 break-words text-sm">

@@ -70,7 +70,7 @@ async function Layouts({ params }: PageProps<'/setup/objects/[object]/layouts'>)
       <ul className="grid gap-4 md:grid-cols-2">
         {layouts.map((l) => {
           const fieldCount = l.layout.sections.reduce((n, s) => n + s.fields.flat().length, 0);
-          const widgets = widgetsOf(l.layout);
+          const widgets = widgetsOf(l.layout, obj.apiName);
           return (
             <li key={l.id} className="card p-4 text-sm">
               <div className="flex items-center gap-2">
