@@ -488,14 +488,17 @@ async function warnShort(cu: CU, move: RawRecord, product: RawRecord) {
   const short = await shortage(cu, [{ product: product.id, warehouse: d.warehouse, location: d.location, lot: d.lot, qty: num(d.quantity) }], move.id);
   if (!short) return;
   const wh = await rawRecord(cu.org.id, 'Warehouse', d.warehouse);
-  const { saveRecord } = await import('@/lib/data/records');
+  const { isRefusal, saveRecord } = await import('@/lib/data/records');
   await saveRecord(
     cu,
     'FollowUp',
     null,
     { name: `${product.name} went below zero (${move.name}). ${short}`.slice(0, 255), type: 'To-do', status: 'Open', priority: 'High', dueDate: isoDay(), relatedObject: 'StockMove', relatedId: move.id, ownerId: isId(wh?.data.manager) ? wh!.data.manager : cu.user.id },
     { quiet: true, skipDuplicateCheck: true },
-  ).catch((e) => console.error('[inventory] below zero to-do', move.name, e));
+  ).catch((e) => {
+    if (!isRefusal(e)) throw e;
+    console.error('[inventory] below zero to-do', move.name, e);
+  });
 }
 
 async function recount(cu: CU, saved: Values) {
@@ -635,6 +638,14 @@ async function postMoves(cu: CU, product: RawRecord, moves: RawRecord[], worthOf
   const { post, unpost } = await import('@/lib/finance/posting');
   const { isSample } = await import('@/lib/finance/issued');
   const { ACCOUNT } = await import('@/lib/finance/chart');
+  const { isRefusal } = await import('@/lib/data/records');
+  // Books closed for the day of an old movement don't stop today's work: its entry waits for them to open.
+  // Anything else going wrong undoes the movement with its entry.
+  const refused = (what: string, name: string) => (e: unknown) => {
+    if (!isRefusal(e)) throw e;
+    console.error(what, name, e);
+    return null;
+  };
   const actor = (await adminContext(orgId)) ?? cu;
   const paired = new Set(moves.map((m) => str(m.data.pairedMove)).filter(Boolean));
   const accountsOf = (m: RawRecord): [string, string] | null => {
@@ -683,10 +694,7 @@ async function postMoves(cu: CU, product: RawRecord, moves: RawRecord[], worthOf
         { account: accounts[0], debit: amount },
         { account: accounts[1], credit: amount },
       ],
-    }).catch((e) => {
-      console.error('[inventory] posting', m.name, e);
-      return null;
-    });
+    }).catch(refused('[inventory] posting', m.name));
     if (posted) await patchData(orgId, m.id, { bookedEntry: amount, bookedValue: amount });
   }
 
@@ -705,10 +713,7 @@ async function postMoves(cu: CU, product: RawRecord, moves: RawRecord[], worthOf
         ...(sum ? [sum > 0 ? { account: ACCOUNT.inventory, debit: sum } : { account: ACCOUNT.inventory, credit: -sum }] : []),
         ...lines.map(([account, v]) => (v > 0 ? { account, credit: v } : { account, debit: -v })),
       ],
-    }).catch((e) => {
-      console.error('[inventory] revaluation', product.name, e);
-      return null;
-    });
+    }).catch(refused('[inventory] revaluation', product.name));
     // Not in the books: the next movement tries again.
     if (!posted) return;
   }

@@ -7,6 +7,7 @@ import type { ActionResult } from '@/lib/sales/actions';
 import { previewTemplate, sendRecordEmail, templateChoices } from '@/lib/sales/actions';
 import { mascotReact } from '@/lib/mascot-events';
 import { Popover } from '@/components/ui/popover';
+import { useOnce } from '@/components/ui/use-once';
 
 function Result({ msg }: { msg: { ok: boolean; text: string } | null }) {
   if (!msg) return null;
@@ -253,7 +254,7 @@ export function DispatchButton({
   warehouses,
   defaultWarehouse,
 }: {
-  action: (input: { warehouse: string; quantities: Record<string, number>; trackingNumber?: string; packages?: number }) => Promise<ActionResult>;
+  action: (input: { warehouse: string; quantities: Record<string, number>; trackingNumber?: string; packages?: number }, requestKey: string) => Promise<ActionResult>;
   lines: DispatchLine[];
   warehouses: { id: string; name: string }[];
   defaultWarehouse: string;
@@ -264,6 +265,7 @@ export function DispatchButton({
   const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(lines.map((l) => [l.id, String(l.left)])));
   const [tracking, setTracking] = useState('');
   const [packages, setPackages] = useState('');
+  const once = useOnce();
   const btn = useRef<HTMLButtonElement>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
@@ -279,7 +281,7 @@ export function DispatchButton({
             e.preventDefault();
             start(async () => {
               const quantities = Object.fromEntries(Object.entries(qty).map(([k, q]) => [k, Number(q) || 0]));
-              const r = await action({ warehouse, quantities, trackingNumber: tracking || undefined, packages: Number(packages) || undefined });
+              const r = await once((key) => action({ warehouse, quantities, trackingNumber: tracking || undefined, packages: Number(packages) || undefined }, key));
               setMsg(r.ok ? { ok: true, text: r.message ?? 'Dispatched' } : { ok: false, text: r.error });
               if (r.ok) {
                 setOpen(false);

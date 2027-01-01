@@ -6,7 +6,7 @@
  */
 import type { DashboardComponent } from '../dashboard/types';
 import { sql } from 'drizzle-orm';
-import { boolean, customType, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
   dataType: () => 'bytea',
@@ -1297,6 +1297,22 @@ export const outbox = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('outbox_next').on(t.nextAt)],
+);
+
+/**
+ * Requests that went through, by the key their form or program sent, with the answer they got: a repeat
+ * gets that answer again (src/lib/data/once.ts). Kept for a week.
+ */
+export const requestKeys = pgTable(
+  'request_keys',
+  {
+    orgId: orgId(),
+    key: text('key').notNull(),
+    hash: text('hash').notNull(),
+    result: jsonb('result').$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.key] }), index('request_keys_created').on(t.createdAt)],
 );
 
 export interface FilterCondition {

@@ -5,9 +5,10 @@
  * replenishment, make-to-order and drop-ship, and blanket order call-offs. Server-only.
  */
 import { sql } from 'drizzle-orm';
+import { withLock } from '@/lib/db/lock';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { kitOf, unitInfo } from '@/lib/sales/fulfil';
-import { addDays, clean, eqData, isStocked, onHand, round3, round6, type Values } from './stock';
+import { addDays, clean, eqData, isStocked, onHand, round3, round6, withStock, type Values } from './stock';
 
 const RECEIVABLE = ['Sent', 'Confirmed', 'Partly Received', 'Received'];
 const OPEN_PO = ['Draft', 'Awaiting Approval', 'Sent', 'Confirmed', 'Partly Received'];
@@ -55,10 +56,11 @@ export async function recountReceived(cu: CU, poId: string) {
   }
   const status = all && some ? 'Received' : some ? 'Partly Received' : null;
   if (status && status !== po.data.status && RECEIVABLE.includes(str(po.data.status))) {
-    const { saveRecord } = await import('@/lib/data/records');
+    const { isRefusal, saveRecord } = await import('@/lib/data/records');
     try {
       await saveRecord(cu, 'PurchaseOrder', poId, { status });
-    } catch {
+    } catch (e) {
+      if (!isRefusal(e)) throw e;
       await patchData(orgId, poId, { status });
     }
   }
@@ -90,9 +92,18 @@ export async function receivableLines(orgId: string, poId: string) {
 /**
  * Receives what was entered for each line into a warehouse: one Done goods receipt per line, in the
  * product's stock unit (a line bought in tonnes comes in as kilos), at the line's net price per
- * stock unit. A drop-ship order is delivered straight on to its sales order's customer.
+ * stock unit. A drop-ship order is delivered straight on to its sales order's customer. All of the lines
+ * come in, or none.
  */
 export async function receivePurchaseOrder(cu: CU, poId: string, input: ReceiveInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
+  // One at a time, so the same line is never received twice.
+  return withLock(`receive:${cu.org.id}:${poId}`, async () => {
+    const products = (await poLines(cu.org.id, poId)).filter((l) => num(input.quantities[l.id]) > 0).map((l) => l.data.product);
+    return withStock(cu.org.id, products, () => receiveNow(cu, poId, input));
+  });
+}
+
+async function receiveNow(cu: CU, poId: string, input: ReceiveInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const po = await rawRecord(orgId, 'PurchaseOrder', poId);
   if (!po) return { ok: false, error: 'Purchase order not found' };

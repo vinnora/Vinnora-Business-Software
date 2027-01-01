@@ -46,6 +46,9 @@ export class RecordError extends Error {
   }
 }
 
+/** The save was refused by a rule, a right or a missing value, as opposed to something breaking. */
+export const isRefusal = (e: unknown) => e instanceof RecordError || e instanceof AccessError;
+
 /** The record matches existing records under a duplicate rule. */
 export class DuplicateError extends RecordError {
   constructor(
@@ -567,7 +570,7 @@ export function saveRecord(cu: CU, apiName: string, id: string | null, input: Re
  * The record, its history, and everything that follows from it in stock, the books and other records:
  * all saved, or nothing. Messages wait in the outbox until then.
  */
-async function allOrNothing<T>(fn: () => Promise<T>): Promise<T> {
+export async function allOrNothing<T>(fn: () => Promise<T>): Promise<T> {
   const outermost = !inTransactionNow();
   try {
     return await inTransaction(fn);

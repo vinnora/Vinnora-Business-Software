@@ -1,12 +1,15 @@
 'use client';
 
 import Link from 'next/link';
+import { unstable_rethrow } from 'next/navigation';
 import { createContext, lazy, startTransition, Suspense, useActionState, useContext, useEffect, useRef, useState } from 'react';
 import { Info, Plus, Search, X } from 'lucide-react';
 import { focusField, MessageBar, Toasts, type MessageItem, type ToastItem } from '@/components/ui/messages';
+import { newRequestKey, NO_ANSWER } from '@/components/ui/use-once';
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
 import { STATES } from '@/lib/india';
 import { COPY_RULES } from '@/lib/metadata/field-rules';
+import { formInput } from '@/lib/data/form-input';
 import { formFields, keepChanges, openedFields } from '@/lib/data/form-diff';
 import type { SaveMessage } from '@/lib/data/records';
 import { useLookup, type LookupMatch } from './use-lookup';
@@ -75,7 +78,23 @@ export function RecordForm({
   /** Shown in place of the details on the record page: the Save bar stays inside its column. */
   inline?: boolean;
 }) {
-  const [state, action, pending] = useActionState<SaveState, FormData>(saveRecordAction, undefined);
+  // Sent with a new record, and the same until it is saved: sending the form again never makes two.
+  const requestKey = useRef<string | null>(null);
+  const [state, action, pending] = useActionState<SaveState, FormData>(async (prev, fd) => {
+    if (!id) fd.set('requestKey', (requestKey.current ??= newRequestKey()));
+    try {
+      return await saveRecordAction(prev, fd);
+    } catch (e) {
+      try {
+        unstable_rethrow(e);
+      } catch (next) {
+        // Saved, and on to the next page: whatever this form sends after this is another record.
+        requestKey.current = null;
+        throw next;
+      }
+      return { error: NO_ANSWER, values: formInput(fd) };
+    }
+  }, undefined);
   // Fields that are not on the page layout but need attention join the form.
   const onLayout = new Set(layoutSections.flatMap((s) => s.fields.flat()).map((f) => f.apiName));
   const extra = (state?.extra ?? []).filter((f) => !onLayout.has(f.apiName));

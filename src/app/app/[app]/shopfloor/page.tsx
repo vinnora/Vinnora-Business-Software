@@ -228,6 +228,7 @@ async function ShopFloor({ params, searchParams }: PageProps<'/app/[app]/shopflo
                 <MiniForm
                   big
                   primary={running}
+                  keyed
                   action={recordOperation.bind(null, appHref, op.id)}
                   fields={[
                     { name: 'qty', label: `Good quantity done (${str(product.data.unit)})`, type: 'number', defaultValue: String(left), required: true },
@@ -357,6 +358,7 @@ async function ShopFloor({ params, searchParams }: PageProps<'/app/[app]/shopflo
             <h3 className="mb-2 font-semibold">Something wrong?</h3>
             <div className="flex flex-wrap gap-2">
               <MiniForm
+                keyed
                 action={shopScrap.bind(null, appHref, op.id)}
                 fields={[
                   { name: 'product', label: 'What', type: 'select', options: scrapOptions },

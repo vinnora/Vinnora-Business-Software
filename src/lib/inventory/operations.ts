@@ -7,6 +7,7 @@
  * Server-only.
  */
 import { sql } from 'drizzle-orm';
+import { withLock } from '@/lib/db/lock';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { dispatchOrder, kitOf, unitInfo } from '@/lib/sales/fulfil';
 import { OPEN_SO } from './replenish';
@@ -21,6 +22,10 @@ const save = async (cu: CU, object: string, id: string | null, v: Values) => (aw
 
 /** Starts a count: one line per product, location and lot in its scope, with the book quantity. */
 export async function startCount(cu: CU, countId: string): Promise<Result> {
+  return withLock(`count:${cu.org.id}:${countId}`, () => startNow(cu, countId));
+}
+
+async function startNow(cu: CU, countId: string): Promise<Result> {
   const orgId = cu.org.id;
   const count = await rawRecord(orgId, 'StockCount', countId);
   if (!count) return { ok: false, error: 'Count not found' };
@@ -182,6 +187,10 @@ export async function receiveReturn(cu: CU, returnId: string) {
 
 /** A credit note for a received customer return, at the value of its goods (GST at the products' rates). */
 export async function returnCreditNote(cu: CU, returnId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  return withLock(`return-credit:${cu.org.id}:${returnId}`, () => creditNow(cu, returnId));
+}
+
+async function creditNow(cu: CU, returnId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const ret = await rawRecord(orgId, 'ReturnOrder', returnId);
   if (!ret) return { ok: false, error: 'Return not found' };
@@ -329,6 +338,10 @@ export async function pickList(orgId: string, batchId: string): Promise<{ batch:
  * stays on the order as a backorder. The batch is Done.
  */
 export async function validateBatch(cu: CU, batchId: string): Promise<Result> {
+  return withLock(`batch:${cu.org.id}:${batchId}`, () => validateNow(cu, batchId));
+}
+
+async function validateNow(cu: CU, batchId: string): Promise<Result> {
   const orgId = cu.org.id;
   const batch = await rawRecord(orgId, 'PickBatch', batchId);
   if (!batch) return { ok: false, error: 'Batch not found' };
@@ -415,6 +428,10 @@ export async function packDispatch(cu: CU, orderId: string, moveIds: string[], c
  * movement is split off as its own movement; the stock and its valuation entry stay as they were.
  */
 export async function splitPackage(cu: CU, packageId: string, take: Record<string, number>): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  return withLock(`package:${cu.org.id}:${packageId}`, () => splitNow(cu, packageId, take));
+}
+
+async function splitNow(cu: CU, packageId: string, take: Record<string, number>): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const pkg = await rawRecord(orgId, 'StockPackage', packageId);
   if (!pkg) return { ok: false, error: 'Package not found' };

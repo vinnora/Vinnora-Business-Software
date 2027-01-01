@@ -10,6 +10,7 @@ import { audit } from '@/lib/audit/log';
 import type { FormField } from '@/components/records/record-form';
 import { formInput } from './form-input';
 import { fieldsForForm } from './layout-view';
+import { once } from './once';
 import { ConflictError, deleteRecord, DuplicateError, getRecord, RecordError, saveRecord, type SaveMessage } from './records';
 
 export type SaveState =
@@ -45,7 +46,8 @@ function withNotices(url: string, notices: string[], saved: string) {
 
 /**
  * Save from the record form. The form posts every field as `f:<apiName>`; multi-select values repeat.
- * Hidden inputs: app, object, id (blank for new), saveAndNew, returnTo.
+ * Hidden inputs: app, object, id (blank for new), saveAndNew, returnTo, requestKey (a new record is made
+ * once per key, however often the form is sent).
  */
 export async function saveRecordAction(_prev: SaveState, form: FormData): Promise<SaveState> {
   const cu = await requireUser();
@@ -71,7 +73,8 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
 
   let saved: { id: string; notices: string[] };
   try {
-    saved = await saveRecord(cu, object, id, input, { allowDuplicates: form.get('allowDuplicates') === '1', was });
+    const save = () => saveRecord(cu, object, id, input, { allowDuplicates: form.get('allowDuplicates') === '1', was });
+    saved = id ? await save() : await once(cu, form.get('requestKey'), `create ${object}`, input, async () => ({ ok: true as const, ...(await save()) }));
   } catch (e) {
     if (e instanceof ConflictError) return { error: e.message, fieldErrors: e.fieldErrors, values: input, theirs: e.theirs };
     if (e instanceof DuplicateError) {

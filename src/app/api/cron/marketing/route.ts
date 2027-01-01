@@ -8,6 +8,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { sendWaiting } from '@/lib/automation/outbox';
 import { reconcileIfDue } from '@/lib/billing/settle';
+import { forgetOldRequests } from '@/lib/data/once';
 import { getDb } from '@/lib/db';
 import { orgs } from '@/lib/db/schema';
 import { runMarketingIfDue } from '@/lib/marketing/runner';
@@ -22,6 +23,7 @@ export async function GET(req: NextRequest) {
     console.error('[outbox]', e);
     return 0;
   });
+  await forgetOldRequests().catch((e) => console.error('[request keys]', e));
   const db = await getDb();
   const all = await db.select({ id: orgs.id }).from(orgs);
   const out: Record<string, string[]> = {};

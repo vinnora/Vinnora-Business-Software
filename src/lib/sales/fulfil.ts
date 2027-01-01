@@ -104,10 +104,11 @@ export async function recountDispatched(cu: CU, orderId: string) {
   }
   const status = all && some ? 'Dispatched' : some ? 'Partially Dispatched' : null;
   if (status && status !== order.data.status && FOLLOWS_DISPATCH.includes(str(order.data.status))) {
-    const { saveRecord } = await import('@/lib/data/records');
+    const { isRefusal, saveRecord } = await import('@/lib/data/records');
     try {
       await saveRecord(cu, 'SalesOrder', orderId, { status });
-    } catch {
+    } catch (e) {
+      if (!isRefusal(e)) throw e;
       // Whoever moved the stock may not be able to edit the order: the status still follows.
       await patchData(orgId, orderId, { status });
     }

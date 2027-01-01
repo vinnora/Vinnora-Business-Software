@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiError, jsonBody, recordJson, SAFE_NAME, withApi } from '@/lib/crm/api';
+import { once } from '@/lib/data/once';
 import { getRecord, listRecords, saveRecord } from '@/lib/data/records';
 import type { FilterCondition } from '@/lib/db/schema';
 
@@ -35,7 +36,11 @@ export async function GET(req: Request, ctx: RouteContext<'/api/v1/objects/[obje
   });
 }
 
-/** POST /api/v1/objects/{object} with a JSON body of field values. Add ?allowDuplicates=true to save past duplicate warnings. */
+/**
+ * POST /api/v1/objects/{object} with a JSON body of field values. Add ?allowDuplicates=true to save past
+ * duplicate warnings. With an Idempotency-Key header, a repeat of a request that went through returns its
+ * record instead of making another.
+ */
 export async function POST(req: Request, ctx: RouteContext<'/api/v1/objects/[object]'>) {
   const { object } = await ctx.params;
   return withApi(req, async (cu) => {
@@ -43,7 +48,9 @@ export async function POST(req: Request, ctx: RouteContext<'/api/v1/objects/[obj
     const body = await jsonBody(req);
     if (!body) return apiError(400, 'Send the record as a JSON object');
     const allowDuplicates = new URL(req.url).searchParams.get('allowDuplicates') === 'true';
-    const { id } = await saveRecord(cu, object, null, body, { channel: 'api', allowDuplicates });
+    const key = req.headers.get('idempotency-key');
+    if (key && key.length > 200) return apiError(400, 'The Idempotency-Key can be up to 200 characters');
+    const { id } = await once(cu, key && `api:${key}`, `create ${object}`, body, async () => ({ ok: true as const, id: (await saveRecord(cu, object, null, body, { channel: 'api', allowDuplicates })).id }));
     return NextResponse.json({ record: recordJson((await getRecord(cu, object, id)).record) }, { status: 201 });
   });
 }

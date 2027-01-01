@@ -169,6 +169,13 @@
       "when": 1798807860786,
       "tag": "0023_drop_app_locks",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798809548984,
+      "tag": "0024_request_keys",
+      "breakpoints": true
     }
   ]
 }
