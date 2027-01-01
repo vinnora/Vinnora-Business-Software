@@ -111,6 +111,7 @@ interface PdfStream {
 }
 
 function pdfStreams(buf: Buffer): PdfStream[] {
+  left = MAX_FILE;
   const s = buf.toString('latin1');
   const out: PdfStream[] = [];
   let i = 0;
@@ -138,13 +139,27 @@ function pdfStreams(buf: Buffer): PdfStream[] {
   return out;
 }
 
+/** No page or attachment of a real bill unpacks to more than this; a made-up one could fill the memory. */
+const MAX_STREAM = 50 * 1024 * 1024;
+/** What one file's streams may unpack to together; starts again with each file (reading is synchronous). */
+const MAX_FILE = 200 * 1024 * 1024;
+let left = MAX_FILE;
+
 function inflate(data: Buffer): Buffer | null {
+  if (left <= 0) return null;
+  const out = inflateOne(data);
+  // A stream that hit the limit counts in full, so many of them can't keep the server busy.
+  left -= out ? out.length : Math.min(MAX_STREAM, data.length * 1000);
+  return out;
+}
+
+function inflateOne(data: Buffer): Buffer | null {
   try {
-    return inflateSync(data);
+    return inflateSync(data, { maxOutputLength: MAX_STREAM });
   } catch {
     try {
       // Tolerate a stray end-of-line or truncated checksum after the data.
-      return inflateSync(data, { finishFlush: zc.Z_SYNC_FLUSH });
+      return inflateSync(data, { finishFlush: zc.Z_SYNC_FLUSH, maxOutputLength: MAX_STREAM });
     } catch {
       return null;
     }

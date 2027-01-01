@@ -8,8 +8,10 @@ import { hasSystemPermission } from '@/lib/auth/current';
 import { calculatedValues, listAllRecords, saveRecord } from '@/lib/data/records';
 import { records } from '@/lib/db/schema';
 import { formatINR } from '@/lib/india';
+import { engineContext } from '@/lib/inventory/stock';
 import { describeObject, type ObjectDef } from '@/lib/metadata/describe';
-import { postDocument } from './posting';
+import { inBooks, isSample, issuedRules, POSTED_DOCS } from './issued';
+import { postDocument, setLinesPosted } from './posting';
 import { documentRules } from './rules';
 import { financeOf } from './settings';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU } from './system';
@@ -48,7 +50,9 @@ export async function lockCheck(cu: CU, obj: ObjectDef, next: Record<string, unk
   if (!field || !obj.byApi[field]) return;
   if (before) {
     const changed = Object.keys(next).some((k) => !LOCK_FREE.has(k) && JSON.stringify(next[k] ?? null) !== JSON.stringify(before[k] ?? null));
-    if (!changed) return;
+    // Cancelling or approving changes the books as much as a new amount does.
+    const books = (POSTED_DOCS.includes(obj.apiName) || obj.apiName === 'JournalEntry') && inBooks(obj.apiName, before) !== inBooks(obj.apiName, next);
+    if (!changed && !books) return;
   }
   const { lockDates } = financeOf(cu.org.settings);
   const days = [str(next[field]), before ? str(before[field]) : ''].filter(Boolean);
@@ -127,6 +131,7 @@ export async function financeBeforeSave(
   before: Record<string, unknown> | null,
 ) {
   await lockCheck(cu, obj, next, before, errors);
+  const fixed = engineContext().sample ? null : await issuedRules(cu, obj, id, next, before, errors);
   await exchangeRateDefault(cu, obj, next, before);
   await documentRules(cu, obj, id, next, isNew, errors, before);
   if (obj.apiName === 'SalesOrder' || obj.apiName === 'Invoice') await creditLimitCheck(cu, obj, id, next, before, errors);
@@ -139,6 +144,7 @@ export async function financeBeforeSave(
     const bill = await rawRecord(cu.org.id, 'VendorBill', next.vendorBill);
     if (bill) next.vendor = bill.data.vendor;
   }
+  if (fixed) for (const [k, v] of Object.entries(fixed)) if (!errors[k]) next[k] = v;
 }
 
 /* ------------------------------------------------------------------ */
@@ -399,6 +405,10 @@ export async function financeAfterSave(cu: CU, obj: ObjectDef, id: string, saved
   try {
     await postDocument(cu, obj.apiName, id, saved);
     switch (obj.apiName) {
+      case 'JournalEntry':
+        // Posted by hand: its lines count from now on, and stop counting when it is cancelled.
+        if (!isSample(cu, id) && (saved.status === 'Posted' || saved.status === 'Cancelled')) await setLinesPosted(cu.org.id, id, saved.status === 'Posted');
+        return;
       case 'OnlinePayment':
         return await recordOnlinePayment(cu, id, saved);
       case 'BankStatementLine':

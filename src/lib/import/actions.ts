@@ -6,7 +6,7 @@ import { objectAccess } from '@/lib/data/access';
 import { describeObject } from '@/lib/metadata/describe';
 import { parseCsv } from './csv';
 import { importBatch, ImportError } from './run';
-import { MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, type BatchResult, type ImportOptions, type ParseResult } from './types';
+import { MAX_IMPORT_BYTES, MAX_IMPORT_CHARS, MAX_IMPORT_COLUMNS, MAX_IMPORT_ROWS, type BatchResult, type ImportOptions, type ParseResult } from './types';
 import { readXlsx } from './xlsx';
 import { ZipError } from './zip';
 
@@ -39,7 +39,12 @@ export async function parseImportFile(form: FormData): Promise<ParseResult> {
   }
   if (table.length < 2) return { ok: false, error: 'The file needs a header row and at least one row of data' };
 
-  const width = Math.max(...table.map((r) => r.length));
+  // Not Math.max(...): spreading a very long file's rows would overflow the stack.
+  const width = table.reduce((w, r) => Math.max(w, r.length), 0);
+  if (width > MAX_IMPORT_COLUMNS) return { ok: false, error: `The file has more than ${MAX_IMPORT_COLUMNS} columns. Keep only the ones you need.` };
+  let chars = 0;
+  for (const r of table) for (const c of r) chars += c?.length ?? 0;
+  if (chars > MAX_IMPORT_CHARS) return { ok: false, error: 'The file has too much text. Split it into smaller files.' };
   const headers = Array.from({ length: width }, (_, i) => (table[0][i] ?? '').trim() || `Column ${i + 1}`);
   const body = table.slice(1, MAX_IMPORT_ROWS + 1).map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ''));
   return { ok: true, fileName: file.name, headers, rows: body, truncated: table.length - 1 > MAX_IMPORT_ROWS };

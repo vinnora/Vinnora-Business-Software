@@ -5,8 +5,9 @@
  */
 import { sql } from 'drizzle-orm';
 import { saveRecord } from '@/lib/data/records';
+import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
-import { rawRecords, type CU } from './system';
+import { adminContext, rawRecords, type CU } from './system';
 
 /** Ledger codes the automatic postings use. */
 export const ACCOUNT = {
@@ -41,6 +42,7 @@ export const ACCOUNT = {
   salaries: '6300',
   employerContributions: '6310',
   salaryPayable: '2160',
+  rcmPayable: '2313',
   pfPayable: '2330',
   esiPayable: '2331',
   ptPayable: '2332',
@@ -62,6 +64,7 @@ const LEDGERS: [code: string, name: string, group: string, type: string][] = [
   [ACCOUNT.cgst, 'Output CGST', 'Liabilities', 'Duties & Taxes'],
   [ACCOUNT.sgst, 'Output SGST / UTGST', 'Liabilities', 'Duties & Taxes'],
   [ACCOUNT.igst, 'Output IGST', 'Liabilities', 'Duties & Taxes'],
+  [ACCOUNT.rcmPayable, 'GST Payable under Reverse Charge', 'Liabilities', 'Duties & Taxes'],
   [ACCOUNT.tdsPayable, 'TDS Payable', 'Liabilities', 'Duties & Taxes'],
   [ACCOUNT.deferredRevenue, 'Deferred Revenue (Advance from Customers)', 'Liabilities', 'Current Liability'],
   [ACCOUNT.capital, 'Capital Account', 'Equity', 'Capital'],
@@ -88,7 +91,7 @@ const LEDGERS: [code: string, name: string, group: string, type: string][] = [
 ];
 
 const TAXES: Record<string, unknown>[] = [
-  ...[0, 5, 12, 18, 28].flatMap((r) => [
+  ...[0, 5, 18, 40].flatMap((r) => [
     { name: `GST ${r}%`, taxType: 'GST', scope: 'Both', computation: 'Group of Taxes', rate: r, children: `CGST ${r / 2}% + SGST ${r / 2}%`, treatment: r ? 'Taxable' : 'Nil Rated', reportBox: 'GSTR-1 B2B / B2C · GSTR-3B 3.1(a)' },
     { name: `IGST ${r}%`, taxType: 'IGST', scope: 'Both', computation: 'Percentage of Price', rate: r, treatment: r ? 'Taxable' : 'Nil Rated', reportBox: 'GSTR-1 B2B / B2CL · GSTR-3B 3.1(a)' },
   ]),
@@ -96,8 +99,6 @@ const TAXES: Record<string, unknown>[] = [
   { name: 'Exempt', taxType: 'GST', scope: 'Both', computation: 'Percentage of Price', rate: 0, treatment: 'Exempt', reportBox: 'GSTR-3B 3.1(c)' },
   { name: 'Export (LUT, zero rated)', taxType: 'IGST', scope: 'Sales', computation: 'Percentage of Price', rate: 0, treatment: 'Zero Rated (Export / SEZ)', reportBox: 'GSTR-1 EXP · GSTR-3B 3.1(b)' },
   { name: 'GST RCM 18%', taxType: 'GST', scope: 'Purchases', computation: 'Percentage of Price', rate: 18, treatment: 'Reverse Charge', reportBox: 'GSTR-3B 3.1(d)' },
-  { name: 'Compensation Cess 12%', taxType: 'Cess', scope: 'Both', computation: 'Percentage of Price', rate: 12, affectsNextBase: false, treatment: 'Taxable', reportBox: 'GSTR-3B 3.1(a) Cess' },
-  { name: 'TCS 1% (206C(1H))', taxType: 'TCS', scope: 'Sales', computation: 'Percentage of Price', rate: 1, affectsNextBase: true, treatment: 'Taxable', reportBox: '27EQ' },
 ];
 
 const POSITIONS = [
@@ -155,6 +156,23 @@ const byField = async (orgId: string, api: string, field: string) => {
 
 /** Loads the setup; returns how many records were added. */
 export async function loadIndiaSetup(cu: CU): Promise<number> {
+  return withLock(`chart:${cu.org.id}`, () => loadSetup(cu, false));
+}
+
+/**
+ * Gives a workspace that has no ledgers the standard chart of accounts and journals, so its first
+ * invoice is in the books. One that made its own ledgers is left as it is.
+ */
+export async function ensureChart(cu: CU): Promise<void> {
+  if (await hasLedgers(cu.org.id)) return;
+  await withLock(`chart:${cu.org.id}`, async () => {
+    if (await hasLedgers(cu.org.id)) return;
+    await loadSetup((await adminContext(cu.org.id)) ?? cu, true);
+  });
+}
+const hasLedgers = async (orgId: string) => (await rawRecords(orgId, 'LedgerAccount', sql`true`, 1)).length > 0;
+
+async function loadSetup(cu: CU, chartOnly: boolean): Promise<number> {
   const orgId = cu.org.id;
   let added = 0;
   const make = async (api: string, values: Record<string, unknown>) => {
@@ -167,7 +185,12 @@ export async function loadIndiaSetup(cu: CU): Promise<number> {
   for (const [code, name, accountGroup, accountType] of LEDGERS) {
     if (!ledgers.has(code)) ledgers.set(code, await make('LedgerAccount', { code, name, accountGroup, accountType, isActive: true }));
   }
-  const taxLedger = (t: Record<string, unknown>) => (t.taxType === 'IGST' ? ACCOUNT.igst : t.scope === 'Purchases' ? ACCOUNT.inputGst : t.taxType === 'TCS' ? ACCOUNT.tdsPayable : ACCOUNT.cgst);
+  const journals = await byField(orgId, 'Journal', 'code');
+  for (const j of JOURNALS) {
+    if (!journals.has(j.code)) await make('Journal', { name: j.name, code: j.code, journalType: j.journalType, defaultAccount: j.account ? ledgers.get(j.account) : undefined, isActive: true });
+  }
+  if (chartOnly) return added;
+  const taxLedger = (t: Record<string, unknown>) => (t.taxType === 'IGST' ? ACCOUNT.igst : t.treatment === 'Reverse Charge' ? ACCOUNT.rcmPayable : t.scope === 'Purchases' ? ACCOUNT.inputGst : ACCOUNT.cgst);
   const taxes = await byField(orgId, 'Tax', 'name');
   let seq = 1;
   for (const t of TAXES) {
@@ -178,10 +201,6 @@ export async function loadIndiaSetup(cu: CU): Promise<number> {
   for (const p of POSITIONS) if (!positions.has(p.name)) await make('FiscalPosition', { ...p, autoApply: true, isActive: true });
   const currencies = await byField(orgId, 'Currency', 'code');
   for (const c of CURRENCIES) if (!currencies.has(c.code)) await make('Currency', { ...c, rateDate: new Date().toISOString().slice(0, 10), isActive: true });
-  const journals = await byField(orgId, 'Journal', 'code');
-  for (const j of JOURNALS) {
-    if (!journals.has(j.code)) await make('Journal', { name: j.name, code: j.code, journalType: j.journalType, defaultAccount: j.account ? ledgers.get(j.account) : undefined, isActive: true });
-  }
   const levels = await byField(orgId, 'DunningLevel', 'name');
   for (const d of DUNNING) if (!levels.has(d.name)) await make('DunningLevel', { ...d, notifyOwner: true, isActive: true });
   const terms = await byField(orgId, 'PaymentTerm', 'name');

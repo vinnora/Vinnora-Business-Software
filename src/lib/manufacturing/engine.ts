@@ -6,7 +6,8 @@
  */
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { unitInfo } from '@/lib/sales/fulfil';
-import { asEngine, eqData, onHand, revalue, round3, type Values } from '@/lib/inventory/stock';
+import { withLock } from '@/lib/db/lock';
+import { asEngine, eqData, onHand, refuseShort, revalue, round3, round6, withStock, type Values } from '@/lib/inventory/stock';
 
 export const OPEN_WO = ['Confirmed', 'Materials Issued', 'In Progress'];
 const MAKE_TYPES = ['Manufacture', 'Job Work (Subcontract)', ''];
@@ -275,12 +276,36 @@ export interface ProduceInput {
  * numbers. Done when the whole quantity is made.
  */
 export async function produce(cu: CU, woId: string, input: ProduceInput, force = false): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  // One at a time: two people recording the same order each add to what the other made.
+  return withLock(`work-order:${cu.org.id}:${woId}`, async () => {
+    const wo = await rawRecord(cu.org.id, 'WorkOrder', woId);
+    const used = (await components(cu.org.id, woId)).map((c) => c.data.product);
+    return withStock(cu.org.id, [wo?.data.product, ...used], () => produceNow(cu, woId, input, force));
+  });
+}
+
+/** What making this quantity takes from each component line: what is entered, else its share. */
+function shareOf(c: RawRecord, made: number, total: number, given?: number) {
+  return given !== undefined ? round3(Math.max(0, num(given))) : Math.max(0, round3((num(c.data.plannedQty) * Math.min(made, total)) / total - num(c.data.consumedQty)));
+}
+
+/** Why this much of a work order (the rest of it, unless told) can't be made from what is in stock; null when it can. */
+export async function componentsShort(cu: CU, woId: string, wo: Values, qty?: number) {
+  const total = num(wo.quantity);
+  const warehouse = str(wo.componentWarehouse) || str(wo.warehouse) || (await firstWarehouse(cu.org.id));
+  if (!(total > 0)) return null;
+  const made = qty === undefined ? total : num(wo.producedQty) + qty;
+  return refuseShort(cu, (await components(cu.org.id, woId)).map((c) => ({ product: c.data.product, warehouse, lot: c.data.lot, qty: shareOf(c, made, total) })));
+}
+
+async function produceNow(cu: CU, woId: string, input: ProduceInput, force: boolean): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const wo = await rawRecord(orgId, 'WorkOrder', woId);
   if (!wo) return { ok: false, error: 'Work order not found' };
   if (!force && !OPEN_WO.includes(str(wo.data.status))) return { ok: false, error: `A ${str(wo.data.status).toLowerCase() || 'draft'} work order can't produce; confirm it first` };
-  const qty = round3(num(input.qty));
-  if (!(qty > 0)) return { ok: false, error: 'Enter the quantity made' };
+  // Closed by hand: what is still left now, whatever was left when the button was pressed.
+  const qty = round3(force ? Math.min(num(input.qty), num(wo.data.quantity) - num(wo.data.producedQty)) : num(input.qty));
+  if (!(qty > 0)) return force ? { ok: true, message: 'Everything is already made' } : { ok: false, error: 'Enter the quantity made' };
   const product = await rawRecord(orgId, 'Product', wo.data.product);
   if (!product) return { ok: false, error: 'The product is missing' };
   const total = num(wo.data.quantity) || qty;
@@ -290,15 +315,17 @@ export async function produce(cu: CU, woId: string, input: ProduceInput, force =
   const compWh = str(wo.data.componentWarehouse) || fgWh;
   const day = isoDay();
 
-  for (const c of await components(orgId, woId)) {
-    const given = input.consume?.[c.id];
-    const q = given !== undefined ? round3(Math.max(0, num(given))) : Math.max(0, round3((num(c.data.plannedQty) * Math.min(produced + qty, total)) / total - num(c.data.consumedQty)));
-    if (q <= 0) continue;
+  const use = (await components(orgId, woId)).map((c) => ({ c, q: shareOf(c, produced + qty, total, input.consume?.[c.id]) })).filter((x) => x.q > 0);
+  // Every component is there, or nothing is taken.
+  const short = await refuseShort(cu, use.map(({ c, q }) => ({ product: c.data.product, warehouse: compWh, lot: c.data.lot, qty: q })));
+  if (short) return { ok: false, error: short };
+
+  for (const { c, q } of use) {
     await save(cu, 'StockMove', null, { product: c.data.product, warehouse: compWh, moveType: 'Used in Production', quantity: q, unit: c.data.unit, lot: c.data.lot, moveDate: day, status: 'Done', workOrder: woId, reference: wo.name });
     const value = (await rawRecords(orgId, 'StockMove', eqData('workOrder', woId), 5000)).filter((m) => m.data.status === 'Done' && m.data.moveType === 'Used in Production' && m.data.product === c.data.product);
     const vq = value.reduce((s, m) => s + num(m.data.quantity), 0);
     const vv = value.reduce((s, m) => s + num(m.data.quantity) * num(m.data.valuationCost), 0);
-    await patchData(orgId, c.id, { consumedQty: round3(num(c.data.consumedQty) + q), unitCost: vq > 0 ? round2(vv / vq) : c.data.unitCost });
+    await patchData(orgId, c.id, { consumedQty: round3(num(c.data.consumedQty) + q), unitCost: vq > 0 ? round6(vv / vq) : c.data.unitCost });
   }
 
   const newProduced = round3(produced + qty);
@@ -321,7 +348,7 @@ export async function produce(cu: CU, woId: string, input: ProduceInput, force =
     moveType: 'Production Output',
     quantity: qty,
     unit: product.data.unit,
-    unitCost: round2(cost / qty) || undefined,
+    unitCost: round6(cost / qty) || undefined,
     batchNo: tracking === 'Lot' || tracking === 'Serial Number' ? batchNo : undefined,
     moveDate: day,
     status: 'Done',
@@ -356,7 +383,7 @@ export async function componentChanged(cu: CU, lineId: string, saved: Values, be
   const before$ = await materialValue(orgId, wo.id);
   if (delta > 0) await save(cu, 'StockMove', null, { product: saved.product, warehouse: wh, moveType: 'Used in Production', quantity: delta, unit: saved.unit || product?.data.unit, lot: saved.lot, moveDate: day, status: 'Done', workOrder: wo.id, reference: wo.name });
   else await save(cu, 'StockMove', null, { product: saved.product, warehouse: wh, moveType: 'Adjustment (+)', quantity: -delta, unit: saved.unit || product?.data.unit, unitCost: num(saved.unitCost) || costOf(product) || undefined, lot: saved.lot, moveDate: day, status: 'Done', workOrder: wo.id, reference: `${wo.name}: unused, back to stock` });
-  if (!num(saved.unitCost)) await patchData(orgId, lineId, { unitCost: round2(costOf(product)) });
+  if (!num(saved.unitCost)) await patchData(orgId, lineId, { unitCost: round6(costOf(product)) });
   const after = await materialValue(orgId, wo.id);
   await patchData(orgId, wo.id, { materialCost: after });
   // Finished goods already made take the difference in their cost.
@@ -364,7 +391,7 @@ export async function componentChanged(cu: CU, lineId: string, saved: Values, be
   const outs = (await rawRecords(orgId, 'StockMove', eqData('workOrder', wo.id), 5000)).filter((m) => m.data.status === 'Done' && m.data.moveType === 'Production Output');
   const last = outs.sort((a, b) => b.name.localeCompare(a.name))[0];
   if (last && Math.abs(diff) > 0.001) {
-    await patchData(orgId, last.id, { unitCost: round2(Math.max(0, num(last.data.unitCost) + diff / num(last.data.quantity))) });
+    await patchData(orgId, last.id, { unitCost: round6(Math.max(0, num(last.data.unitCost) + diff / num(last.data.quantity))) });
     await revalue(cu, str(last.data.product));
   }
   await checkComponents(cu, wo.id);
@@ -433,7 +460,7 @@ export async function unbuild(cu: CU, id: string) {
       moveType: 'Production Output',
       quantity: p.qty,
       unit: p.product.data.unit,
-      unitCost: round2((value * weights[i]) / sum / p.qty) || undefined,
+      unitCost: round6((value * weights[i]) / sum / p.qty) || undefined,
       batchNo: tracking === 'Lot' ? ub.name : tracking === 'Serial Number' ? Array.from({ length: Math.round(p.qty) }, (_, k) => `${ub.name}-${p.product.name.slice(0, 12)}-${k + 1}`).join(',') : undefined,
       moveDate: day,
       status: 'Done',
@@ -447,6 +474,14 @@ export async function unbuild(cu: CU, id: string) {
 /* ------------------------------------------------------------------ */
 /* Repairs                                                             */
 /* ------------------------------------------------------------------ */
+
+/** The parts a repair takes out of stock. */
+export async function repairNeeds(orgId: string, id: string, ro: Values) {
+  const warehouse = str(ro.warehouse) || (await firstWarehouse(orgId));
+  return (await rawRecords(orgId, 'RepairLine', eqData('repairOrder', id), 500))
+    .filter((l) => l.data.stockDone !== true && l.data.lineType !== 'Remove (Part Taken Out)')
+    .map((l) => ({ product: l.data.product, warehouse, lot: l.data.lot, qty: num(l.data.quantity) }));
+}
 
 /** A repair done: parts fitted come out of stock, parts taken out go back to stock when so chosen. */
 export async function repairStock(cu: CU, id: string) {
@@ -462,7 +497,7 @@ export async function repairStock(cu: CU, id: string) {
     const { isStocked } = await import('@/lib/inventory/stock');
     if (!isStocked(p)) continue;
     if (l.data.lineType === 'Remove (Part Taken Out)') {
-      if (l.data.removedTo === 'Back to Stock') await save(cu, 'StockMove', null, { product: p.id, warehouse: wh, moveType: 'Adjustment (+)', quantity: num(l.data.quantity), unit: p.data.unit, unitCost: round2(costOf(p)) || undefined, lot: l.data.lot, moveDate: day, status: 'Done', repairOrder: id, reference: `${ro.name}: part taken out` });
+      if (l.data.removedTo === 'Back to Stock') await save(cu, 'StockMove', null, { product: p.id, warehouse: wh, moveType: 'Adjustment (+)', quantity: num(l.data.quantity), unit: p.data.unit, unitCost: round6(costOf(p)) || undefined, lot: l.data.lot, moveDate: day, status: 'Done', repairOrder: id, reference: `${ro.name}: part taken out` });
     } else await save(cu, 'StockMove', null, { product: p.id, warehouse: wh, moveType: 'Used in Production', quantity: num(l.data.quantity), unit: p.data.unit, lot: l.data.lot, moveDate: day, status: 'Done', repairOrder: id, reference: `${ro.name}: part fitted` });
     await patchData(orgId, l.id, { stockDone: true });
   }

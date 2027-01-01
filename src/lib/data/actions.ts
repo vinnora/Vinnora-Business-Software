@@ -7,7 +7,7 @@ import { requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { validationRules } from '@/lib/db/schema';
 import { audit } from '@/lib/audit/log';
-import { deleteRecord, DuplicateError, getRecord, RecordError, saveRecord, type SaveMessage } from './records';
+import { ConflictError, deleteRecord, DuplicateError, getRecord, RecordError, saveRecord, type SaveMessage } from './records';
 
 export type SaveState =
   | {
@@ -18,6 +18,8 @@ export type SaveState =
       /** Possible duplicates found by duplicate rules; `canOverride` = the user may save anyway. */
       duplicates?: { id: string; name: string; canView: boolean }[];
       canOverride?: boolean;
+      /** Fields someone else changed while the form was open: their value now, as the form sends it. */
+      theirs?: Record<string, string[]>;
     }
   | undefined;
 
@@ -59,10 +61,24 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
   // Unticked checkboxes are absent from the form data.
   for (const key of form.keys()) if (key.startsWith('cb:')) input[key.slice(3)] = form.has(`f:${key.slice(3)}`);
 
+  // What changed fields were when the form opened, to notice that someone else changed them since.
+  const was: Record<string, unknown> = {};
+  for (const key of form.keys()) {
+    if (!key.startsWith('was:')) continue;
+    try {
+      const list = (JSON.parse(String(form.get(key))) as unknown[]).map(String);
+      const name = key.slice(4);
+      was[name] = form.get(`multi:${name}`) ? list.filter(Boolean) : form.has(`cb:${name}`) ? list.length > 0 : (list[list.length - 1] ?? '');
+    } catch {
+      return { error: 'Invalid request' };
+    }
+  }
+
   let saved: { id: string; notices: string[] };
   try {
-    saved = await saveRecord(cu, object, id, input, { allowDuplicates: form.get('allowDuplicates') === '1' });
+    saved = await saveRecord(cu, object, id, input, { allowDuplicates: form.get('allowDuplicates') === '1', was });
   } catch (e) {
+    if (e instanceof ConflictError) return { error: e.message, fieldErrors: e.fieldErrors, values: input, theirs: e.theirs };
     if (e instanceof DuplicateError) {
       return { error: e.message, values: input, duplicates: e.duplicates.map((d) => ({ id: d.id, name: d.name, canView: d.canView })), canOverride: !e.blocking };
     }

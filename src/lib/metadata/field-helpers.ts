@@ -2,6 +2,7 @@
  * Building blocks for standard objects: field shapes, helpers and shared groups such as addresses,
  * GST line items and document totals. Used by standard-objects.ts and app-objects.ts.
  */
+import { GST_RATE_CHOICES } from '@/lib/gst-rates';
 import type { FieldSettings, FilterCondition, PicklistValue } from '@/lib/db/schema';
 import type { ElementKey } from '@/lib/elements';
 import { STATES } from '@/lib/india';
@@ -122,7 +123,7 @@ export const address = (prefix: string, label: string): StdField[] => {
   ];
 };
 
-export const GST_RATE = pick('gstRate', 'GST Rate (%)', withDefault('18', '0', '0.25', '3', '5', '12', '18', '28'), {
+export const GST_RATE = pick('gstRate', 'GST Rate (%)', GST_RATE_CHOICES, {
   settings: { restricted: true },
 });
 /** Ready-made terms; admins can edit the lists in Object Manager. */

@@ -1,10 +1,12 @@
 /**
  * Runs the marketing runner for every workspace (queued messages, scheduled campaigns, journeys,
- * social streams), for servers where nobody keeps the app open. Call it every few minutes with
+ * social streams), for servers where nobody keeps the app open. Once an hour it also compares what
+ * subscribers paid with Razorpay's list (src/lib/billing/settle.ts). Call it every few minutes with
  * "Authorization: Bearer <CRON_SECRET>".
  */
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
+import { reconcileIfDue } from '@/lib/billing/settle';
 import { getDb } from '@/lib/db';
 import { orgs } from '@/lib/db/schema';
 import { runMarketingIfDue } from '@/lib/marketing/runner';
@@ -25,5 +27,9 @@ export async function GET(req: NextRequest) {
     ];
     if (log.length) out[o.id] = log;
   }
-  return NextResponse.json({ ok: true, ran: all.length, log: out });
+  const billing = await reconcileIfDue().catch((e) => {
+    console.error('[billing] hourly check', e);
+    return { error: 'The payment check failed; see the server log.' };
+  });
+  return NextResponse.json({ ok: true, ran: all.length, log: out, billing });
 }

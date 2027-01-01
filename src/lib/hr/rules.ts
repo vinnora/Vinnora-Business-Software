@@ -22,7 +22,9 @@ export const HR_RULES = new Set([
   'Timesheet',
   'Shift',
   'PayslipInput',
+  'TaxDeclaration',
   'Payslip',
+  'Employee',
 ]);
 
 export async function hrBeforeSave(cu: CU, obj: ObjectDef, id: string | null, next: Values, isNew: boolean, errors: Record<string, string>, before: Values | null) {
@@ -59,6 +61,19 @@ export async function hrBeforeSave(cu: CU, obj: ObjectDef, id: string | null, ne
       if (before?.status === 'Applied' && next.status === 'Applied' && (next.amount !== before.amount || next.employee !== before.employee)) errors.amount ||= 'Already paid on a payslip: add another input to correct it';
       return;
     }
+    case 'TaxDeclaration': {
+      const m = /^(20\d\d)-(\d\d)$/.exec(str(next.taxYear).trim());
+      if (!m || Number(m[2]) !== (Number(m[1]) + 1) % 100) errors.taxYear ||= 'Write the tax year as 2026-27';
+      else next.taxYear = m[0];
+      for (const k of ['previousIncome', 'previousTds', 'section80C', 'nps', 'healthInsurance', 'homeLoanInterest', 'rentPaid', 'otherDeductions']) if (Number(next[k]) < 0) errors[k] ||= 'Can’t be below zero';
+      if (next.status !== 'Rejected' && isId(next.employee)) {
+        const { rawRecords } = await import('@/lib/finance/system');
+        const { eqData } = await import('@/lib/inventory/stock');
+        const other = (await rawRecords(orgId, 'TaxDeclaration', eqData('employee', next.employee), 100)).find((d) => d.id !== id && d.data.taxYear === next.taxYear && d.data.status !== 'Rejected');
+        if (other) errors.taxYear ||= `${other.name} is already this employee’s declaration for ${str(next.taxYear)}: change that one`;
+      }
+      return;
+    }
     case 'Payslip':
       if (before && ['Approved', 'Paid'].includes(str(before.status)) && next.status === before.status) {
         for (const k of ['basic', 'hra', 'specialAllowance', 'otherEarnings', 'professionalTax', 'tds', 'otherDeductions', 'paidDays'])
@@ -92,7 +107,28 @@ export async function hrBeforeSave(cu: CU, obj: ObjectDef, id: string | null, ne
   }
 }
 
+/** Where the salary is paid changed: recorded in the audit trail and emailed to HR, so a wrong change is noticed before payday. */
+async function bankDetailsChanged(cu: CU, id: string, saved: Values, before: Values) {
+  const { decryptValue } = await import('@/lib/data/crypto');
+  const same = (k: string) => decryptValue(saved[k]) === decryptValue(before[k]);
+  if (same('bankAccount') && same('ifsc')) return;
+  const who = str(saved.name);
+  const { audit } = await import('@/lib/audit/log');
+  await audit(cu, { category: 'data', action: 'employee.bank-details-changed', summary: `Changed the salary bank details of ${who}`, details: { object: 'Employee', id } });
+  const { getDb } = await import('@/lib/db');
+  const { profiles, users } = await import('@/lib/db/schema');
+  const { and, eq, inArray } = await import('drizzle-orm');
+  const db = await getDb();
+  const people = await db.select({ email: users.email, profile: profiles.name }).from(users).innerJoin(profiles, eq(profiles.id, users.profileId)).where(and(eq(users.orgId, cu.org.id), eq(users.isActive, true), inArray(profiles.name, ['HR Manager', 'Administrator'])));
+  const hr = people.filter((p) => p.profile === 'HR Manager');
+  const to = (hr.length ? hr : people).map((p) => p.email);
+  if (!to.length) return;
+  const { sendEmail } = await import('@/lib/automation/senders');
+  await sendEmail({ fromName: cu.org.name, to, subject: `Salary bank details changed: ${who}`, text: `The bank account or IFSC used to pay ${who} was changed.\n\nIf you did not expect this, check the employee record before the next payroll. The audit trail shows when it was changed.` }).catch((e) => console.error('[hr] bank details email', e));
+}
+
 export async function hrAfterSave(cu: CU, obj: ObjectDef, id: string, saved: Values, isNew: boolean, before: Values | null) {
+  if (obj.apiName === 'Employee' && before) await bankDetailsChanged(cu, id, saved, before);
   if (engineContext().hr) return;
   switch (obj.apiName) {
     case 'LeaveRequest':
@@ -109,9 +145,10 @@ export async function hrAfterSave(cu: CU, obj: ObjectDef, id: string, saved: Val
       return;
     case 'Applicant':
       return (await import('./recruit')).applicantAfterSave(cu, id, saved, before);
+    case 'TaxDeclaration':
     case 'PayslipInput':
-      // A new input for a month with a draft payslip: the payslip needs computing again.
-      if (isNew && isId(saved.employee) && saved.status === 'Pending') {
+      // Changes what a draft payslip comes to: it needs computing again.
+      if (isId(saved.employee) && (obj.apiName === 'TaxDeclaration' || (isNew && saved.status === 'Pending'))) {
         const { rawRecords } = await import('@/lib/finance/system');
         const { eqData } = await import('@/lib/inventory/stock');
         for (const s of await rawRecords(cu.org.id, 'Payslip', eqData('employee', saved.employee), 50)) if (s.data.status === 'Draft' && s.data.outdated !== true) await hrSave(cu, 'Payslip', s.id, { outdated: true });

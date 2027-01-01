@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Ban, CheckCircle2 } from 'lucide-react';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
-import { reactivateWorkspace, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
+import { checkPayments, reactivateWorkspace, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
 import { FREE_LIMITS, priceLabel, quote, TERMS, type PlanKey } from '@/lib/pricing';
 
 function useSave() {
@@ -28,6 +28,33 @@ function Status({ status }: { status: { ok: boolean; text: string } | null }) {
   return (
     <span role={status.ok ? 'status' : 'alert'} className={`text-sm ${status.ok ? 'text-emerald-700' : 'text-red-700'}`}>
       {status.text}
+    </span>
+  );
+}
+
+export function CheckPaymentsButton() {
+  const s = useSave();
+  return (
+    <span className="flex flex-wrap items-center gap-3">
+      <button type="button" className="btn-secondary" disabled={s.pending} onClick={() => s.run(() => checkPayments())}>
+        {s.pending ? 'Checking…' : 'Check with Razorpay now'}
+      </button>
+      <Status status={s.status} />
+    </span>
+  );
+}
+
+/** A payment that needs a look, with what was done about it. */
+export function ResolvePayment({ id }: { id: string }) {
+  const [note, setNote] = useState('');
+  const s = useSave();
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <input className="field-input w-56" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was done" aria-label="What was done about this payment" maxLength={300} />
+      <button type="button" className="btn-secondary" disabled={s.pending || note.trim().length < 3} onClick={() => s.run(() => resolvePayment(id, note))}>
+        Dealt with
+      </button>
+      <Status status={s.status} />
     </span>
   );
 }

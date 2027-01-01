@@ -13,7 +13,7 @@ import { sharePath } from "@/lib/crm/share-link";
 import { ACCOUNT } from "./chart";
 import { serviceProduct } from "./draft-invoice";
 import { addMonths } from "./hooks";
-import { post } from "./posting";
+import { missingEntries, post, postMissing } from "./posting";
 import { financeOf } from "./settings";
 import {
   adminContext,
@@ -36,6 +36,10 @@ export interface DailyReport {
   depreciation: number;
   deferrals: number;
   reversals: number;
+  /** Documents that had missed their journal entry and were posted. */
+  posted: number;
+  /** Documents still without one. */
+  notPosted: number;
   errors: string[];
 }
 
@@ -85,6 +89,8 @@ export async function runDaily(
   cu: CU,
   today: string,
   origin = process.env.APP_URL || "",
+  /** Started by a person from Settings, not by the calendar. */
+  manual = false,
 ): Promise<DailyReport> {
   const report: DailyReport = {
     overdue: 0,
@@ -94,6 +100,8 @@ export async function runDaily(
     depreciation: 0,
     deferrals: 0,
     reversals: 0,
+    posted: 0,
+    notPosted: 0,
     errors: [],
   };
   const fin = financeOf(cu.org.settings);
@@ -110,6 +118,7 @@ export async function runDaily(
   await step(report, "Depreciation", () => depreciation(cu, today, report));
   await step(report, "Deferrals", () => deferrals(cu, today, report));
   await step(report, "Reversing entries", () => reversals(cu, today, report));
+  await step(report, "Ledger", () => missing(cu, manual, report));
   return report;
 }
 
@@ -337,6 +346,26 @@ export async function refreshRates(
     n++;
   }
   return n;
+}
+
+/* Documents that missed their entry --------------------------------------- */
+
+async function missing(cu: CU, manual: boolean, report: DailyReport) {
+  // Opening balances may already include old documents: posting those is a person's decision.
+  const opening = await rawRecords(
+    cu.org.id,
+    "LedgerAccount",
+    sql`coalesce(${records.data}->>'openingBalance', '0') not in ('0', '')`,
+    1,
+  );
+  if (opening.length && !manual) {
+    report.notPosted = (await missingEntries(cu)).length;
+    return;
+  }
+  const r = await postMissing(cu);
+  report.posted = r.posted;
+  report.notPosted = r.failed.length;
+  report.errors.push(...r.failed.slice(0, 5).map((m) => `Not posted: ${m}`));
 }
 
 /* Depreciation --------------------------------------------------------- */

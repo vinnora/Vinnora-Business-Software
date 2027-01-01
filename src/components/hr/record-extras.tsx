@@ -39,7 +39,9 @@ import {
   saveHomeWeek,
   scheduleAppraisalReview,
   sendApplicantOffer,
+  sendJoiningForm,
   setKioskPin,
+  stopJoiningForm,
   setSkillLevel,
   takeShift,
 } from '@/lib/hr/actions';
@@ -116,6 +118,12 @@ export async function HrButtons({ cu, object, record, appHref }: { cu: CU; objec
             submit="Send"
             busy="Sending…"
           />
+        )}
+        {hr && !str(emp.data.bankAccount) && !['Resigned', 'Terminated'].includes(str(v.status)) && (
+          <>
+            <ActionButton action={sendJoiningForm.bind(null, appHref, id)} label="Send joining form" busy="Sending…" title="A private link for their bank, PAN and Aadhaar details. Works once, for 7 days; links sent before stop working." />
+            <ConfirmActionButton action={stopJoiningForm.bind(null, appHref, id)} label="Stop joining link" busy="Stopping…" confirm="Stop the joining form link? They won't be able to open it any more." />
+          </>
         )}
         {(hr || self) && (str(emp.data.employeeCode) || str(emp.data.badgeId)) && <MiniForm action={setKioskPin.bind(null, appHref, id)} fields={[{ name: 'pin', label: 'Kiosk PIN (4–6 digits)', required: true }]} label="Kiosk PIN" submit="Set" busy="Saving…" />}
         {hr && !['Resigned', 'Terminated'].includes(str(v.status)) && (

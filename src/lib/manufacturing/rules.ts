@@ -6,7 +6,7 @@
  */
 import type { ObjectDef } from '@/lib/metadata/describe';
 import { isId, num, rawRecord, str, type CU } from '@/lib/finance/system';
-import { engineContext, onHand, type Values } from '@/lib/inventory/stock';
+import { engineContext, refuseShort, shortage, type Values } from '@/lib/inventory/stock';
 
 export const MFG_RULES = new Set(['WorkOrder', 'WorkOrderComponent', 'WorkLog', 'UnbuildOrder', 'RepairOrder', 'RepairLine', 'EngineeringChange', 'MaintenanceRequest', 'QualityCheck', 'QualityAlert', 'MfgOperation']);
 
@@ -23,6 +23,11 @@ export async function mfgBeforeSave(cu: CU, obj: ObjectDef, id: string | null, n
       const bom = await bomFor(orgId, next.product);
       if (bom) next.bom = bom.id;
     }
+    if (id && next.status === 'Done' && OPEN.includes(str(before?.status)) && num(next.quantity) > num(next.producedQty)) {
+      const { componentsShort } = await import('./engine');
+      const short = await componentsShort(cu, id, next);
+      if (short) errors.status ||= short;
+    }
     if (!isNew && before && num(next.producedQty) > 0 && num(next.quantity) < num(next.producedQty)) errors.quantity ||= `${num(next.producedQty)} are already made`;
     return;
   }
@@ -31,6 +36,11 @@ export async function mfgBeforeSave(cu: CU, obj: ObjectDef, id: string | null, n
     const wo = await rawRecord(orgId, 'WorkOrder', next.workOrder);
     if (isNew && wo && wo.data.status !== 'Draft') next.isExtra = true;
     if (wo?.data.status === 'Cancelled') errors.workOrder ||= 'The work order is cancelled';
+    const more = num(next.consumedQty) - num(before?.consumedQty);
+    if (wo && more > 0 && ['In Progress', 'Done', 'Materials Issued'].includes(str(wo.data.status))) {
+      const short = await refuseShort(cu, [{ product: next.product, warehouse: str(wo.data.componentWarehouse) || str(wo.data.warehouse), lot: next.lot, qty: more }]);
+      if (short) errors.consumedQty ||= short;
+    }
     if (!num(next.unitCost) && isId(next.product)) {
       const p = await rawRecord(orgId, 'Product', next.product);
       next.unitCost = num(p?.data.averageCost) || num(p?.data.costPrice) || undefined;
@@ -54,8 +64,16 @@ export async function mfgBeforeSave(cu: CU, obj: ObjectDef, id: string | null, n
     if (next.status === 'Done' && before?.status !== 'Done') {
       const { bomFor } = await import('./engine');
       if (!isId(next.workOrder) && !(await bomFor(orgId, next.product, next.bom))) errors.bom ||= 'The product has no bill of materials to unbuild by';
-      const have = await onHand(orgId, str(next.product), str(next.warehouse));
-      if (have + 1e-9 < num(next.quantity)) errors.quantity ||= `Only ${have} in stock in this warehouse`;
+      const short = await shortage(cu, [{ product: next.product, warehouse: next.warehouse, lot: next.lot, qty: num(next.quantity) }]);
+      if (short) errors.quantity ||= short;
+    }
+    return;
+  }
+  if (api === 'RepairOrder') {
+    if (id && next.status === 'Repaired' && before?.status !== 'Repaired') {
+      const { repairNeeds } = await import('./engine');
+      const short = await refuseShort(cu, await repairNeeds(orgId, id, next));
+      if (short) errors.status ||= short;
     }
     return;
   }

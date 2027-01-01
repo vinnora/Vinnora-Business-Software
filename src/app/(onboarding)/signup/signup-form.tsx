@@ -94,7 +94,11 @@ export function SignupForm({
           if (step < STEPS.length - 1) {
             e.preventDefault();
             next();
+            return;
           }
+          // Only the Create button creates the workspace.
+          const by = (e.nativeEvent as SubmitEvent).submitter;
+          if (by && by.getAttribute('data-create') === null) e.preventDefault();
         }}
       >
         <ol className="mb-6 flex flex-wrap items-center gap-2 text-sm">
@@ -352,11 +356,12 @@ export function SignupForm({
             </button>
           )}
           {step < STEPS.length - 1 ? (
-            <button type="button" className="btn-primary !bg-slate-900" onClick={next}>
+            // Keys: without them React turns this same button into "Create workspace" during the click, and the click submits the form.
+            <button key="next" type="button" className="btn-primary !bg-slate-900" onClick={next}>
               {step === 1 ? 'See suggested apps' : 'Continue'} <ArrowRight className="h-4 w-4" />
             </button>
           ) : (
-            <button type="submit" className="btn-primary !bg-slate-900" disabled={pending}>
+            <button key="create" type="submit" data-create className="btn-primary !bg-slate-900" disabled={pending}>
               {pending ? 'Setting up your workspace…' : 'Create workspace'}
             </button>
           )}

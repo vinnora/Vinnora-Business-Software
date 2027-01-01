@@ -483,6 +483,29 @@ export const records = pgTable(
   ],
 );
 
+/**
+ * Private links sent to people without a login (an employee's joining form). Only a hash of the token
+ * is stored; a link works once, until it expires, unless it is revoked.
+ */
+export const publicLinks = pgTable(
+  'public_links',
+  {
+    id: id(),
+    orgId: orgId(),
+    purpose: text('purpose').notNull(),
+    recordId: uuid('record_id')
+      .notNull()
+      .references(() => records.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdById: uuid('created_by_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('public_links_record').on(t.orgId, t.purpose, t.recordId)],
+);
+
 /** Field history: one row per changed field (or a created / deleted / merged event). */
 export const recordHistory = pgTable(
   'record_history',
@@ -738,6 +761,8 @@ export interface InventorySettings {
   perpetual?: boolean;
   /** Movements dated before this day are not posted (the day perpetual valuation was switched on). */
   perpetualFrom?: string;
+  /** More going out than is in stock: refused (the default), allowed with a to-do for the warehouse, or allowed. */
+  belowZero?: 'block' | 'warn' | 'allow';
   /** Reordering rules set to Automatic raise draft orders in the daily run (on unless switched off). */
   autoReplenish?: boolean;
   /** Days before a lot expires that the warehouse is alerted, for products without their own. */
@@ -1134,6 +1159,116 @@ export interface AutomationStepResult {
   status: 'done' | 'skipped' | 'failed';
   message: string;
 }
+
+/**
+ * What subscribers pay Vinnora (src/lib/billing). Kept apart from the workspace, with no foreign key to
+ * it: the payments and tax invoices stay when a workspace is deleted.
+ */
+export const billingOrders = pgTable(
+  'billing_orders',
+  {
+    id: id(),
+    orgId: uuid('org_id').notNull(),
+    razorpayOrderId: text('razorpay_order_id').notNull().unique(),
+    /** What is paid for, as quoted when the checkout was started. */
+    selection: jsonb('selection').$type<SubscriptionOrder>().notNull(),
+    /** Rupees, with GST. */
+    amount: integer('amount').notNull(),
+    status: text('status').$type<'open' | 'paid'>().notNull().default('open'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('billing_orders_org').on(t.orgId, t.createdAt)],
+);
+
+export const billingPayments = pgTable(
+  'billing_payments',
+  {
+    id: id(),
+    razorpayPaymentId: text('razorpay_payment_id').notNull().unique(),
+    razorpayOrderId: text('razorpay_order_id'),
+    /** Blank until the payment is matched to a workspace's checkout. */
+    orgId: uuid('org_id'),
+    amountPaise: integer('amount_paise').notNull(),
+    status: text('status').$type<'applied' | 'unmatched'>().notNull().default('unmatched'),
+    /** What it paid for (status applied). */
+    payment: jsonb('payment').$type<SubscriptionPayment>(),
+    /** Why Vinnora's staff should look at it; cleared from their list by resolvedAt. */
+    problem: text('problem'),
+    alertedAt: timestamp('alerted_at', { withTimezone: true }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolution: text('resolution'),
+    /** How it reached us: checkout, webhook, hourly check, or before (from before this table). */
+    via: text('via').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('billing_payments_org').on(t.orgId, t.createdAt)],
+);
+
+export const billingRefunds = pgTable('billing_refunds', {
+  id: id(),
+  razorpayRefundId: text('razorpay_refund_id').notNull().unique(),
+  razorpayPaymentId: text('razorpay_payment_id').notNull(),
+  amountPaise: integer('amount_paise').notNull(),
+  createdAt: createdAt(),
+});
+
+/** The company on either side of Vinnora's invoice, as it was on the day. */
+export interface BillingParty {
+  name: string;
+  gstin?: string;
+  address?: string;
+  city?: string;
+  pincode?: string;
+  stateCode?: string;
+}
+
+/** Vinnora's GST invoices and credit notes. Never changed once issued (only emailedAt is filled in). */
+export const billingInvoices = pgTable(
+  'billing_invoices',
+  {
+    id: id(),
+    kind: text('kind').$type<'invoice' | 'credit_note'>().notNull(),
+    number: text('number').notNull().unique(),
+    /** YYYY-MM-DD in India. */
+    issuedOn: text('issued_on').notNull(),
+    orgId: uuid('org_id').notNull(),
+    razorpayPaymentId: text('razorpay_payment_id').notNull(),
+    razorpayRefundId: text('razorpay_refund_id').unique(),
+    /** On a credit note: the invoice it is against. */
+    againstId: uuid('against_id'),
+    seller: jsonb('seller').$type<BillingParty>().notNull(),
+    buyer: jsonb('buyer').$type<BillingParty>().notNull(),
+    placeOfSupply: text('place_of_supply').notNull(),
+    description: text('description').notNull(),
+    sac: text('sac').notNull(),
+    /** All amounts in paise. */
+    taxable: integer('taxable').notNull(),
+    cgst: integer('cgst').notNull(),
+    sgst: integer('sgst').notNull(),
+    igst: integer('igst').notNull(),
+    roundOff: integer('round_off').notNull(),
+    total: integer('total').notNull(),
+    emailedAt: timestamp('emailed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('billing_invoices_org').on(t.orgId, t.createdAt),
+    uniqueIndex('billing_invoices_payment').on(t.razorpayPaymentId).where(sql`kind = 'invoice'`),
+  ],
+);
+
+/** The last number used in each series (VIN/26-27), and when payments were last compared with Razorpay. */
+export const billingCounters = pgTable('billing_counters', {
+  key: text('key').primaryKey(),
+  last: integer('last').notNull(),
+});
+
+/** Named locks shared by every server (src/lib/db/lock.ts). */
+export const appLocks = pgTable('app_locks', {
+  key: text('key').primaryKey(),
+  token: text('token').notNull(),
+  until: timestamp('until', { withTimezone: true }).notNull(),
+});
 
 export interface FilterCondition {
   field: string;

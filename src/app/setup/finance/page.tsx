@@ -5,6 +5,10 @@ import { FinanceSettingsForm } from '@/components/setup/finance-settings-form';
 import { settingOutsideApp } from '@/components/setup/app-gate';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { financeOf, upiLink } from '@/lib/finance/settings';
+import { missingEntries } from '@/lib/finance/posting';
+import { rawRecords } from '@/lib/finance/system';
+import { isOldGstRate } from '@/lib/gst-rates';
+import { dateFromToday } from '@/lib/india';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = { title: 'Accounting & Payments' };
@@ -32,12 +36,33 @@ async function FinanceSettings() {
     margin: 0,
     errorCorrectionLevel: 'M',
   });
+  const missing = (await missingEntries(cu)).length;
+  const today = dateFromToday(cu.org.timezone);
+  const oldRates = (await rawRecords(cu.org.id, 'Product')).filter((p) => p.data.isActive !== false && isOldGstRate(p.data.gstRate, today));
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <div>
         <h1 className="text-2xl font-semibold">Accounting &amp; Payments</h1>
         <p className="text-sm text-muted">How invoices look and get paid, the payment QR code, lock dates, credit limits, GST basis, payment reminders and currency rates.</p>
       </div>
+      {(missing > 0 || oldRates.length > 0) && (
+        <section className="card space-y-2 border-l-4 border-l-amber-500 p-5 text-sm">
+          <h2 className="font-semibold">Needs attention</h2>
+          {missing > 0 && (
+            <p>
+              {missing === 500 ? '500 or more' : missing} issued document{missing === 1 ? ' is' : 's are'} not in the ledgers. “Run now” under daily jobs posts {missing === 1 ? 'it' : 'them'}; first check that your opening balances don’t
+              already include {missing === 1 ? 'it' : 'them'}.
+            </p>
+          )}
+          {oldRates.length > 0 && (
+            <p>
+              {oldRates.length} product{oldRates.length === 1 ? ' uses' : 's use'} a GST rate that has ended (12% or 28%), and new invoices copy it. Change the rate unless a notification still allows it:{' '}
+              {oldRates.slice(0, 10).map((p) => p.name).join(', ')}
+              {oldRates.length > 10 ? ` and ${oldRates.length - 10} more` : ''}.
+            </p>
+          )}
+        </section>
+      )}
       <FinanceSettingsForm
         initial={{
           template: fin.template,

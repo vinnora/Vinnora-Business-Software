@@ -7,6 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { after } from 'next/server';
+import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 
@@ -124,6 +125,11 @@ export interface DispatchInput {
 
 /** Dispatches what was entered for each line (all or part of what is left) from a warehouse. Kits go out as their components. */
 export async function dispatchOrder(cu: CU, orderId: string, input: DispatchInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
+  // One at a time, so the same line is never dispatched twice.
+  return withLock(`dispatch:${cu.org.id}:${orderId}`, () => dispatchNow(cu, orderId, input));
+}
+
+async function dispatchNow(cu: CU, orderId: string, input: DispatchInput): Promise<{ ok: true; moves: number } | { ok: false; error: string }> {
   const orgId = cu.org.id;
   const { getRecord, saveRecord } = await import('@/lib/data/records');
   const { record: order } = await getRecord(cu, 'SalesOrder', orderId);
@@ -161,7 +167,15 @@ export async function dispatchOrder(cu: CU, orderId: string, input: DispatchInpu
     }
   }
   const made: string[] = [];
-  for (const m of plan) made.push((await saveRecord(cu, 'StockMove', null, Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)), { skipDuplicateCheck: true })).id);
+  const { refuseShort, withStock } = await import('@/lib/inventory/stock');
+  // All of it is there, or nothing leaves.
+  const short = await withStock(orgId, plan.map((m) => m.product), async () => {
+    const missing = await refuseShort(cu, plan.map((m) => ({ product: m.product, warehouse: m.warehouse, qty: num(m.quantity) })));
+    if (missing) return missing;
+    for (const m of plan) made.push((await saveRecord(cu, 'StockMove', null, Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)), { skipDuplicateCheck: true })).id);
+    return null;
+  });
+  if (short) return { ok: false, error: short };
   if (num(input.packages) > 0) {
     const { packDispatch } = await import('@/lib/inventory/operations');
     await packDispatch(cu, orderId, made, Math.round(num(input.packages)), warehouse.id);

@@ -82,9 +82,9 @@ export function FinanceSettingsForm({
         <div className="min-w-0 flex-1 text-sm">
           <h2 className="font-semibold">India accounting setup</h2>
           <p className="text-muted">
-            Adds a chart of accounts, GST and IGST taxes (0–28%, price-inclusive, exempt, export, reverse charge, cess, TCS), fiscal positions for intra-state, inter-state, export and SEZ, sales /
-            purchase / bank / cash / miscellaneous journals, common currencies, three payment follow-up levels and analytic plans. With it, invoices, payments, bills and credit notes post to the
-            ledgers automatically. Safe to load again.
+            Adds a chart of accounts, GST and IGST taxes (0, 5, 18 and 40%, price-inclusive, exempt, export, reverse charge), fiscal positions for intra-state, inter-state, export and SEZ, sales /
+            purchase / bank / cash / miscellaneous journals, common currencies, three payment follow-up levels and analytic plans. Invoices, payments, bills and credit notes post to the
+            ledgers automatically, with or without this. Safe to load again.
           </p>
         </div>
         <button type="button" className="btn-secondary" disabled={pending} onClick={() => run(loadAccountingSetup)}>

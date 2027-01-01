@@ -79,6 +79,8 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
 
   const org = cu.org;
   const orgState = STATES.find((s) => s.code === org.stateCode);
+  // The tax is shown but not charged: the customer pays it to the government.
+  const rcm = v.reverseCharge === true && v.taxInTotal !== true;
   const intra = num(v.igst) === 0 && num(v.totalTax) > 0;
   const sLabel = org.stateCode && UTGST_STATES.includes(org.stateCode) ? 'UTGST' : 'SGST';
   const grand = num(v.grandTotal);
@@ -227,7 +229,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
                 <b>Place of supply:</b> {stateLabel(str(v.placeOfSupply))}
               </p>
             )}
-            {v.reverseCharge === true && <p className="mt-1 font-semibold">Tax payable on reverse charge: Yes</p>}
+            {v.reverseCharge === true && <p className="mt-1 font-semibold">Tax payable on reverse charge: Yes{rcm && ' (by the recipient)'}</p>}
           </div>
         </section>
         {str(v.subject) && (
@@ -279,7 +281,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
                   <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
                     {str(lv.gstRate)}%<span className="block text-gray-600">{formatINR(lv.taxAmount, { symbol: false })}</span>
                   </td>
-                  <td className="py-1.5 text-right tabular-nums">{formatINR(lv.lineTotal, { symbol: false })}</td>
+                  <td className="py-1.5 text-right tabular-nums">{formatINR(rcm ? lv.taxableValue : lv.lineTotal, { symbol: false })}</td>
                 </tr>
               );
             })}
@@ -309,6 +311,12 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
           </section>
         )}
 
+        {rcm && num(v.totalTax) > 0 && (
+          <p className="mt-2 break-inside-avoid">
+            GST of {formatINR(v.totalTax)} on this invoice is payable by the recipient under reverse charge and is not included in the total.
+          </p>
+        )}
+
         {/* Totals */}
         {/* Stacked on a phone; side by side from sm up and always on paper. */}
         <section className="mt-3 flex flex-col gap-3 break-inside-avoid sm:flex-row sm:items-start sm:gap-6 print:flex-row print:items-start print:gap-6">
@@ -319,7 +327,9 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
           <table className="w-full sm:w-72 sm:shrink-0 print:w-72 print:shrink-0">
             <tbody className="tabular-nums">
               <TotalRow label="Taxable value" value={v.subtotal} />
-              {intra ? (
+              {rcm ? (
+                <TotalRow label="GST charged (reverse charge)" value={0} />
+              ) : intra ? (
                 <>
                   <TotalRow label="CGST" value={v.cgst} />
                   <TotalRow label={sLabel} value={v.sgst} />

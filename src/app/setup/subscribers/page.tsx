@@ -2,11 +2,13 @@ import Link from 'next/link';
 import { Suspense } from 'react';
 import { Building2, Search } from 'lucide-react';
 import { StatusBadge } from '@/components/platform/status-badge';
-import { FoundingOfferSwitch } from '@/components/platform/subscriber-actions';
+import { CheckPaymentsButton, FoundingOfferSwitch, ResolvePayment } from '@/components/platform/subscriber-actions';
 import { foundingOfferState } from '@/lib/platform/offer';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { withinDays } from '@/lib/billing';
-import { formatDateIN, formatDateTimeIN } from '@/lib/india';
+import { paymentsToCheck } from '@/lib/billing/activate';
+import { documentsMissing, sellerProblems } from '@/lib/billing/invoices';
+import { formatDateIN, formatDateTimeIN, formatINR } from '@/lib/india';
 import { requirePlatformAdmin } from '@/lib/platform/access';
 import { listSubscribers } from '@/lib/platform/queries';
 import { isStatusKey, STATUS_INFO, STATUS_KEYS, type SubscriberStatus } from '@/lib/platform/status';
@@ -36,7 +38,8 @@ async function Subscribers({ searchParams }: Props) {
   const sp = await searchParams;
   const q = one(sp.q).trim().toLowerCase();
   const filter = isStatusKey(one(sp.status)) ? (one(sp.status) as SubscriberStatus) : null;
-  const [all, offer] = await Promise.all([listSubscribers(), foundingOfferState()]);
+  const [all, offer, toCheck, missing, seller] = await Promise.all([listSubscribers(), foundingOfferState(), paymentsToCheck(), documentsMissing(), sellerProblems()]);
+  const waiting = missing.payments.length + missing.refunds.length;
   const count = (s: SubscriberStatus) => all.filter((o) => o.status === s).length;
   const rows = all.filter((o) => (!filter || o.status === filter) && (!q || `${o.name} ${o.legalName ?? ''} ${o.gstin ?? ''} ${o.city ?? ''} ${o.id}`.toLowerCase().includes(q)));
   const tiles = [
@@ -68,6 +71,50 @@ async function Subscribers({ searchParams }: Props) {
       </div>
 
       <FoundingOfferSwitch open={offer.open} closedNote={offer.open ? null : `Closed by ${offer.by} on ${formatDateIN(offer.at)}.`} />
+
+      <section className={`card p-4 ${toCheck.length || seller.length ? 'border-amber-300 bg-amber-50' : ''}`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold">Payments and invoices</h2>
+            <p className="text-sm text-muted">
+              {toCheck.length ? `${toCheck.length} payment${toCheck.length === 1 ? ' needs' : 's need'} a look.` : 'Every payment is matched to a plan.'}
+              {waiting ? ` ${waiting} invoice${waiting === 1 ? ' or credit note is' : 's or credit notes are'} still to be issued.` : ''}
+            </p>
+          </div>
+          <CheckPaymentsButton />
+        </div>
+        {seller.length > 0 && (
+          <p className="mt-3 text-sm text-amber-900">
+            Vinnora can&apos;t issue GST invoices yet. Missing: {seller.join(', ')}. Fill in{' '}
+            <Link href="/profile/company" className="underline">
+              Company Details
+            </Link>
+            ; invoices waiting are then issued by the hourly check.
+          </p>
+        )}
+        {toCheck.length > 0 && (
+          <ul className="mt-3 divide-y divide-amber-200 text-sm">
+            {toCheck.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium">{formatINR(p.amountPaise / 100)}</span>
+                  {p.orgId && (
+                    <>
+                      {' · '}
+                      <Link href={`/setup/subscribers/${p.orgId}`} className="text-el hover:underline">
+                        {p.org ?? 'Deleted workspace'}
+                      </Link>
+                    </>
+                  )}
+                  <span className="text-muted"> · {formatDateTimeIN(p.createdAt)}</span> <code className="select-all font-mono text-xs text-muted">{p.paymentId}</code>
+                  <span className="block text-amber-900">{p.problem}</span>
+                </div>
+                <ResolvePayment id={p.id} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
         {tiles.map((t) => (

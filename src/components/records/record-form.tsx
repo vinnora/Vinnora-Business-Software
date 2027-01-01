@@ -7,6 +7,7 @@ import { focusField, MessageBar, Toasts, type MessageItem, type ToastItem } from
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
 import { STATES } from '@/lib/india';
 import { COPY_RULES } from '@/lib/metadata/field-rules';
+import { formFields, keepChanges, openedFields } from '@/lib/data/form-diff';
 import type { SaveMessage } from '@/lib/data/records';
 
 export interface FormField {
@@ -37,6 +38,9 @@ export interface FormSection {
   columns: 1 | 2;
   fields: FormField[][];
 }
+
+/** Record forms on screen now (the record page can show one over another). */
+let formsOpen = 0;
 
 export function RecordForm({
   app,
@@ -108,9 +112,63 @@ export function RecordForm({
     }
   }, [state]);
 
+  // The values the form opened with: only changed fields are sent, so a change someone else saved in
+  // the meantime to another field stays. After a clash, the other person's value becomes the base, so
+  // saving again is a deliberate choice.
+  const formRef = useRef<HTMLFormElement>(null);
+  const opened = useRef<Record<string, string[]> | null>(null);
+  useEffect(() => {
+    if (formRef.current) opened.current = openedFields(formRef.current);
+  }, []);
+  useEffect(() => {
+    if (state?.theirs && opened.current) Object.assign(opened.current, state.theirs);
+  }, [state]);
+
+  // Tells the phone tab bar and the mascot to make room for the Save bar. Not a CSS :has() rule: Next keeps
+  // earlier pages in the document, hidden, and only effects are undone when this form is one of them.
+  useEffect(() => {
+    const root = document.documentElement;
+    formsOpen++;
+    root.toggleAttribute('data-form-open', true);
+    return () => {
+      formsOpen--;
+      root.toggleAttribute('data-form-open', formsOpen > 0);
+    };
+  }, []);
+
+  // Ask before typed values are lost: closing the tab, or following a link.
+  useEffect(() => {
+    if (pending) return;
+    const unsaved = () => {
+      if (!formRef.current || !opened.current) return false;
+      const base = opened.current;
+      const now = formFields(new FormData(formRef.current));
+      return Object.keys(now).some((k) => JSON.stringify(now[k]) !== JSON.stringify(base[k]));
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (unsaved()) e.preventDefault();
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!a || a.target === '_blank' || a.hasAttribute('download') || a.getAttribute('href')?.startsWith('#') || a.hasAttribute('data-discard')) return;
+      if (unsaved() && !window.confirm('Leave without saving? What you typed will be lost.')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    // Capture: before the link's own click handler starts the navigation.
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [pending]);
+
   const actions = (
     <>
-      <Link href={cancelHref} scroll={!inline} className="btn-secondary">
+      <Link href={cancelHref} scroll={!inline} data-discard className="btn-secondary">
         Cancel
       </Link>
       {!id && (
@@ -126,11 +184,13 @@ export function RecordForm({
 
   return (
     <form
+      ref={formRef}
       // Submit through onSubmit rather than `action`, so React doesn't reset the form after a failed
       // save (a reset would clear dropdowns the user had already chosen).
       onSubmit={(e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+        if (id && opened.current) keepChanges(fd, opened.current);
         startTransition(() => action(fd));
       }}
       onChange={syncCopies}

@@ -107,7 +107,7 @@ export async function runFinanceJobsNow(): Promise<FinanceResult> {
   return guard(async () => {
     const cu = await requireFinanceAdmin();
     const actor = (await adminContext(cu.org.id)) ?? cu;
-    const r = await runDaily(actor, isoDay(), await siteOrigin());
+    const r = await runDaily(actor, isoDay(), await siteOrigin(), true);
     const parts = [
       `${r.overdue} invoice${r.overdue === 1 ? '' : 's'} marked overdue`,
       `${r.reminders} reminder${r.reminders === 1 ? '' : 's'} sent`,
@@ -115,6 +115,7 @@ export async function runFinanceJobsNow(): Promise<FinanceResult> {
       `${r.depreciation} depreciation line${r.depreciation === 1 ? '' : 's'} posted`,
       `${r.deferrals} deferral${r.deferrals === 1 ? '' : 's'} recognised`,
       `${r.reversals} reversal${r.reversals === 1 ? '' : 's'}`,
+      `${r.posted} missing journal entr${r.posted === 1 ? 'y' : 'ies'} posted`,
     ];
     if (r.errors.length) return { ok: false, error: `${parts.join(', ')}. Problems: ${r.errors.join('; ')}` };
     return { ok: true, message: `${parts.join(', ')}.` };

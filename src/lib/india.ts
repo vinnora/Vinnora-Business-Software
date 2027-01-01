@@ -50,14 +50,15 @@ export function stateCodeOf(nameOrCode: string | null | undefined): string | nul
   return s?.code ?? null;
 }
 
-/** GST slab rates. */
-export const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28];
-
 /** ₹ in Indian grouping: 12,34,56,789.00 */
+/** Today (or the day of `d`) in India, as YYYY-MM-DD. */
+export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+
 export function formatINR(value: unknown, opts: { decimals?: number; symbol?: boolean } = {}): string {
   const n = Number(value);
   if (value === null || value === undefined || value === '' || Number.isNaN(n)) return '';
-  const s = n.toLocaleString('en-IN', { minimumFractionDigits: opts.decimals ?? 2, maximumFractionDigits: opts.decimals ?? 2 });
+  // Costs kept to more than two decimals show them only where there are any (₹0.004, but ₹120.00).
+  const s = n.toLocaleString('en-IN', { minimumFractionDigits: Math.min(2, opts.decimals ?? 2), maximumFractionDigits: opts.decimals ?? 2 });
   return opts.symbol === false ? s : `₹${s}`;
 }
 

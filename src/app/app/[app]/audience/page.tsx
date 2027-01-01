@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { Star } from 'lucide-react';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
-import { isId, rawRecord, rawRecords, str } from '@/lib/finance/system';
+import { isId, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
 import { describeObject } from '@/lib/metadata/describe';
 import { AUDIENCE_OBJECTS } from '@/lib/metadata/marketing-objects';
 import { filterFields, parseConditions } from '@/lib/marketing/audience';
@@ -48,7 +48,7 @@ async function Audience({ params, searchParams }: PageProps<'/app/[app]/audience
       <Head title="Audience" text="Who campaigns go to: mailing lists, saved filters on any people (contacts, enquiries, customers, employees, applicants, course attendees…), and those who opted out." />
       <Tabs base={base} views={VIEWS} current={view} label="Audience views" />
       {view === 'lists' && <Lists orgId={cu.org.id} appHref={appHref} base={base} listId={one(sp.list)} edit={edit} />}
-      {view === 'filters' && <Filters orgId={cu.org.id} base={base} filterId={one(sp.filter)} edit={edit} readable={(api) => objectAccess(cu, api).read} />}
+      {view === 'filters' && <Filters cu={cu} orgId={cu.org.id} base={base} filterId={one(sp.filter)} edit={edit} readable={(api) => objectAccess(cu, api).read} />}
       {view === 'optouts' && <OptOuts orgId={cu.org.id} edit={edit && objectAccess(cu, 'MarketingOptOut').edit} />}
     </div>
   );
@@ -159,14 +159,14 @@ async function Lists({ orgId, appHref, base, listId, edit }: { orgId: string; ap
   );
 }
 
-async function Filters({ orgId, base, filterId, edit, readable }: { orgId: string; base: string; filterId: string; edit: boolean; readable: (api: string) => boolean }) {
+async function Filters({ cu, orgId, base, filterId, edit, readable }: { cu: CU; orgId: string; base: string; filterId: string; edit: boolean; readable: (api: string) => boolean }) {
   const filters = (await rawRecords(orgId, 'MarketingFilter', undefined, 500)).sort((a, b) => Number(b.data.isFavorite === true) - Number(a.data.isFavorite === true) || a.name.localeCompare(b.name));
   const current = filterId === 'new' ? null : isId(filterId) ? await rawRecord(orgId, 'MarketingFilter', filterId) : null;
   const objects = [];
   for (const api of AUDIENCE_OBJECTS) {
     if (!readable(api)) continue;
     const def = await describeObject(orgId, api);
-    if (def) objects.push({ api, label: def.pluralLabel, fields: await filterFields(orgId, api) });
+    if (def) objects.push({ api, label: def.pluralLabel, fields: await filterFields(cu, api) });
   }
   const lists = await rawRecords(orgId, 'MailingList', undefined, 500);
   const showEditor = edit && (filterId === 'new' || current);

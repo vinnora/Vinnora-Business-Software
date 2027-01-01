@@ -76,6 +76,7 @@ const FINANCE_RULES = new Set([
   'BankConnection',
   'Subscription',
   'InvoiceLine',
+  'JournalLine',
   'ExpenseClaim',
   'Deposit',
 ]);

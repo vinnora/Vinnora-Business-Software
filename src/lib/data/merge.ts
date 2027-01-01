@@ -50,6 +50,14 @@ export async function mergeRecords(cu: CU, apiName: string, masterId: string, id
     else input[f.apiName] = v ?? '';
   }
 
+  // What is in the books is cancelled, never merged away.
+  const { deleteRefusal } = await import('@/lib/finance/issued');
+  for (const o of others) {
+    const row = raw.get(o.record.id)!;
+    const no = await deleteRefusal(cu, apiName, { id: o.record.id, name: String(row.name ?? ''), ownerId: null, data: row });
+    if (no) throw new RecordError(no);
+  }
+
   const db = await getDb();
   if (Object.keys(input).length) await saveRecord(cu, apiName, masterId, input, { skipDuplicateCheck: true });
   if (Object.keys(encrypted).length) {

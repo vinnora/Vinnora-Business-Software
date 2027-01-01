@@ -390,6 +390,7 @@ export async function saveSalesSettings(input: SalesSettingsInput): Promise<Sett
 
 export interface InventorySettingsInput {
   perpetual: boolean;
+  belowZero: 'block' | 'warn' | 'allow';
   autoReplenish: boolean;
   expiryAlertDays: number;
 }
@@ -410,6 +411,7 @@ export async function saveInventorySettings(input: InventorySettingsInput): Prom
           perpetual,
           // Switching on posts movements from today; earlier ones are already in the books as purchases.
           perpetualFrom: perpetual ? (was.perpetual ? was.perpetualFrom || today : today) : was.perpetualFrom,
+          belowZero: input.belowZero === 'warn' || input.belowZero === 'allow' ? input.belowZero : 'block',
           autoReplenish: Boolean(input.autoReplenish),
           expiryAlertDays: days > 0 && days <= 365 ? days : undefined,
         },

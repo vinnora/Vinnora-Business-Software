@@ -9,6 +9,8 @@ import { planUsage } from '@/lib/plan-limits';
 import { ElementIcon } from '@/components/icons';
 import { APP_CATALOG, APP_KEYS, isAppKey } from '@/lib/app-catalog';
 import Link from 'next/link';
+import { invoicesOf } from '@/lib/billing/invoices';
+import { formatINR } from '@/lib/india';
 import { billingState, checkoutHref, formatDay, offerOf, selectionOf } from '@/lib/billing';
 import { APP_KEYS as ALL_APPS } from '@/lib/app-catalog';
 import { appsLabel, normaliseApps, OFFERS, PRICES, priceLabel, quote, rupees, subscribedApps, UPGRADE_URL, YEARLY_BILLED_MONTHS } from '@/lib/pricing';
@@ -93,6 +95,7 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
   // ?add=finance: someone opened an app the workspace doesn't have.
   const wanted = sp.add;
   const add = isAppKey(wanted) && !apps.includes(wanted) ? wanted : null;
+  const invoices = isAdmin ? await invoicesOf(cu.org.id) : [];
   const paidNow = plan.key === 'starter' ? 0 : q.perMonth;
 
   return (
@@ -262,6 +265,43 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
                     <td className="px-4 py-2">{formatDay(new Date(p.periodEnd))}</td>
                     <td className="px-4 py-2 text-right">{rupees(p.amount)}</td>
                     <td className="px-4 py-2 font-mono text-xs text-muted">{p.paymentId}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      {invoices.length ? (
+        <section>
+          <h2 className="text-lg font-semibold">Invoices</h2>
+          <p className="text-sm text-muted">
+            GST invoices from Vinnora, made out to your <Link href="/profile/company" className="underline">company details</Link> as they were on the day.
+          </p>
+          <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-white">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-left text-xs text-muted">
+                <tr>
+                  <th className="px-4 py-2 font-medium">Number</th>
+                  <th className="px-4 py-2 font-medium">Date</th>
+                  <th className="px-4 py-2 font-medium">Type</th>
+                  <th className="px-4 py-2 text-right font-medium">GST</th>
+                  <th className="px-4 py-2 text-right font-medium">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoices.map((i) => (
+                  <tr key={i.id} className="border-t border-line">
+                    <td className="px-4 py-2">
+                      <Link href={`/print/plan-invoice/${i.id}`} className="font-medium underline">
+                        {i.number}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-2">{formatDay(new Date(`${i.issuedOn}T12:00:00+05:30`))}</td>
+                    <td className="px-4 py-2">{i.kind === 'invoice' ? 'Tax invoice' : 'Credit note (refund)'}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{formatINR((i.cgst + i.sgst + i.igst) / 100)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{formatINR(i.total / 100)}</td>
                   </tr>
                 ))}
               </tbody>

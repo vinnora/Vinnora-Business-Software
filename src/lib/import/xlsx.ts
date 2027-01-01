@@ -1,6 +1,6 @@
 /** Read the first worksheet of an .xlsx file, and write a one-sheet .xlsx. Server-only. */
 import { isoToSerial, serialToIso } from './serial';
-import { readZip, writeZip, ZipError } from './zip';
+import { openZip, writeZip, ZipError } from './zip';
 
 export { isoToSerial, serialToIso };
 
@@ -60,19 +60,70 @@ function isDateFormat(code: string): boolean {
 function dateStyles(stylesXml: string | undefined): boolean[] {
   if (!stylesXml) return [];
   const custom = new Map<number, string>();
-  for (const m of stylesXml.matchAll(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g)) custom.set(Number(m[1]), xmlUnescape(m[2]));
-  const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(stylesXml)?.[1] || '';
-  return [...xfs.matchAll(/<xf\b([^>]*)\/?>/g)].map((m) => {
-    const id = Number(/numFmtId="(\d+)"/.exec(m[1])?.[1] ?? 0);
+  for (const m of elements(stylesXml, 'numFmt')) {
+    const id = /\bnumFmtId="(\d+)"/.exec(m.attrs)?.[1];
+    const code = /\bformatCode="([^"]*)"/.exec(m.attrs)?.[1];
+    if (id && code !== undefined) custom.set(Number(id), xmlUnescape(code));
+  }
+  return [...elements(firstBody(stylesXml, 'cellXfs') ?? '', 'xf')].map((m) => {
+    const id = Number(/\bnumFmtId="(\d+)"/.exec(m.attrs)?.[1] ?? 0);
     return BUILTIN_DATE_FORMATS.has(id) || (custom.has(id) && isDateFormat(custom.get(id)!));
   });
 }
 
+/** Far more than an import takes (MAX_IMPORT_ROWS): beyond this the file is a mistake or an attack. */
+const MAX_ROWS = 100_000;
+const MAX_COLS = 1_000;
+const MAX_CELLS = 2_000_000;
+
+/**
+ * Every <tag …>…</tag> (or <tag …/>) in order. Scans forward once, so a damaged or hostile file with
+ * thousands of unclosed tags can't make it slow the way a regular expression would.
+ */
+function* elements(xml: string, tag: string): Generator<{ attrs: string; body: string }> {
+  const openTag = `<${tag}`;
+  const close = `</${tag}>`;
+  let i = 0;
+  while ((i = xml.indexOf(openTag, i)) >= 0) {
+    const after = xml.charCodeAt(i + openTag.length);
+    // <r> is not <rPr>: the name must end here (space, tab, newline, "/" or ">").
+    if (!(after === 62 || after === 47 || after === 32 || after === 9 || after === 10 || after === 13)) {
+      i += openTag.length;
+      continue;
+    }
+    const gt = xml.indexOf('>', i);
+    if (gt < 0) return;
+    if (xml[gt - 1] === '/') {
+      yield { attrs: xml.slice(i + openTag.length, gt - 1), body: '' };
+      i = gt + 1;
+      continue;
+    }
+    const end = xml.indexOf(close, gt);
+    if (end < 0) return;
+    yield { attrs: xml.slice(i + openTag.length, gt), body: xml.slice(gt + 1, end) };
+    i = end + close.length;
+  }
+}
+
+/** The body of the first <tag>, or undefined. */
+const firstBody = (xml: string, tag: string): string | undefined => elements(xml, tag).next().value?.body;
+
 /** Text of an <si> or <is> element: plain <t> or rich-text runs (phonetic runs skipped). */
 function richText(xml: string): string {
-  const noPhonetic = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+  // Phonetic runs go first: what is left is the text people see.
+  let plain = xml;
+  if (xml.includes('<rPh')) {
+    plain = '';
+    let from = 0;
+    for (let i = xml.indexOf('<rPh'); i >= 0; i = xml.indexOf('<rPh', from)) {
+      plain += xml.slice(from, i);
+      const end = xml.indexOf('</rPh>', i);
+      from = end < 0 ? xml.length : end + 6;
+    }
+    plain += xml.slice(from);
+  }
   let out = '';
-  for (const m of noPhonetic.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>|<t\b[^>]*\/>/g)) out += m[1] ? xmlUnescape(m[1]) : '';
+  for (const t of elements(plain, 't')) out += xmlUnescape(t.body);
   return out;
 }
 
@@ -90,51 +141,58 @@ function resolvePart(target: string): string {
 
 /** Cells of the first worksheet as text. Dates come back as YYYY-MM-DD (or with THH:MM). */
 export function readXlsx(buf: Buffer): string[][] {
-  let files: Map<string, Buffer>;
+  let files: (name: string) => Buffer | undefined;
   try {
-    files = readZip(buf);
+    files = openZip(buf);
   } catch (e) {
     if (e instanceof ZipError) throw e;
     throw new ZipError('This is not a valid .xlsx file');
   }
-  const text = (name: string) => files.get(name)?.toString('utf8');
+  const text = (name: string) => files(name)?.toString('utf8');
 
   const workbook = text('xl/workbook.xml');
   if (!workbook) throw new ZipError('This file has no worksheets. Save it as .xlsx or .csv and try again.');
-  const firstSheet = /<sheet\b[^>]*r:id="([^"]+)"/.exec(workbook)?.[1] || /<sheet\b[^>]*\bid="([^"]+)"/.exec(workbook)?.[1];
+  const sheetAttrs = elements(workbook, 'sheet').next().value?.attrs ?? '';
+  const firstSheet = /\br:id="([^"]+)"/.exec(sheetAttrs)?.[1] || /\bid="([^"]+)"/.exec(sheetAttrs)?.[1];
   const rels = text('xl/_rels/workbook.xml.rels') || '';
   let sheetPath = 'xl/worksheets/sheet1.xml';
   if (firstSheet) {
-    for (const m of rels.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
-      const id = /\bId="([^"]+)"/.exec(m[1])?.[1];
-      const target = /\bTarget="([^"]+)"/.exec(m[1])?.[1];
+    for (const m of elements(rels, 'Relationship')) {
+      const id = /\bId="([^"]+)"/.exec(m.attrs)?.[1];
+      const target = /\bTarget="([^"]+)"/.exec(m.attrs)?.[1];
       if (id === firstSheet && target) sheetPath = resolvePart(target);
     }
   }
   const sheet = text(sheetPath);
   if (!sheet) throw new ZipError('Could not read the first worksheet');
 
-  const shared = [...(text('xl/sharedStrings.xml') || '').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>|<si\b[^>]*\/>/g)].map((m) => (m[1] ? richText(m[1]) : ''));
+  const shared: string[] = [];
+  for (const m of elements(text('xl/sharedStrings.xml') || '', 'si')) {
+    if (shared.length >= MAX_CELLS) throw new ZipError('This spreadsheet has too many cells. Split it into smaller files.');
+    shared.push(richText(m.body));
+  }
   const isDate = dateStyles(text('xl/styles.xml'));
 
   const rows: string[][] = [];
-  for (const rm of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b([^>]*)\/>/g)) {
-    const attrs = rm[1] ?? rm[3] ?? '';
-    const rIdx = Number(/\br="(\d+)"/.exec(attrs)?.[1] ?? rows.length + 1) - 1;
+  let cells = 0;
+  for (const rm of elements(sheet, 'row')) {
+    const rIdx = Number(/\br="(\d+)"/.exec(rm.attrs)?.[1] ?? rows.length + 1) - 1;
+    if (rIdx < 0 || rIdx >= MAX_ROWS) throw new ZipError(`This spreadsheet has more than ${MAX_ROWS.toLocaleString('en-IN')} rows. Delete empty rows at the end, or split it into smaller files.`);
     const row: string[] = [];
     let next = 0;
-    for (const cm of (rm[2] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const a = cm[1];
-      const body = cm[2] || '';
+    for (const cm of elements(rm.body, 'c')) {
+      const a = cm.attrs;
+      const body = cm.body;
       const ref = /\br="([A-Z]+)\d+"/.exec(a)?.[1];
       const ci = ref ? colIndex(ref) : next;
+      if (!(ci < MAX_COLS)) throw new ZipError(`This spreadsheet has more than ${MAX_COLS.toLocaleString('en-IN')} columns`);
       next = ci + 1;
       const t = /\bt="([^"]+)"/.exec(a)?.[1];
       const s = Number(/\bs="(\d+)"/.exec(a)?.[1] ?? 0);
-      const v = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1];
+      const v = firstBody(body, 'v');
       let out = '';
       if (t === 's') out = v !== undefined ? (shared[Number(v)] ?? '') : '';
-      else if (t === 'inlineStr') out = richText(/<is\b[^>]*>([\s\S]*?)<\/is>/.exec(body)?.[1] || '');
+      else if (t === 'inlineStr') out = richText(firstBody(body, 'is') ?? '');
       else if (t === 'str') out = v !== undefined ? xmlUnescape(v) : '';
       else if (t === 'b') out = v === '1' ? 'TRUE' : 'FALSE';
       else if (t === 'e') out = '';
@@ -145,6 +203,8 @@ export function readXlsx(buf: Buffer): string[][] {
       }
       row[ci] = out;
     }
+    cells += row.length;
+    if (cells > MAX_CELLS) throw new ZipError('This spreadsheet has too many cells. Split it into smaller files.');
     for (let i = 0; i < row.length; i++) if (row[i] === undefined) row[i] = '';
     while (rows.length < rIdx) rows.push([]);
     rows[rIdx] = row;

@@ -620,7 +620,7 @@ async function Inventory({ params, searchParams }: PageProps<'/app/[app]/invento
                         {out ? '−' : '+'}
                         {q3(num(m.data.quantity))}
                       </td>
-                      <td className={TDR}>{formatINR(num(m.data.valuationCost) || num(m.data.unitCost))}</td>
+                      <td className={TDR}>{formatINR(num(m.data.valuationCost) || num(m.data.unitCost), { decimals: 6 })}</td>
                       <td className={TD}>{str(m.data.reference)}</td>
                     </tr>
                   );
@@ -668,7 +668,7 @@ async function Inventory({ params, searchParams }: PageProps<'/app/[app]/invento
                     <td className={TDR}>
                       {r.qty} {str(r.product.data.unit)}
                     </td>
-                    <td className={TDR}>{formatINR(r.unitCost)}</td>
+                    <td className={TDR}>{formatINR(r.unitCost, { decimals: 6 })}</td>
                     <td className={TDR}>{formatINR(r.value)}</td>
                   </tr>
                 ))}

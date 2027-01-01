@@ -6,7 +6,8 @@ import { NotesForm, PlanForm, SuspendCard } from '@/components/platform/subscrib
 import { StatusBadge } from '@/components/platform/status-badge';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { GRACE_DAYS, offerOf, selectionOf } from '@/lib/billing';
-import { formatDateIN, formatDateTimeIN } from '@/lib/india';
+import { invoicesOf } from '@/lib/billing/invoices';
+import { formatDateIN, formatDateTimeIN, formatINR } from '@/lib/india';
 import { industryOf } from '@/lib/industries';
 import { requirePlatformAdmin, vinnoraOrgId } from '@/lib/platform/access';
 import { getSubscriber } from '@/lib/platform/queries';
@@ -52,6 +53,7 @@ async function Subscriber({ params }: Props) {
   const term = TERMS.find((t) => t.months === sub?.months)?.label ?? (sub ? `${sub.months} months` : '—');
   const paidUntil = sub?.paidUntil ? new Date(sub.paidUntil) : null;
   const payments = [...(sub?.payments ?? [])].reverse();
+  const invoices = await invoicesOf(org.id);
   const log = [...(org.platform?.log ?? [])].reverse();
   const lastLogin = s.people.reduce<Date | null>((m, p) => (p.lastLoginAt && (!m || p.lastLoginAt > m) ? p.lastLoginAt : m), null);
   const overUsers = plan.limits.users !== null && usage.activeUsers > plan.limits.users;
@@ -199,6 +201,25 @@ async function Subscriber({ params }: Props) {
           <p className="px-5 pb-5 pt-2 text-sm text-muted">No online payments yet.</p>
         )}
       </section>
+
+      {invoices.length > 0 && (
+        <section className="card p-5">
+          <h2 className="font-semibold">Invoices and credit notes</h2>
+          <ul className="mt-2 divide-y divide-line text-sm">
+            {invoices.map((i) => (
+              <li key={i.id} className="flex flex-wrap gap-3 py-2">
+                <Link href={`/print/plan-invoice/${i.id}`} className="font-medium text-el hover:underline">
+                  {i.number}
+                </Link>
+                <span className="text-muted">{formatDateIN(i.issuedOn)}</span>
+                <span className="flex-1">{i.kind === 'invoice' ? 'Tax invoice' : 'Credit note'}</span>
+                <span className="tabular-nums">{formatINR(i.total / 100)}</span>
+                <span className="text-muted">{i.emailedAt ? 'Emailed' : 'Not emailed yet'}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <NotesForm key={org.platform?.notes ?? ''} orgId={org.id} initial={org.platform?.notes ?? ''} />
 

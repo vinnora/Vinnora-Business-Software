@@ -1,10 +1,10 @@
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { and, desc, eq } from 'drizzle-orm';
 import { ApiKeysPanel, WebhooksPanel } from '@/components/setup/integrations';
 import { ServerServices } from '@/components/setup/server-services';
 import { hasSystemPermission, requireDeveloperSetup } from '@/lib/auth/current';
+import { siteOrigin } from '@/lib/crm/share-link';
 import { getDb } from '@/lib/db';
 import { apiKeys, users, webhooks } from '@/lib/db/schema';
 import { listObjects } from '@/lib/metadata/queries';
@@ -34,9 +34,7 @@ async function Integrations() {
     db.select().from(webhooks).where(eq(webhooks.orgId, cu.org.id)).orderBy(desc(webhooks.createdAt)),
     listObjects(cu.org.id),
   ]);
-  const h = await headers();
-  const host = h.get('x-forwarded-host') || h.get('host') || 'localhost:3000';
-  const base = `${h.get('x-forwarded-proto') || (host.startsWith('localhost') ? 'http' : 'https')}://${host}/api/v1`;
+  const base = `${await siteOrigin()}/api/v1`;
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">

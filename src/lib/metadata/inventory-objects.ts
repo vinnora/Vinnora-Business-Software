@@ -505,6 +505,7 @@ export const INVENTORY_FIELD_ADDITIONS: Record<string, StdField[]> = {
     link('toWarehouse', 'To Warehouse', 'Warehouse', { relationshipLabel: 'Incoming Transfers', helpText: 'For a Transfer Out: the warehouse it goes to. A matching Transfer In is made when it is Done.' }),
     link('toLocation', 'To Location', 'StorageLocation', { relationshipLabel: 'Incoming Transfers' }),
     link('pairedMove', 'Paired Movement', 'StockMove', { locked: true, relationshipLabel: 'Paired Movements' }),
+    text('moveGroup', 'Movement Group', { locked: true, helpText: 'The same on every part of a movement taken from several lots or places. Cancelling one cancels them all.' }),
     link('splitFrom', 'Split From', 'StockMove', { locked: true, relationshipLabel: 'Split Into', helpText: 'Part of that movement, moved into another package. Its valuation entry covers both.' }),
     pick('scrapReason', 'Scrap Reason', vals(...SCRAP_REASONS)),
     link('returnOrder', 'Return', 'ReturnOrder', { relationshipLabel: 'Stock Movements' }),
@@ -541,6 +542,20 @@ export const INVENTORY_FIELD_ADDITIONS: Record<string, StdField[]> = {
   ],
   WorkOrder: [text('origin', 'Raised By', { locked: true })],
 };
+
+/** Costs per unit kept to six decimals (a screw can cost ₹0.004). Workspaces still on two decimals get them. */
+export const UNIT_COST_DECIMALS = 6;
+export const UNIT_COST_FIELDS: [object: string, field: string][] = [
+  ['StockMove', 'unitCost'],
+  ['StockMove', 'landedUnitCost'],
+  ['StockMove', 'valuationCost'],
+  ['Product', 'costPrice'],
+  ['Product', 'averageCost'],
+  ['PurchaseOrderLine', 'unitPrice'],
+  ['VendorPrice', 'price'],
+  ['BomLine', 'unitCost'],
+  ['WorkOrderComponent', 'unitCost'],
+];
 
 /** StockMove.signedValue: the value in (+) or out (−); added with the signed-quantity update. */
 export const SIGNED_VALUE: StdField = formula('signedValue', 'Value Change', 'IF(signedQty < 0, -value, value)', 'currency', { locked: true });

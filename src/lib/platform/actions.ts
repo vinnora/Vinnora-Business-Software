@@ -11,8 +11,10 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { APP_KEYS, isAppKey, type AppKey } from '@/lib/app-catalog';
 import { audit, type AuditEntry } from '@/lib/audit/log';
+import { razorpayConfigured } from '@/lib/billing/razorpay';
+import { reconcile } from '@/lib/billing/settle';
 import { getDb } from '@/lib/db';
-import { orgs, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
+import { billingPayments, orgs, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
 import { formatDateIN } from '@/lib/india';
 import { appsLabel, isPlanKey, planOf, quote, subscribedApps, TERM_MONTHS, TERMS } from '@/lib/pricing';
 import { platformAdmin, vinnoraOrgId } from './access';
@@ -154,6 +156,43 @@ export async function saveSubscriberNotes(orgId: string, notes: string): Promise
     void _old;
     return { set: { platform: { ...rest, ...(text ? { notes: text } : {}), log: logged(org.platform, cu, 'notes', text ? 'Notes updated' : 'Notes cleared') } }, message: 'Notes saved.' };
   });
+}
+
+/** A payment listed for a look has been dealt with: matched by hand, refunded, or not ours. */
+export async function resolvePayment(id: string, note: string): Promise<Result> {
+  const text = String(note ?? '').trim().slice(0, 300);
+  try {
+    const cu = await platformAdmin();
+    if (text.length < 3) throw new ConsoleError('Say what was done, so the next person knows.');
+    const db = await getDb();
+    const done = await db
+      .update(billingPayments)
+      .set({ resolvedAt: new Date(), resolution: `${text} (${cu.user.name})` })
+      .where(and(eq(billingPayments.id, id), isNull(billingPayments.resolvedAt)))
+      .returning({ id: billingPayments.id });
+    if (!done.length) throw new ConsoleError('This payment is already dealt with.');
+    revalidatePath('/setup/subscribers', 'layout');
+    return { ok: true, message: 'Taken off the list.' };
+  } catch (e) {
+    if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
+    console.error('Subscriber console', e);
+    return { ok: false, error: 'Something went wrong. Nothing was changed.' };
+  }
+}
+
+/** Compares payments with Razorpay now, and issues the invoices still missing. */
+export async function checkPayments(): Promise<Result> {
+  try {
+    await platformAdmin();
+    const r = await reconcile(30);
+    revalidatePath('/setup/subscribers', 'layout');
+    const made = [r.activated && `${r.activated} plan${r.activated === 1 ? '' : 's'} switched on`, r.invoices && `${r.invoices} invoice${r.invoices === 1 ? '' : 's'} issued`, r.creditNotes && `${r.creditNotes} credit note${r.creditNotes === 1 ? '' : 's'} issued`, r.unmatched && `${r.unmatched} payment${r.unmatched === 1 ? '' : 's'} to look at`].filter(Boolean);
+    return { ok: true, message: !razorpayConfigured() ? 'Razorpay is not set up on this server, so only missing invoices were checked.' : made.length ? `${made.join(', ')}.` : 'Everything matches.' };
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Only administrators')) return { ok: false, error: e.message };
+    console.error('Subscriber console', e);
+    return { ok: false, error: 'Could not reach Razorpay. Try again in a minute.' };
+  }
 }
 
 /**

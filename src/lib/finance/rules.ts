@@ -216,6 +216,13 @@ async function expenseDefaults(cu: CU, next: Record<string, unknown>, before: Re
 
 /* ------------------------------------------------------------------ */
 
+/** No GST was charged on a reverse-charge document, so none can be given back on a note against it. */
+async function noteTax(cu: CU, next: Record<string, unknown>, errors: Record<string, string>) {
+  if (!(num(next.gstAmount) > 0) || next.status === 'Cancelled') return;
+  const doc = next.noteType === 'Vendor Debit Note' ? await rawRecord(cu.org.id, 'VendorBill', next.vendorBill) : await rawRecord(cu.org.id, 'Invoice', next.invoice);
+  if (doc?.data.reverseCharge === true && doc.data.taxInTotal !== true) errors.gstAmount ||= `${doc.name} is under reverse charge, so its total has no GST. Leave GST empty here; correct the tax you pay yourself with a journal entry.`;
+}
+
 export async function documentRules(cu: CU, obj: ObjectDef, id: string | null, next: Record<string, unknown>, isNew: boolean, errors: Record<string, string>, before: Record<string, unknown> | null) {
   switch (obj.apiName) {
     case 'Invoice':
@@ -228,7 +235,11 @@ export async function documentRules(cu: CU, obj: ObjectDef, id: string | null, n
       return await lineTaxMapping(cu, next);
     case 'VendorBill':
       await paymentTermDefaults(cu, obj, next, before);
+      if (next.reverseCharge === true && PAYABLE.includes(str(next.status)) && !PAYABLE.includes(str(before?.status)) && !(num(next.gstAmount) > 0))
+        errors.gstAmount ||= 'Enter the GST you must pay under reverse charge. It is not added to what the vendor is owed.';
       return await vendorBillMatch(cu, id, next, before, errors);
+    case 'CreditNote':
+      return await noteTax(cu, next, errors);
     case 'ExpenseClaim':
       return await claimDefaults(cu, next, before, errors);
     case 'Expense':

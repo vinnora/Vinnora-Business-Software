@@ -8,6 +8,7 @@
 import { isId, num, rawRecord, str } from '@/lib/finance/system';
 import { hrSave, openHrToken } from './common';
 import { adminForRecord, orgForToken } from './public';
+import { claimPublicLink, openPublicLink, releasePublicLink } from '@/lib/public-links';
 
 type Result = { ok: true; message: string; state?: 'in' | 'out' } | { ok: false; error: string };
 const MAX_RESUME = 5 * 1024 * 1024;
@@ -119,10 +120,11 @@ export async function signDocument(token: string, input: { name: string; signatu
 const WELCOME_FIELDS = ['mobile', 'personalEmail', 'dateOfBirth', 'gender', 'bloodGroup', 'pan', 'aadhaar', 'uan', 'bankAccount', 'ifsc', 'emergencyContact', 'emergencyPhone', 'addressStreet', 'addressCity', 'addressState', 'addressPincode'];
 
 export async function submitWelcome(token: string, input: Record<string, string>): Promise<Result> {
-  const id = openHrToken('welcome', str(token));
+  const link = await openPublicLink('welcome', str(token));
+  const id = link?.recordId;
   const o = id ? await adminForRecord('Employee', id) : null;
-  if (!o) return { ok: false, error: 'This link is no longer valid' };
-  if (o.record.data.welcomeDone === true) return { ok: true, message: 'Your details are already with HR. Thank you!' };
+  // Once HR has bank details, only HR changes them.
+  if (!link || !o || str(o.record.data.bankAccount)) return { ok: false, error: 'This link is no longer valid. Ask HR for help.' };
   const v: Record<string, unknown> = {};
   for (const k of WELCOME_FIELDS) if (str(input?.[k])) v[k] = str(input[k]).slice(0, 200);
   if (v.pan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(str(v.pan).toUpperCase())) return { ok: false, error: 'PAN looks wrong: five letters, four digits, one letter' };
@@ -133,14 +135,14 @@ export async function submitWelcome(token: string, input: Record<string, string>
   if (v.aadhaar) v.aadhaar = str(v.aadhaar).replace(/\s/g, '');
   if (v.dateOfBirth && !/^\d{4}-\d{2}-\d{2}$/.test(str(v.dateOfBirth))) delete v.dateOfBirth;
   if (!v.bankAccount || !v.ifsc || !v.pan) return { ok: false, error: 'PAN, bank account and IFSC are needed to pay you' };
+  if (!(await claimPublicLink('welcome', link.id))) return { ok: false, error: 'This link is no longer valid. Ask HR for help.' };
   try {
     await hrSave(o.cu, 'Employee', id!, v);
   } catch (e) {
+    await releasePublicLink(link.id);
     const { RecordError } = await import('@/lib/data/records');
     if (e instanceof RecordError) return { ok: false, error: Object.values(e.fieldErrors).join('; ') || e.message };
     throw e;
   }
-  const { patchData } = await import('@/lib/finance/system');
-  await patchData(o.cu.org.id, id!, { welcomeDone: true });
   return { ok: true, message: 'Thank you! Your details are with HR. See you on your first day.' };
 }

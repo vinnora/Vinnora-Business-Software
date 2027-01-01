@@ -2,15 +2,19 @@
  * Automatic double-entry postings. When an invoice is issued, a payment received, a vendor bill
  * approved or paid, or a credit note issued, a balanced journal entry is posted to the ledgers of the
  * India accounting setup (see chart.ts). Each document is posted once (JournalEntry.source); when it is
- * cancelled or bounces, its entry is cancelled. Without the chart of accounts nothing is posted.
+ * cancelled or bounces, its entry is cancelled; when it is good again, a new one is posted. A workspace with
+ * no ledgers yet gets the standard chart of accounts first.
  * Server-only.
  */
 import { sql } from 'drizzle-orm';
 import { calculatedValues, saveRecord } from '@/lib/data/records';
+import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
+import { engineContext } from '@/lib/inventory/stock';
 import { describeObject } from '@/lib/metadata/describe';
-import { ACCOUNT, ensureLedgers, ledgerIds } from './chart';
-import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU } from './system';
+import { ACCOUNT, ensureChart, ensureLedgers, ledgerIds } from './chart';
+import { POSTED_DOCS, isSample, postingState } from './issued';
+import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from './system';
 
 export interface PostLine {
   account: string; // ledger code
@@ -31,8 +35,9 @@ export interface Posting {
   extra?: Record<string, unknown>;
 }
 
+/** The entry a document has in the ledgers now. Cancelled ones are history and don't count. */
 export async function entryForSource(orgId: string, source: string) {
-  const rows = await rawRecords(orgId, 'JournalEntry', sql`${records.data}->>'source' = ${source}`, 1);
+  const rows = await rawRecords(orgId, 'JournalEntry', sql`${records.data}->>'source' = ${source} and coalesce(${records.data}->>'status', '') <> 'Cancelled'`, 1);
   return rows[0] ?? null;
 }
 
@@ -41,8 +46,16 @@ export async function entryForSource(orgId: string, source: string) {
  * out; returns the entry id, or null when there is nothing to post or the ledgers are missing.
  */
 export async function post(cu: CU, p: Posting): Promise<string | null> {
+  return withLock(`post:${cu.org.id}:${p.source}`, () => postLocked(cu, p));
+}
+
+async function postLocked(cu: CU, p: Posting): Promise<string | null> {
   const orgId = cu.org.id;
-  if (await entryForSource(orgId, p.source)) return null;
+  const unfinished = await entryForSource(orgId, p.source);
+  if (unfinished && unfinished.data.status !== 'Draft') return null;
+  // Left half made by a server that stopped: its lines don't count, so start again.
+  if (unfinished) await cancelEntry(orgId, unfinished.id);
+  await ensureChart(cu);
   let ledgers = await ledgerIds(orgId);
   const wanted = p.lines.filter((l) => num(l.debit) || num(l.credit)).map((l) => l.account);
   if (wanted.some((a) => !ledgers.has(a))) {
@@ -85,31 +98,17 @@ export async function post(cu: CU, p: Posting): Promise<string | null> {
 /** Cancels the entry posted for a document (its lines stop counting in ledger balances). */
 export async function unpost(orgId: string, source: string) {
   const e = await entryForSource(orgId, source);
-  if (!e || e.data.status === 'Cancelled') return;
-  await patchData(orgId, e.id, { status: 'Cancelled' });
-  for (const l of await rawRecords(orgId, 'JournalLine', sql`${records.data}->>'journalEntry' = ${e.id}`)) await patchData(orgId, l.id, { isPosted: false });
+  if (e) await cancelEntry(orgId, e.id);
 }
 
-const POSTED_DOCS = ['Invoice', 'Payment', 'VendorBill', 'VendorPayment', 'CreditNote', 'ExpenseClaim'];
+/** Posted lines count in ledger balances; an entry's lines follow its status. */
+export async function setLinesPosted(orgId: string, entryId: string, isPosted: boolean) {
+  for (const l of await rawRecords(orgId, 'JournalLine', sql`${records.data}->>'journalEntry' = ${entryId}`)) await patchData(orgId, l.id, { isPosted });
+}
 
-/** Whether a document in this state should have an entry, should lose it, or neither. */
-function postingState(object: string, v: Record<string, unknown>): 'post' | 'unpost' | null {
-  const s = str(v.status);
-  switch (object) {
-    case 'Invoice':
-      return s === 'Cancelled' ? 'unpost' : s && s !== 'Draft' && v.invoiceType !== 'Proforma' ? 'post' : null;
-    case 'Payment':
-      return s === 'Bounced' || s === 'Refunded' ? 'unpost' : 'post';
-    case 'VendorBill':
-      return s === 'Cancelled' ? 'unpost' : ['Approved', 'Partly Paid', 'Paid'].includes(s) ? 'post' : null;
-    case 'VendorPayment':
-      return s === 'Cancelled' || s === 'Bounced' ? 'unpost' : ['Paid', 'Cleared'].includes(s) ? 'post' : null;
-    case 'CreditNote':
-      return s === 'Cancelled' ? 'unpost' : s === 'Issued' || s === 'Refunded' ? 'post' : null;
-    case 'ExpenseClaim':
-      return s === 'Approved' || s === 'Reimbursed' ? 'post' : s === 'Rejected' || s === 'Draft' || s === 'Submitted' ? 'unpost' : null;
-  }
-  return null;
+async function cancelEntry(orgId: string, entryId: string) {
+  await patchData(orgId, entryId, { status: 'Cancelled' });
+  await setLinesPosted(orgId, entryId, false);
 }
 
 const rateOf = (v: Record<string, unknown>) => (num(v.exchangeRate) > 0 ? num(v.exchangeRate) : 1);
@@ -150,7 +149,9 @@ async function postingFor(cu: CU, object: string, id: string, v: Record<string, 
   switch (object) {
     case 'Invoice': {
       const r = rateOf(v);
-      const tax = (k: string) => round2(num(v[k]) * r);
+      // Under reverse charge the customer pays the tax to the government: none of it is collected here.
+      const rcm = v.reverseCharge === true && v.taxInTotal !== true;
+      const tax = (k: string) => (rcm ? 0 : round2(num(v[k]) * r));
       const total = round2(num(v.grandTotal) * r);
       const taxes = tax('cgst') + tax('sgst') + tax('igst');
       const roundOff = round2(num(v.roundOff) * r);
@@ -204,6 +205,7 @@ async function postingFor(cu: CU, object: string, id: string, v: Record<string, 
       const gst = round2(num(v.gstAmount) * r);
       const tds = round2(num(v.tdsAmount) * r);
       const itc = v.itcEligible !== false;
+      const rcm = v.reverseCharge === true && v.taxInTotal !== true;
       return {
         source,
         entryDate: str(v.billDate) || isoDay(),
@@ -213,7 +215,8 @@ async function postingFor(cu: CU, object: string, id: string, v: Record<string, 
         lines: [
           { account: (await codeOf(orgId, v.expenseLedger)) ?? ACCOUNT.purchases, debit: taxable + (itc ? 0 : gst) },
           { account: ACCOUNT.inputGst, debit: itc ? gst : 0 },
-          { account: ACCOUNT.creditors, credit: taxable + gst - tds, vendor: v.vendor },
+          { account: ACCOUNT.creditors, credit: taxable + (rcm ? 0 : gst) - tds, vendor: v.vendor },
+          { account: ACCOUNT.rcmPayable, credit: rcm ? gst : 0 },
           { account: ACCOUNT.tdsPayable, credit: tds },
         ],
       };
@@ -327,33 +330,73 @@ async function postSettlement(cu: CU, object: string, id: string, v: Record<stri
   }
 }
 
-/** Called after a document is saved: posts or cancels its journal entry. Never blocks the save. */
+/** Brings a document's journal entry in line with its state. Throws when it can't be posted. */
+export async function syncDocument(cu: CU, object: string, id: string, saved: Record<string, unknown>): Promise<boolean> {
+  const state = postingState(object, saved);
+  if (!state || isSample(cu, id) || engineContext().sample) return false;
+  const orgId = cu.org.id;
+  const source = `${object}:${id}`;
+  const settles = object === 'CreditNote' || object === 'ExpenseClaim';
+  return withLock(`doc:${orgId}:${source}`, async () => {
+    const actor = (await adminContext(orgId)) ?? cu;
+    if (state === 'unpost') {
+      await unpost(orgId, source);
+      if (settles) await postSettlement(actor, object, id, saved);
+      return false;
+    }
+    const obj = await describeObject(orgId, object);
+    if (!obj) return false;
+    let posted = false;
+    const v = (await entryForSource(orgId, source))?.data.status === 'Posted' && !settles ? null : await calculatedValues(cu, obj, id, saved);
+    if (v && (await entryForSource(orgId, source))?.data.status !== 'Posted') {
+      const p = await postingFor(actor, object, id, v);
+      if (p) posted = Boolean(await post(actor, p));
+    }
+    if (settles && v) await postSettlement(actor, object, id, v);
+    return posted;
+  });
+}
+
+/** Called after a document is saved. Never blocks the save: what fails is picked up by postMissing. */
 export async function postDocument(cu: CU, object: string, id: string, saved: Record<string, unknown>) {
   if (!POSTED_DOCS.includes(object)) return;
   try {
-    const state = postingState(object, saved);
-    if (!state) return;
-    const source = `${object}:${id}`;
-    const actor = (await adminContext(cu.org.id)) ?? cu;
-    const values = async () => {
-      const obj = await describeObject(cu.org.id, object);
-      return obj ? await calculatedValues(cu, obj, id, saved) : null;
-    };
-    if (state === 'unpost') {
-      await unpost(cu.org.id, source);
-      if (object === 'CreditNote' || object === 'ExpenseClaim') await postSettlement(actor, object, id, saved);
-      return;
-    }
-    if (!(await entryForSource(cu.org.id, source))) {
-      const v = await values();
-      const p = v ? await postingFor(actor, object, id, v) : null;
-      if (p) await post(actor, p);
-    }
-    if (object === 'CreditNote' || object === 'ExpenseClaim') {
-      const v = await values();
-      if (v) await postSettlement(actor, object, id, v);
-    }
+    await syncDocument(cu, object, id, saved);
   } catch (e) {
     console.error('[finance] posting failed', object, id, e);
   }
+}
+
+/** Documents that should be in the ledgers but have no entry there. */
+export async function missingEntries(cu: CU, limit = 500): Promise<{ object: string; record: RawRecord }[]> {
+  const out: { object: string; record: RawRecord }[] = [];
+  for (const object of POSTED_DOCS) {
+    const rows = await rawRecords(
+      cu.org.id,
+      object,
+      sql`not exists (select 1 from records e join objects eo on eo.id = e.object_id and eo.api_name = 'JournalEntry'
+        where e.org_id = ${cu.org.id} and e.is_deleted = false and e.data->>'status' = 'Posted' and e.data->>'source' = ${`${object}:`} || ${records.id}::text)`,
+      20000,
+    );
+    for (const r of rows) {
+      if (out.length >= limit) return out;
+      if (postingState(object, r.data) === 'post' && !isSample(cu, r.id)) out.push({ object, record: r });
+    }
+  }
+  return out;
+}
+
+/** Posts documents that missed their entry. Ones with nothing to post (a zero total) are not counted. */
+export async function postMissing(cu: CU): Promise<{ posted: number; failed: string[] }> {
+  let posted = 0;
+  const failed: string[] = [];
+  for (const { object, record } of await missingEntries(cu)) {
+    try {
+      if (await syncDocument(cu, object, record.id, { ...record.data, name: record.name, ownerId: record.ownerId })) posted++;
+    } catch (e) {
+      const fields = (e as { fieldErrors?: Record<string, string> }).fieldErrors;
+      failed.push(`${record.name}: ${(fields && Object.values(fields)[0]) || (e instanceof Error ? e.message : String(e))}`);
+    }
+  }
+  return { posted, failed };
 }

@@ -72,8 +72,12 @@ export interface GstLine {
 export interface GstSummary {
   outward: GstLine[];
   credits: GstLine[];
+  /** Purchases under reverse charge, with the tax the workspace pays itself (claimed back under inward). */
+  reverse: GstLine[];
   inward: GstLine[];
-  totals: { outTaxable: number; outTax: number; creditTax: number; itc: number; net: number };
+  totals: { outTaxable: number; outTax: number; creditTax: number; itc: number; rcmTax: number; net: number };
+  /** The same figures by GSTR-3B box. */
+  boxes: { box: string; label: string; taxable: number; tax: number }[];
 }
 
 const listOr = async (cu: CU, object: string, filters: FilterCondition[]): Promise<RecordView[]> => {
@@ -111,24 +115,37 @@ export async function gstSummary(cu: CU, from: string, to: string, basis: 'accru
     sgst: round2(t.sgst * share),
     igst: round2(t.igst * share),
   });
-  const invTax = (r: RecordView) => ({ taxable: num(r.values.subtotal) + num(r.values.shippingCharges), cgst: num(r.values.cgst), sgst: num(r.values.sgst), igst: num(r.values.igst) });
+  const isRcm = (r: RecordView) => r.values.reverseCharge === true && r.values.taxInTotal !== true;
+  // A sale under reverse charge is reported by value; the customer pays its tax.
+  const invTax = (r: RecordView) => ({ taxable: num(r.values.subtotal) + num(r.values.shippingCharges), cgst: isRcm(r) ? 0 : num(r.values.cgst), sgst: isRcm(r) ? 0 : num(r.values.sgst), igst: isRcm(r) ? 0 : num(r.values.igst) });
+  const exports = new Set<string>();
+  const note = (r: RecordView) => (r.values.invoiceType === 'Export Invoice' ? exports.add(r.id) : 0);
+  const reverse: GstLine[] = [];
+  const reversed = (r: RecordView, share: number, date: string) => {
+    if (isRcm(r)) reverse.push(line('VendorBill', r, share, str(r.refNames.vendor), date, { taxable: num(r.values.taxableAmount), cgst: 0, sgst: 0, igst: num(r.values.gstAmount) }));
+  };
   const billTax = (r: RecordView) => ({ taxable: num(r.values.taxableAmount), cgst: 0, sgst: 0, igst: r.values.itcEligible === false ? 0 : num(r.values.gstAmount) });
 
   const outward: GstLine[] = [];
   const inward: GstLine[] = [];
   if (basis === 'accrual') {
     for (const r of await listOr(cu, 'Invoice', [...inRange('invoiceDate', from, to), ...live, { field: 'invoiceType', operator: 'notEquals', value: 'Proforma' }])) {
+      note(r);
       outward.push(line('Invoice', r, 1, str(r.refNames.customer), str(r.values.invoiceDate), invTax(r)));
     }
-    for (const r of await listOr(cu, 'VendorBill', [...inRange('billDate', from, to), ...live])) inward.push(line('VendorBill', r, 1, str(r.refNames.vendor), str(r.values.billDate), billTax(r)));
+    for (const r of await listOr(cu, 'VendorBill', [...inRange('billDate', from, to), ...live])) {
+      reversed(r, 1, str(r.values.billDate));
+      inward.push(line('VendorBill', r, 1, str(r.refNames.vendor), str(r.values.billDate), billTax(r)));
+    }
   } else {
-    const payments = await listOr(cu, 'Payment', [...inRange('paymentDate', from, to), { field: 'status', operator: 'notEquals', value: 'Bounced' }]);
+    const payments = await listOr(cu, 'Payment', [...inRange('paymentDate', from, to), ...['Bounced', 'Refunded', 'Cancelled'].map((value) => ({ field: 'status', operator: 'notEquals' as const, value }))]);
     // Invoices paid in the period, whenever they were raised.
     const invoices = new Map((payments.length ? await listOr(cu, 'Invoice', [...live, { field: 'invoiceType', operator: 'notEquals', value: 'Proforma' }]) : []).map((r) => [r.id, r]));
     for (const p of payments) {
       const inv = invoices.get(str(p.values.invoice));
       if (!inv || num(inv.values.grandTotal) <= 0) continue;
       const share = Math.min(1, (num(p.values.amount) + num(p.values.tdsDeducted)) / num(inv.values.grandTotal));
+      note(inv);
       outward.push(line('Invoice', inv, share, str(inv.refNames.customer), str(p.values.paymentDate), invTax(inv)));
     }
     const vps = await listOr(cu, 'VendorPayment', [...inRange('paymentDate', from, to), { field: 'status', operator: 'notEquals', value: 'Draft' }, { field: 'status', operator: 'notEquals', value: 'Cancelled' }]);
@@ -136,7 +153,9 @@ export async function gstSummary(cu: CU, from: string, to: string, basis: 'accru
     for (const p of vps) {
       const b = bills.get(str(p.values.vendorBill));
       if (!b || num(b.values.netPayable) <= 0) continue;
-      inward.push(line('VendorBill', b, Math.min(1, num(p.values.amount) / num(b.values.netPayable)), str(b.refNames.vendor), str(p.values.paymentDate), billTax(b)));
+      const share = Math.min(1, num(p.values.amount) / num(b.values.netPayable));
+      reversed(b, share, str(p.values.paymentDate));
+      inward.push(line('VendorBill', b, share, str(b.refNames.vendor), str(p.values.paymentDate), billTax(b)));
     }
   }
   const credits: GstLine[] = [];
@@ -152,10 +171,23 @@ export async function gstSummary(cu: CU, from: string, to: string, basis: 'accru
   const outTax = round2(outward.reduce((s, l) => s + tax(l), 0));
   const creditTax = round2(credits.reduce((s, l) => s + tax(l), 0));
   const itc = round2(inward.reduce((s, l) => s + tax(l), 0));
+  const rcmTax = round2(reverse.reduce((s, l) => s + tax(l), 0));
+  const rcmIds = new Set(reverse.map((l) => l.id));
+  const sum = (ls: GstLine[]) => ({ taxable: round2(ls.reduce((s, l) => s + l.taxable, 0)), tax: round2(ls.reduce((s, l) => s + tax(l), 0)) });
+  const less = (a: { taxable: number; tax: number }, b: { taxable: number; tax: number }) => ({ taxable: round2(a.taxable - b.taxable), tax: round2(a.tax - b.tax) });
+  const claimed = inward.filter((l) => tax(l) !== 0);
   return {
     outward,
     credits,
+    reverse,
     inward,
-    totals: { outTaxable: round2(outward.reduce((s, l) => s + l.taxable, 0)), outTax, creditTax, itc, net: round2(outTax - creditTax - itc) },
+    boxes: [
+      { box: '3.1(a)', label: 'Outward taxable supplies, less credit notes (sales under reverse charge: value only)', ...less(sum(outward.filter((l) => !exports.has(l.id))), sum(credits)) },
+      { box: '3.1(b)', label: 'Exports (zero rated)', ...sum(outward.filter((l) => exports.has(l.id))) },
+      { box: '3.1(d)', label: 'Inward supplies under reverse charge: pay this in cash', ...sum(reverse) },
+      { box: '4(A)(3)', label: 'Input tax credit on reverse charge', ...sum(claimed.filter((l) => rcmIds.has(l.id))) },
+      { box: '4(A)(5)', label: 'All other input tax credit', ...sum(claimed.filter((l) => !rcmIds.has(l.id))) },
+    ],
+    totals: { outTaxable: round2(outward.reduce((s, l) => s + l.taxable, 0)), outTax, creditTax, itc, rcmTax, net: round2(outTax - creditTax + rcmTax - itc) },
   };
 }

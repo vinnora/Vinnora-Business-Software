@@ -1,10 +1,12 @@
 /** Creates a new workspace's standard metadata: profiles, apps, objects, fields, layouts, list views. */
+import { GST_RATE_CHOICES } from '@/lib/gst-rates';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DB } from '@/lib/db';
 import { apps, fields, layoutAssignments, listViews, objects, pageLayouts, profiles, type FieldPermission, type LayoutDefinition, type ObjectPermission } from '@/lib/db/schema';
 import { EMPLOYEE_PRIVATE_FIELDS, FIELD_ADDITIONS, HR_PRIVATE_OBJECTS } from './app-objects';
-import { FORMULA_UPDATES, PICKLIST_ADDITIONS } from './finance-objects';
+import { FORMULA_UPDATES, PICKLIST_ADDITIONS, ROLLUP_FILTER_UPDATES } from './finance-objects';
 import { FLEET_PICKLIST_REMOVALS } from './fleet-objects';
+import { UNIT_COST_DECIMALS, UNIT_COST_FIELDS } from './inventory-objects';
 import { NOT_OPTIONAL, QUOTATION_ROLLUP_FILTERS } from './sales-objects';
 import { SERVICE_OPTIONAL_FIELDS } from './service-objects';
 import { upgradeNamesAndCopies } from './name-upgrade';
@@ -523,6 +525,22 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
     }
   }
 
+  for (const [object, field] of UNIT_COST_FIELDS) {
+    const id = objId.get(object);
+    if (!id) continue;
+    const [f] = await db.select().from(fields).where(and(eq(fields.objectId, id), eq(fields.apiName, field)));
+    if (f && f.type === 'currency' && (f.settings.scale ?? 2) === 2) await db.update(fields).set({ settings: { ...f.settings, scale: UNIT_COST_DECIMALS } }).where(eq(fields.id, f.id));
+  }
+
+  // Roll-ups that now leave some records out, unless the admin set filters of their own.
+  for (const u of ROLLUP_FILTER_UPDATES) {
+    const id = objId.get(u.object);
+    if (!id) continue;
+    const [f] = await db.select().from(fields).where(and(eq(fields.objectId, id), eq(fields.apiName, u.field)));
+    const r = f?.settings.rollup;
+    if (f && f.type === 'rollup' && r && !r.filters?.length) await db.update(fields).set({ settings: { ...f.settings, rollup: { ...r, filters: u.filters } } }).where(eq(fields.id, f.id));
+  }
+
   // Quotation totals that still count optional extras: they leave them out now (unless the admin added filters).
   const qid = objId.get('Quotation');
   if (qid) {
@@ -532,6 +550,17 @@ export async function installStandardApps(db: DB, orgId: string): Promise<string
         await db.update(fields).set({ settings: { ...f.settings, rollup: { ...r, filters: [NOT_OPTIONAL] } } }).where(eq(fields.id, f.id));
       }
     }
+  }
+
+  // GST rates: the ones in force first, then the old ones marked as old; rates the admin added stay.
+  for (const f of await db.select({ id: fields.id, settings: fields.settings }).from(fields).innerJoin(objects, eq(objects.id, fields.objectId)).where(and(eq(objects.orgId, orgId), eq(fields.apiName, 'gstRate'), eq(fields.type, 'picklist')))) {
+    const have = f.settings.values ?? [];
+    const std = GST_RATE_CHOICES.filter((c) => have.some((x) => x.value === c.value) || c.value === '40').map(({ value, label }) => {
+      const own = have.find((x) => x.value === value);
+      return { ...own, value, label: own?.label && own.label !== value ? own.label : (label ?? value) };
+    });
+    const extra = have.filter((x) => !GST_RATE_CHOICES.some((c) => c.value === x.value));
+    await db.update(fields).set({ settings: { ...f.settings, values: [...std, ...extra] } }).where(eq(fields.id, f.id));
   }
 
   // Dropdown values added to standard fields.

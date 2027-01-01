@@ -54,7 +54,7 @@ async function Inventory() {
           ))}
         </ul>
       </section>
-      <InventorySettingsForm initial={{ perpetual: s.perpetual === true, autoReplenish: s.autoReplenish !== false, expiryAlertDays: s.expiryAlertDays ?? 0 }} perpetualFrom={s.perpetualFrom} />
+      <InventorySettingsForm initial={{ perpetual: s.perpetual === true, belowZero: s.belowZero ?? 'block', autoReplenish: s.autoReplenish !== false, expiryAlertDays: s.expiryAlertDays ?? 0 }} perpetualFrom={s.perpetualFrom} />
     </div>
   );
 }

@@ -8,11 +8,20 @@ import { randomBytes } from 'node:crypto';
 import type { ObjectDef } from '@/lib/metadata/describe';
 import { AUDIENCE_OBJECTS } from '@/lib/metadata/marketing-objects';
 import { str, type CU } from '@/lib/finance/system';
+import { parseConditions } from './audience';
+import { filterPathProblem, formulaProblem, mergeProblem, stepFieldProblem } from './privacy';
 import { EMAIL_RE, mkt, originFor, shortCode, type Values } from './common';
 
-export const MARKETING_RULES = new Set(['MarketingLink', 'WhatsappAccount', 'Survey', 'MailingContact', 'MarketingFilter', 'EmailCampaign', 'Enquiry']);
+export const MARKETING_RULES = new Set(['MarketingLink', 'WhatsappAccount', 'Survey', 'MailingContact', 'MarketingFilter', 'EmailCampaign', 'SmsCampaign', 'WhatsappCampaign', 'WhatsappTemplate', 'JourneyStep', 'Enquiry']);
+
+/** Text fields that are filled in for each person ({{field}}). */
+const MERGED: Record<string, string[]> = { EmailCampaign: ['subject', 'previewText', 'body', 'blocks'], SmsCampaign: ['message'], WhatsappCampaign: ['message'] };
 
 export async function marketingBeforeSave(cu: CU, obj: ObjectDef, next: Values, errors: Record<string, string>) {
+  for (const k of MERGED[obj.apiName] ?? []) {
+    const why = await mergeProblem(cu, [next[k]]);
+    if (why) errors[k] = why;
+  }
   switch (obj.apiName) {
     case 'MarketingLink': {
       if (!str(next.code)) next.code = shortCode(7);
@@ -51,7 +60,29 @@ export async function marketingBeforeSave(cu: CU, obj: ObjectDef, next: Values, 
         } catch {
           errors.conditions = 'Edit the conditions with the filter editor on the Audience page';
         }
+        for (const c of parseConditions(next.conditions)) {
+          const why = await filterPathProblem(cu.org.id, api, c.field, cu);
+          if (why) errors.conditions = why;
+        }
       }
+      return;
+    }
+    case 'JourneyStep': {
+      if (str(next.action) === 'Update Record') {
+        const why = str(next.updateField) ? await stepFieldProblem(cu, str(next.updateField)) : 'Say which field to update';
+        if (why) errors.updateField = why;
+      }
+      for (const k of ['condition', 'updateValue']) {
+        const why = await formulaProblem(cu, next[k]);
+        if (why) errors[k] = why;
+      }
+      return;
+    }
+    case 'WhatsappTemplate': {
+      // "1=name": the part after = is a field of the person, unless it is fixed text.
+      const specs = str(next.variables).split('\n').map((l) => l.slice(l.indexOf('=') + 1).trim()).filter((s) => s && !s.startsWith('text:'));
+      const why = await mergeProblem(cu, specs.map((s) => `{{${s}}}`));
+      if (why) errors.variables = why;
       return;
     }
     case 'EmailCampaign': {

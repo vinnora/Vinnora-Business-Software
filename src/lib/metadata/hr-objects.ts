@@ -367,6 +367,35 @@ export const HR_OBJECTS: StdObject[] = [
     highlights: ['employee', 'inputType', 'amount', 'status'],
   },
   {
+    apiName: 'TaxDeclaration',
+    label: 'Tax Declaration',
+    pluralLabel: 'Tax Declarations',
+    element: 'horizon',
+    icon: 'file-check',
+    description: 'What an employee declares for income tax in one tax year: regime, earlier employer’s pay, rent and investments.',
+    nameFieldLabel: 'Declaration No.',
+    autoNumber: 'TAX-{00000}',
+    defaultSharing: 'private',
+    fields: [
+      link('employee', 'Employee', 'Employee', { required: true, relationshipLabel: 'Tax Declarations' }),
+      text('taxYear', 'Tax Year', { required: true, helpText: 'April to March, e.g. 2026-27.' }),
+      pick('regime', 'Tax Regime', withDefault('New', 'New', 'Old'), { required: true, helpText: 'The deductions below only count in the old regime.' }),
+      pick('status', 'Status', withDefault('Declared', 'Declared', 'Proofs Accepted', 'Rejected'), { required: true }),
+      money('previousIncome', 'Taxable Pay Before This Payroll', { helpText: 'This tax year: from a previous employer, or from you before payroll moved here.' }),
+      money('previousTds', 'Income Tax Already Deducted on It'),
+      money('section80C', 'Investments (80C)', { helpText: 'Without PF deducted here, which is added for you. Up to ₹1,50,000 together.' }),
+      money('nps', 'Own NPS (80CCD(1B))', { helpText: 'Up to ₹50,000.' }),
+      money('healthInsurance', 'Health Insurance (80D)', { helpText: 'The allowed amount: up to ₹1,00,000 with senior citizens.' }),
+      money('homeLoanInterest', 'Home Loan Interest', { helpText: 'Home lived in: up to ₹2,00,000.' }),
+      money('rentPaid', 'Rent Paid in the Year'),
+      check('metro', 'Lives in Delhi, Mumbai, Kolkata or Chennai', { helpText: 'HRA relief up to 50% of basic instead of 40%.' }),
+      money('otherDeductions', 'Other Deductions Allowed', { helpText: 'Checked by HR; taken as entered.' }),
+      area('notes', 'Notes'),
+    ],
+    listColumns: ['name', 'employee', 'taxYear', 'regime', 'status'],
+    highlights: ['employee', 'taxYear', 'regime', 'status'],
+  },
+  {
     apiName: 'PublicHoliday',
     label: 'Holiday',
     pluralLabel: 'Holidays & Blocked Days',
@@ -564,6 +593,9 @@ export const HR_OBJECTS: StdObject[] = [
   },
 ];
 
+/** Taxable value of a company car a month, from April 2026 (see carValue in lib/hr/statutory.ts for earlier). */
+const CAR_VALUE = 'IF(OR(NOT(personalUse), ISBLANK(driver)), 0, IF(BLANKVALUE(engineCc, 0) > 1600, 7000, 5000) + IF(chauffeur, 3000, 0))';
+
 export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
   Employee: [
     link('jobPosition', 'Job Position', 'JobOpening', { relationshipLabel: 'Employees in Position' }),
@@ -583,6 +615,8 @@ export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
     PLACE('Sun', 'Sunday', 'Not Working'),
     text('otherLocation', 'Other Work Location', { helpText: 'Where “Other Location” days are spent, e.g. a client site.' }),
     link('currentContract', 'Current Contract', 'EmployeeContract', { relationshipLabel: 'Current For', locked: true }),
+    check('noPension', 'Not in the Pension Scheme (EPS)', { helpText: 'The employer’s whole PF share then goes to the provident fund.' }),
+    num('vpfPct', 'Voluntary PF (% of Basic)', 2, { helpText: 'Deducted on top of the 12%.' }),
     text('badgeId', 'Badge ID', { helpText: 'Scanned or typed at the attendance kiosk.' }),
   ],
   Department: [money('annualBudget', 'Yearly People Budget', { helpText: 'Total company cost planned for the year (April to March).' }), link('hrOfficer', 'HR Officer', 'User')],
@@ -611,9 +645,13 @@ export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
     money('perquisites', 'Perquisites (Taxable, Not Paid)', { helpText: 'Company car and other benefits in kind; added to taxable pay.' }),
     check('noPf', 'No PF'),
     check('noEsi', 'No ESI'),
-    formula('pfEmployer', 'PF (Employer 12%)', 'IF(noPf, 0, ROUND(MIN(basic, 15000) * 0.12, 0))', 'currency', { locked: true }),
+    formula('pfEmployer', 'PF (Employer 12%)', 'IF(noPf, 0, ROUND(MIN(basic, BLANKVALUE(pfCeiling, 15000)) * 0.12, 0))', 'currency', { locked: true }),
+    money('pfCeiling', 'PF Wage Limit', { locked: true, helpText: 'The most basic pay that PF is worked out on, for this period. Blank on payslips from before the limit was kept: ₹15,000.' }),
+    money('pfPension', 'PF: Employer’s Share to Pension (EPS)', { locked: true }),
+    money('pfCharges', 'PF Insurance and Administration', { locked: true, helpText: 'Paid by the employer on top: 0.5% insurance (EDLI) and 0.5% administration.' }),
+    money('vpf', 'Voluntary PF', { locked: true }),
     formula('esiEmployer', 'ESI (Employer 3.25%)', 'IF(OR(noEsi, gross > 21000), 0, CEILING(gross * 0.0325))', 'currency', { locked: true }),
-    formula('companyCost', 'Total Company Cost', 'gross + pfEmployer + esiEmployer', 'currency', { locked: true }),
+    formula('companyCost', 'Total Company Cost', 'gross + pfEmployer + BLANKVALUE(pfCharges, 0) + esiEmployer', 'currency', { locked: true }),
     area('checks', 'Checks Before Paying', { locked: true }),
     dt('computedAt', 'Computed At', { locked: true }),
     check('outdated', 'Needs Recomputing', { locked: true, helpText: 'Leave, attendance or inputs changed after it was computed.' }),
@@ -687,9 +725,9 @@ export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
     formula(
       'perquisite',
       'Taxable Perquisite / Month',
-      'IF(OR(NOT(personalUse), ISBLANK(driver)), 0, IF(BLANKVALUE(engineCc, 0) > 1600, 2400, 1800) + IF(chauffeur, 900, 0))',
+      CAR_VALUE,
       'currency',
-      { locked: true, helpText: 'Rule 3 of the Income-tax Rules: ₹1,800 a month (₹2,400 above 1.6 litres), plus ₹900 with a chauffeur.' },
+      { locked: true, helpText: 'From April 2026: ₹5,000 a month (₹7,000 above 1.6 litres), plus ₹3,000 with a chauffeur.' },
     ),
   ],
 };
@@ -701,16 +739,23 @@ export const HR_PICKLIST_ADDITIONS: { object: string; field: string; values: str
 
 /** The leave days formula now uses the working days the rules work out (weekends and holidays left out). */
 export const LEAVE_DAYS = 'IF(ISBLANK(durationDays), IF(halfDay, 0.5, toDate - fromDate + 1), durationDays)';
-export const PF_EMPLOYEE = 'IF(noPf, 0, ROUND(MIN(basic, 15000) * 0.12, 0))';
+export const PF_EMPLOYEE = 'IF(noPf, 0, ROUND(MIN(basic, BLANKVALUE(pfCeiling, 15000)) * 0.12, 0))';
+const PF_BEFORE = 'IF(noPf, 0, ROUND(MIN(basic, 15000) * 0.12, 0))';
+export const TOTAL_DEDUCTIONS = 'pfEmployee + BLANKVALUE(vpf, 0) + esiEmployee + BLANKVALUE(professionalTax, 0) + BLANKVALUE(tds, 0) + BLANKVALUE(otherDeductions, 0)';
 export const ESI_EMPLOYEE = 'IF(OR(noEsi, gross > 21000), 0, CEILING(gross * 0.0075))';
 export const NET_PAY = 'gross - totalDeductions + BLANKVALUE(reimbursements, 0)';
 
 export const HR_FORMULA_UPDATES: { object: string; field: string; from: string; to: string }[] = [
   { object: 'LeaveRequest', field: 'days', from: 'IF(halfDay, 0.5, toDate - fromDate + 1)', to: LEAVE_DAYS },
   { object: 'Payslip', field: 'pfEmployee', from: 'ROUND(MIN(basic, 15000) * 0.12, 0)', to: PF_EMPLOYEE },
+  { object: 'Payslip', field: 'pfEmployee', from: PF_BEFORE, to: PF_EMPLOYEE },
+  { object: 'Payslip', field: 'pfEmployer', from: PF_BEFORE, to: PF_EMPLOYEE },
+  { object: 'Payslip', field: 'companyCost', from: 'gross + pfEmployer + esiEmployer', to: 'gross + pfEmployer + BLANKVALUE(pfCharges, 0) + esiEmployer' },
+  { object: 'Payslip', field: 'totalDeductions', from: 'pfEmployee + esiEmployee + BLANKVALUE(professionalTax, 0) + BLANKVALUE(tds, 0) + BLANKVALUE(otherDeductions, 0)', to: TOTAL_DEDUCTIONS },
+  { object: 'Vehicle', field: 'perquisite', from: 'IF(OR(NOT(personalUse), ISBLANK(driver)), 0, IF(BLANKVALUE(engineCc, 0) > 1600, 2400, 1800) + IF(chauffeur, 900, 0))', to: CAR_VALUE },
   { object: 'Payslip', field: 'esiEmployee', from: 'IF(gross <= 21000, CEILING(gross * 0.0075), 0)', to: ESI_EMPLOYEE },
   { object: 'Payslip', field: 'netPay', from: 'gross - totalDeductions', to: NET_PAY },
 ];
 
 /** HR objects with pay or private feedback in them: hidden from everyone but HR and administrators. */
-export const HR_PRIVATE_EXTRA = ['EmployeeContract', 'SalaryRule', 'PayslipLine', 'WorkEntryLine', 'PayslipInput', 'AppraisalFeedback', 'AppraisalGoal', 'Attendance'];
+export const HR_PRIVATE_EXTRA = ['EmployeeContract', 'SalaryRule', 'PayslipLine', 'WorkEntryLine', 'PayslipInput', 'TaxDeclaration', 'AppraisalFeedback', 'AppraisalGoal', 'Attendance'];

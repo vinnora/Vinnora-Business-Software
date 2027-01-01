@@ -12,6 +12,8 @@ import { objectAccess } from '@/lib/data/access';
 import { decryptValue, encryptValue } from '@/lib/data/crypto';
 import { isId, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { applyPersonName, PERSON_OBJECTS } from '@/lib/metadata/field-rules';
+import { appUrl } from '@/lib/env';
+import { publicData } from './privacy';
 
 export type Values = Record<string, unknown>;
 export type Result = { ok: true; message: string; id?: string; href?: string } | { ok: false; error: string };
@@ -65,7 +67,10 @@ export const shortCode = (n = 7) => randomBytes(n).toString('base64url').replace
 
 /** The site's address for links in messages: APP_URL, else the address last seen by a page. */
 export async function originFor(orgId: string, fallback?: string): Promise<string> {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+  const url = appUrl();
+  if (url) return url;
+  // The address last seen by a page comes from a request, so production doesn't trust it.
+  if (process.env.NODE_ENV === 'production') throw new Error('APP_URL must be set in production');
   if (fallback) return fallback;
   const db = await getDb();
   const [row] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId)).limit(1);
@@ -154,13 +159,13 @@ export interface Person {
   data: Values;
 }
 
-/** Email, mobile and first name of a record of any audience object. */
+/** Email, mobile and first name of a record. Private fields are left out, so no message or formula can use them. */
 export function personOf(object: string, r: RawRecord): Person {
   const d = r.data;
   const emailOf = str(d.email) || str(d.workEmail) || str(d.personalEmail);
   const mobileOf = str(d.mobile) || str(d.whatsapp) || str(d.phone) || str(d.respondentMobile);
   const name = str(r.name) || str(d.respondentName) || emailOf;
-  return { object, id: r.id, name, firstName: str(d.firstName) || name.split(' ')[0] || '', email: emailOf.toLowerCase(), mobile: mobileOf, data: d };
+  return { object, id: r.id, name, firstName: str(d.firstName) || name.split(' ')[0] || '', email: emailOf.toLowerCase(), mobile: mobileOf, data: publicData(object, d) };
 }
 
 /** {{first_name}}, {{name}}, {{company}}, {{city}}, {{email}} and any {{field}} of the person. */

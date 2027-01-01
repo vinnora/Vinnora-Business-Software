@@ -134,6 +134,27 @@
       "when": 1798202253784,
       "tag": "0018_audit_trail",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798803711985,
+      "tag": "0019_public_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798805243702,
+      "tag": "0020_books_and_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798806556555,
+      "tag": "0021_billing",
+      "breakpoints": true
     }
   ]
 }
