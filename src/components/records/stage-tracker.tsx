@@ -56,8 +56,31 @@ export function StageTracker({
   };
 
   return (
-    <nav aria-label={label} className="card p-2">
-      <div className="flex items-center gap-2">
+    <nav aria-label={label} className="card p-2 phone:px-4 phone:py-3">
+      {/* Phones: one dropdown instead of the row of steps. */}
+      <label className="flex items-center gap-3 text-sm font-medium desk:hidden">
+        {label}
+        {edit ? (
+          <select
+            className={`field-input min-w-0 flex-1 font-medium ${lost ? '!text-red-700' : ''}`}
+            value={shown}
+            disabled={pending}
+            onChange={(e) => {
+              const link = edit.links?.[e.target.value];
+              if (link) router.push(link);
+              else choose(e.target.value);
+            }}
+          >
+            {!steps.includes(shown) && <option value={shown}>{shown || 'Not set'}</option>}
+            {steps.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        ) : (
+          <span className={`ml-auto rounded-full px-3 py-1 text-white ${lost ? 'bg-red-600' : 'bg-el'}`}>{shown || 'Not set'}</span>
+        )}
+      </label>
+      <div className="flex items-center gap-2 phone:hidden">
         <ol className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
           {path.map((s, i) => {
             const done = idx >= 0 && i < idx;

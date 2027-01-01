@@ -1,0 +1,87 @@
+# Running Vinnora
+
+How to release, back up, restore and watch the live service. Settings are listed in `.env.example`.
+
+## Release
+
+Only tagged commits on `main` go live.
+
+1. Merge the pull request. The `check` job must be green.
+2. Tag it: `git tag v2027.01.15 && git push origin v2027.01.15`
+3. On the server: `git fetch --tags && git checkout v2027.01.15 && npm ci && npm run build`, then restart the app. Building from an archive or in Docker, where there is no git folder, set `GIT_COMMIT` to the full commit id.
+4. From your computer: `node ops/live-commit.mjs https://crm.vinnora.com`. It fails when the live server runs code that isn't on `main`, or was built with changes nobody committed.
+
+Take a backup before a release that changes the database (new files in `drizzle/`). Going back to an older version doesn't undo those changes.
+
+`SIGNUP_INVITE_CODES` keeps sign-up by invitation only. Without it, anyone can create a workspace.
+
+## GitHub settings (once)
+
+Settings → Rules → Rulesets → new branch ruleset for `main`: require a pull request, require the status check `check`, block force pushes.
+
+## Backups
+
+`ops/backup.sh` dumps the whole database (attachments are in it), encrypts it, reads the copy back in full, and copies it off the server. It keeps 30 daily and 12 monthly copies.
+
+Needs on the server: `gpg`, `rclone`, and the Postgres client tools of the same version as the database, or newer.
+
+1. Make a storage bucket in an India region with another provider or account than the server's. Turn on versioning or object lock, so someone who breaks into the server can't wipe the copies.
+2. `rclone config`: add it, for example as `offsite`.
+3. `openssl rand -hex 32 > /etc/vinnora/backup-passphrase && chmod 600 /etc/vinnora/backup-passphrase`
+4. Keep the passphrase, `AUTH_SECRET` and `FIELD_ENCRYPTION_KEY` in a password manager, away from the server and from the backups. Without the passphrase no backup opens. Without `FIELD_ENCRYPTION_KEY` bank, ID and password fields can't be read.
+5. Put the settings in `/etc/vinnora/backup.env` (mode 600): `DATABASE_URL`, `BACKUP_PASSPHRASE_FILE`, `BACKUP_REMOTE=offsite:your-bucket`. Then run it every night, and whenever you like by hand:
+
+```
+30 1 * * * root bash -c 'set -a; . /etc/vinnora/backup.env; exec /srv/vinnora/ops/backup.sh' >> /var/log/vinnora-backup.log 2>&1
+```
+
+A failed backup, or none for 26 hours, shows in Settings → Service Status and sends an alert.
+
+### Back to any minute
+
+The daily copy loses up to a day of work. To lose minutes instead, also archive the write-ahead log: on your own Postgres server with pgBackRest (`archive_mode=on`, `archive_command='pgbackrest --stanza=vinnora archive-push %p'`, a repository in the same bucket with `repo1-cipher-type=aes-256-cbc`), or by turning on point-in-time recovery if the database is a managed one. This part isn't set up by anything here. Test it on a spare server before relying on it.
+
+If the provider's backups are the only ones, set `BACKUP_CHECK=off`, and check theirs yourself.
+
+## Restore
+
+Do this on a spare server once before going live, then every quarter. Someone who didn't write this should do it. Note the time it takes.
+
+1. Create an empty database: `createdb vinnora_restored`
+2. Fetch a copy: `rclone copy offsite:your-bucket/daily/vinnora-….dump.gpg .`
+3. `RESTORE_URL=postgres://…/vinnora_restored BACKUP_PASSPHRASE_FILE=… ops/restore.sh vinnora-….dump.gpg`. It refuses a database that already has tables, and prints how many workspaces, users and records came back and the newest change.
+4. Start the app against it with the **same** `AUTH_SECRET` and `FIELD_ENCRYPTION_KEY`, and no email, payment or WhatsApp keys, so nothing goes out to customers.
+5. Sign in. Open an invoice, a file attached to a record, and an employee's bank details.
+6. In a real loss: point `DATABASE_URL` at the restored database, add the other keys, restart. Then open Settings → Subscribers → Check with Razorpay now, to pick up payments made since the backup.
+
+| Date | Who | Backup from | Time taken | Problems |
+| --- | --- | --- | --- | --- |
+| | | | | |
+
+CI restores a small backup on every change (`ops/prove-restore.sh`) and compares every row. That tests the scripts, not your copies.
+
+## Watching it
+
+- **Alerts.** Set `ALERT_WEBHOOK_URL` and `ALERT_EMAIL`, then press *Send a test alert* in Settings → Service Status. The server alerts when something fails for the first time (then at most every 6 hours for the same problem), and when a check fails two minutes running: database, database updates, disk above 80%, scheduled jobs, backup, email.
+- **Site down.** The server can't say that it is down. Point an outside monitor (UptimeRobot, Better Stack…) at `https://crm.vinnora.com/api/health?all=1` every minute or so, alerting when the answer isn't 200. `/api/health` without `?all=1` says only whether people can work.
+- **Scheduled jobs.** Every 5 minutes: `curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://crm.vinnora.com/api/cron/marketing`. After 15 minutes without one, the check fails.
+- **Logs.** Each failure is one line of JSON, without personal data. Keep the server's and the web server's logs for 180 days, in India (CERT-In). With journald: `MaxRetentionSec=180day` and a `SystemMaxUse` large enough for it. With logrotate: `daily`, `rotate 180`.
+
+## Email
+
+1. Resend: verify the domain, create an API key with sending access only. Set `RESEND_API_KEY` and `EMAIL_FROM`.
+2. Resend → Webhooks → `https://crm.vinnora.com/api/m/resend`, events `email.delivered`, `email.bounced`, `email.complained`, `email.opened`. Set its secret as `RESEND_WEBHOOK_SECRET`.
+3. Settings → Service Status → *Email me a test*. Send to Gmail, Outlook and Zoho addresses and look at the original message: SPF, DKIM and DMARC must say PASS. The domain's DMARC policy is `reject`, so mail that fails is thrown away, not put in spam.
+
+An address that bounces for good, or marks our mail as spam, gets no more email. It is listed under Service Status, where it can be allowed again.
+
+## Tests
+
+`npm test` runs on an in-memory database. To run on Postgres, as CI does, and for the browser test (after `npm run build`):
+
+```
+TEST_DATABASE_URL=postgres://postgres:…@localhost:5432/postgres npm test
+TEST_DATABASE_URL=… npm run test:browser
+```
+
+They create and drop their own databases (`test_…`, `browser_test`). Never point them at a server with real data.

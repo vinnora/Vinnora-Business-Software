@@ -5,6 +5,7 @@
  * Meta Cloud API of the chosen account. When a channel isn't set up the message is marked "skipped".
  * Server-only.
  */
+import { blockedAmong, blockedNote } from '@/lib/automation/blocked';
 import type { MarketingSettings } from '@/lib/db/schema';
 import { str, type RawRecord } from '@/lib/finance/system';
 import { EMAIL_RE, recordSecret, unseal } from './common';
@@ -30,6 +31,8 @@ export async function sendMail(
 ): Promise<Sent> {
   const server = mailFrom(m);
   if (!server) return { status: 'skipped', message: `Email is not set up: would have sent “${mail.subject}” to ${mail.to}` };
+  // Our own sending address is shared by every workspace; a workspace's own mail server is its own business.
+  if (!m.mailServer?.apiKey && (await blockedAmong([mail.to])).size) return { status: 'failed', message: blockedNote([mail.to]) };
   // A "Send From" alias only when it is one of the workspace's sending addresses.
   const alias = (m.aliases ?? []).find((a) => a.email.toLowerCase() === str(mail.fromEmail).toLowerCase());
   const fromAddress = alias?.email || server.from;

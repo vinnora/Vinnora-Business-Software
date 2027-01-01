@@ -1,3 +1,4 @@
+import { desktopOnlyView } from '@/lib/shell/phone';
 import { ViewSwitch } from '@/components/shell/view-switch';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -105,13 +106,13 @@ async function Inventory({ params, searchParams }: PageProps<'/app/[app]/invento
     );
 
   const tabs = (
-    <nav className="flex flex-wrap gap-1 border-b border-line" aria-label="Inventory views">
+    <nav className="flex flex-wrap gap-1 border-b border-line phone:flex-nowrap phone:overflow-x-auto phone:[scrollbar-width:none]" aria-label="Inventory views">
       {VIEWS.map(([k, label]) => (
         <Link
           key={k}
           href={`${appHref}/inventory?view=${k}`}
           aria-current={view === k ? 'page' : undefined}
-          className={`-mb-px border-b-2 px-3 py-2 text-sm ${view === k ? 'border-el font-medium text-el' : 'border-transparent text-muted hover:text-gray-900'}`}
+          className={`-mb-px shrink-0 border-b-2 px-3 py-2 text-sm ${desktopOnlyView(`${appHref}/inventory`, k) ? 'phone:hidden' : ''} ${view === k ? 'border-el font-medium text-el' : 'border-transparent text-muted hover:text-gray-900'}`}
         >
           {label}
         </Link>
@@ -135,7 +136,7 @@ async function Inventory({ params, searchParams }: PageProps<'/app/[app]/invento
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
       <div>
         <h1 className="text-2xl font-semibold">Inventory</h1>
-        <p className="text-sm text-muted">{text}</p>
+        <p className="text-sm text-muted phone:hidden">{text}</p>
       </div>
       <ViewSwitch />
     </div>

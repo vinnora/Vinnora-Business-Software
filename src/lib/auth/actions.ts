@@ -16,6 +16,7 @@ import { isPlanKey, quote, TERM_MONTHS, TRIAL_DAYS } from '@/lib/pricing';
 import { trialEnd } from '@/lib/billing';
 import { foundingOfferOpen } from '@/lib/platform/offer';
 import { seedWorkspace } from '@/lib/metadata/seed';
+import { reportError } from '@/lib/ops/report';
 import { isBusinessType } from '@/lib/crm/business-type';
 import { applyBusinessType } from '@/lib/crm/business-type-apply';
 import { isValidGSTIN, stateCodeOf } from '@/lib/india';
@@ -23,6 +24,7 @@ import { getCurrentUser } from './current';
 import { forgetGoogleSignup, pendingGoogleSignup } from './google';
 import { checkResetToken, resetToken } from './password-reset';
 import { destroySession } from './session';
+import { mayCreateWorkspace } from './invitation';
 import { passwordProblem } from './sharing';
 import { auditSignIn, safeNext, startSession, userByEmail } from './sign-in';
 
@@ -44,6 +46,7 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
   const keep = { company: raw.company, name: raw.name, email: raw.email, state: raw.state, gstin: raw.gstin };
   const fail = (error: string, step: number): AuthState => ({ error, fields: keep, step });
 
+  if (!mayCreateWorkspace(String(form.get('invite') ?? ''))) return fail('Vinnora is open by invitation only for now. Ask us for an invitation code.', 0);
   // Signed up with Google: the email is the verified Google one, and there is no password to set.
   const google = await pendingGoogleSignup();
   const account = accountSchema.safeParse({ name: raw.name || google?.name || '', email: google?.email ?? raw.email });
@@ -161,13 +164,14 @@ export async function requestPasswordReset(_prev: AuthState, form: FormData): Pr
     const link = `${await siteOrigin()}/reset-password?token=${encodeURIComponent(await resetToken(user))}`;
     const r = await sendEmail({
       fromName: 'Vinnora',
+      account: true,
       to: [user.email],
       subject: 'Reset your Vinnora password',
       text: `Hello ${user.name.split(' ')[0]},\n\nSomeone (hopefully you) asked to reset the password for ${user.email}.\n\nChoose a new password here:\n${link}\n\nThe link works for one hour, once. If you didn't ask for this, ignore this email; your password stays the same.\n\nVinnora`,
     }).catch((e: Error) => ({ status: 'failed' as const, message: e.message }));
     // Without an email service in development, the link goes to the server log instead.
     if (r.status !== 'done' && process.env.NODE_ENV !== 'production') console.info(`[password reset] ${user.email}: ${link}`);
-    if (r.status === 'failed') console.error(`[password reset] ${r.message}`);
+    if (r.status === 'failed') reportError('password reset', r.message);
     await audit(
       { orgId: user.orgId, userId: user.id, name: user.name, email: user.email },
       { category: 'sign-in', action: 'password.reset-requested', summary: 'Asked for a password reset link', details: { emailSent: r.status === 'done' } },

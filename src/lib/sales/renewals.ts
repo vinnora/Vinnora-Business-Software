@@ -8,6 +8,7 @@ import { records } from '@/lib/db/schema';
 import { addMonths } from '@/lib/finance/hooks';
 import { adminContext, isId, num, patchData, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { dateFromToday, formatDateIN } from '@/lib/india';
+import { reportError } from '@/lib/ops/report';
 
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 
@@ -63,5 +64,5 @@ export async function runSalesDailyIfDue(orgId: string, timeZone: string) {
   ran.set(orgId, today);
   const cu = await adminContext(orgId);
   if (!cu) return;
-  await renewals(cu, today).catch((e) => console.error('[sales daily] renewals', e));
+  await renewals(cu, today).catch((e) => reportError('sales daily', e, 'renewals'));
 }

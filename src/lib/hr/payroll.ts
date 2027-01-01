@@ -13,6 +13,7 @@ import { describeObject } from '@/lib/metadata/describe';
 import { adminContext, isId, isoDay, num, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { eqData } from '@/lib/inventory/stock';
 import { INPUT_TYPES } from '@/lib/metadata/hr-objects';
+import { reportError } from '@/lib/ops/report';
 import { eachDay, employees, holidayDays, hrSave, isCurrent, publicHoliday, scheduleOf, weekday, type Schedule, type Values } from './common';
 import { balances, leaveType } from './leave';
 import { carValue, monthlyTds, monthsBetween, NOTHING_DECLARED, pfCeiling, providentFund, RATES_CHECKED_TO, taxYear, yearStart, type Declared, type YearPay } from './statutory';
@@ -677,7 +678,7 @@ export async function approveRun(cu: CU, runId: string): Promise<Result> {
       { account: ACCOUNT.salaryPayable, credit: t.net },
     ],
   }).catch((e) => {
-    console.error('[payroll] posting', e);
+    reportError('payroll', e, 'posting');
     return null;
   });
   return { ok: true, message: `${slips.length} payslip(s) approved; net pay ₹${t.net}${je ? ', journal entry posted' : ' (no journal entry: load the accounting setup in Settings → Finance)'}` };

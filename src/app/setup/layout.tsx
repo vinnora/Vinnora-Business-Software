@@ -3,7 +3,8 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { UserMenu } from '@/components/user-menu';
-import { SetupNav, SetupNavMobile } from '@/components/setup/setup-nav';
+import { SetupNav } from '@/components/setup/setup-nav';
+import { PhoneGate } from '@/components/mobile/phone-gate';
 import { SandboxBadge } from '@/components/shell/sandbox-badge';
 import { hasSystemPermission, isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { elementVars } from '@/lib/elements';
@@ -19,17 +20,18 @@ export default function SetupLayout({ children }: LayoutProps<'/setup'>) {
         <SetupHeader />
       </Suspense>
       <div className="flex">
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-64 shrink-0 overflow-y-auto border-r border-line bg-white md:block">
+        <aside className="sticky top-14 h-[calc(100vh-3.5rem)] w-64 shrink-0 overflow-y-auto border-r border-line bg-white phone:hidden">
           <Suspense fallback={<div className="p-3 text-sm text-muted">Loading…</div>}>
             <SetupMenu />
           </Suspense>
         </aside>
         <main className="min-w-0 flex-1 px-4 py-5 sm:px-8">
-          {/* Small screens have no side menu: a folded one above the page instead. */}
+          {/* Settings are for a larger screen (lib/shell/phone). */}
           <Suspense fallback={null}>
-            <SetupMenu mobile />
+            <PhoneGate home="/" homeLabel="Back to your apps">
+              {children}
+            </PhoneGate>
           </Suspense>
-          {children}
         </main>
       </div>
     </div>
@@ -37,13 +39,11 @@ export default function SetupLayout({ children }: LayoutProps<'/setup'>) {
 }
 
 /** The Settings menu for the app the user is working in. */
-async function SetupMenu({ mobile }: { mobile?: boolean }) {
+async function SetupMenu() {
   const cu = await requireSetupAccess();
   const app = await currentSetupApp(cu);
   const a = app ? { apiName: app.apiName, label: app.label } : null;
-  const developer = isDeveloper(cu);
-  const platformAdmin = isPlatformAdmin(cu);
-  return mobile ? <SetupNavMobile app={a} developer={developer} platformAdmin={platformAdmin} /> : <SetupNav app={a} developer={developer} platformAdmin={platformAdmin} />;
+  return <SetupNav app={a} developer={isDeveloper(cu)} platformAdmin={isPlatformAdmin(cu)} />;
 }
 
 async function SetupHeader() {

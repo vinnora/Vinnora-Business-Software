@@ -65,7 +65,7 @@ const save = (s: Saved) => {
   }
 };
 
-export function MascotCompanion({ raised = false }: { raised?: boolean }) {
+export function MascotCompanion() {
   const [ready, setReady] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [pos, setPos] = useState<{ right: number; bottom: number } | null>(null);
@@ -253,8 +253,7 @@ export function MascotCompanion({ raised = false }: { raised?: boolean }) {
 
   if (!ready) return null;
 
-  // On phones the CRM's tab bar sits at the bottom; stand above it.
-  const base = pos ?? { right: 16, bottom: raised && window.innerWidth < 768 ? 84 : 16 };
+  const base = pos ?? { right: 16, bottom: 16 };
   if (hidden) {
     return (
       <button

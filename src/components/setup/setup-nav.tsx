@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { isStdApp, SETTINGS_APPS, type StdAppName } from '@/lib/app-scope';
 import { APP_SETTINGS, commonSettingsFor, DEVELOPER_SETTINGS, PLATFORM_SETTINGS, type SettingItem } from '@/lib/settings-catalog';
 
@@ -70,21 +70,5 @@ export function SetupNav({ app, developer, platformAdmin }: { app: { apiName: st
         </>
       )}
     </nav>
-  );
-}
-
-/** Small screens: the same menu, folded above the page. It folds again after each move (the key changes with the page). */
-export function SetupNavMobile({ app, developer, platformAdmin }: { app: { apiName: string; label: string } | null; developer: boolean; platformAdmin?: boolean }) {
-  const pathname = usePathname();
-  return (
-    <details key={pathname} className="card group mb-4 md:hidden">
-      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
-        Settings menu
-        <ChevronDown className="h-4 w-4 text-muted transition group-open:rotate-180" />
-      </summary>
-      <div className="border-t border-line">
-        <SetupNav app={app} developer={developer} platformAdmin={platformAdmin} />
-      </div>
-    </details>
   );
 }

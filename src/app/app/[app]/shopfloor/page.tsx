@@ -83,11 +83,11 @@ async function ShopFloor({ params, searchParams }: PageProps<'/app/[app]/shopflo
   }
   const allOps = (await rawRecords(orgId, 'MfgOperation', undefined, 20000)).filter((o) => QUEUE.includes(str(o.data.status)));
   const scanForm = (
-    <form action={self} className="flex items-end gap-2">
+    <form action={self} className="flex items-end gap-2 phone:w-full">
       {wcId && <input type="hidden" name="wc" value={wcId} />}
       <label className="text-sm">
         <span className="block text-xs text-muted">Scan a work order, lot / serial no. or product barcode</span>
-        <input name="q" defaultValue={code} className="field-input w-80" autoFocus={!one(sp.op)} placeholder="Scan or type…" />
+        <input name="q" defaultValue={code} className="field-input desk:w-80" autoFocus={!one(sp.op)} placeholder="Scan or type…" />
       </label>
       <button className="btn-secondary">
         <ScanLine className="h-4 w-4" /> Find

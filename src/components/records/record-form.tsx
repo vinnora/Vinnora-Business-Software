@@ -9,6 +9,7 @@ import { newRequestKey, NO_ANSWER } from '@/components/ui/use-once';
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
 import { STATES } from '@/lib/india';
 import { COPY_RULES } from '@/lib/metadata/field-rules';
+import { phoneFields } from '@/lib/data/phone-fields';
 import { formInput } from '@/lib/data/form-input';
 import { formFields, keepChanges, openedFields } from '@/lib/data/form-diff';
 import type { SaveMessage } from '@/lib/data/records';
@@ -101,6 +102,14 @@ export function RecordForm({
   const sections = extra.length ? [...layoutSections.slice(0, 1), { id: 'extra', label: 'Also needed', columns: 2 as const, fields: [extra.filter((_, i) => i % 2 === 0), extra.filter((_, i) => i % 2 === 1)] }, ...layoutSections.slice(1)] : layoutSections;
   const current = startValues(sections.flatMap((s) => s.fields.flat()), { ...values, ...(state?.values || {}) }, !id && !state);
   const errors = state?.fieldErrors || {};
+  // Phones start with the few fields that matter; the others wait under "More details", and come out by
+  // themselves when one of them needs attention. They are in the form all along, so their defaults are saved.
+  const allFields = sections.flatMap((s) => rowMajor(s.fields));
+  const first = phoneFields(object, allFields, values);
+  for (const f of extra) first.add(f.apiName);
+  const waiting = allFields.filter((f) => f.editable && f.type !== 'spacer' && !first.has(f.apiName));
+  const [more, setMore] = useState(false);
+  const unfolded = more || waiting.some((f) => errors[f.apiName]);
   // Values of controlling dropdowns, so dependent dropdowns can filter as the user changes them.
   const [live, setLive] = useState<Record<string, string>>({});
   const errorRef = useRef<HTMLDivElement>(null);
@@ -188,15 +197,15 @@ export function RecordForm({
 
   const actions = (
     <>
-      <Link href={cancelHref} scroll={!inline} data-discard className="btn-secondary">
+      <Link href={cancelHref} scroll={!inline} data-discard className="btn-secondary phone:flex-1 phone:!py-3">
         Cancel
       </Link>
       {!id && (
-        <button name="saveAndNew" value="1" className="btn-secondary" disabled={pending}>
+        <button name="saveAndNew" value="1" className="btn-secondary phone:hidden" disabled={pending}>
           Save &amp; New
         </button>
       )}
-      <button className="btn-primary" disabled={pending}>
+      <button className="btn-primary phone:flex-[2] phone:!py-3" disabled={pending}>
         {pending ? 'Saving…' : `Save ${objectLabel}`}
       </button>
     </>
@@ -214,7 +223,7 @@ export function RecordForm({
         startTransition(() => action(fd));
       }}
       onChange={syncCopies}
-      className={inline ? 'space-y-4' : 'space-y-5'}
+      className={`${inline ? 'space-y-4' : 'space-y-5'} phone:space-y-4`}
       noValidate
     >
       <input type="hidden" name="app" value={app} />
@@ -256,13 +265,18 @@ export function RecordForm({
       <Toasts items={toasts} onClose={closeToast} />
 
       {sections.map((s, n) => (
-        <section key={s.id} className="card overflow-hidden">
-          <h2 className="border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark">{s.label}</h2>
+        <section
+          key={s.id}
+          // Folded on a phone: just the first fields, without the cards and headings around them.
+          className={`card overflow-hidden ${unfolded ? (s.fields.flat().some((f) => f.editable) ? '' : 'phone:hidden') : s.fields.flat().some((f) => first.has(f.apiName)) ? 'phone:overflow-visible phone:rounded-none phone:border-0 phone:bg-transparent' : 'phone:hidden'}`}
+        >
+          <h2 className={`border-b border-line bg-el-tint/60 px-5 py-2.5 text-sm font-semibold text-el-dark phone:px-4 ${unfolded ? '' : 'phone:hidden'}`}>{s.label}</h2>
           {/* Row by row across the columns, so fields side by side line up and no column leaves a gap. */}
-          <div className={`grid items-start gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''}`}>
+          <div className={`grid items-start gap-x-8 gap-y-4 p-5 ${s.columns === 2 ? 'md:grid-cols-2' : ''} ${unfolded ? 'phone:p-4' : 'phone:p-0'}`}>
             {rowMajor(s.fields).map((f) => (
               <FieldInput
                 key={f.apiName}
+                offPhone={!f.editable || !(unfolded || first.has(f.apiName))}
                 field={f}
                 value={current[f.apiName]}
                 refName={refNames[f.apiName]}
@@ -273,11 +287,17 @@ export function RecordForm({
             ))}
           </div>
           {/* In place on the record page: Cancel and Save are the foot of the last details card. */}
-          {inline && n === sections.length - 1 && <div className="flex flex-wrap items-center justify-center gap-2 border-t border-line bg-gray-50 px-5 py-3">{actions}</div>}
+          {inline && n === sections.length - 1 && <div className="flex flex-wrap items-center justify-center gap-2 border-t border-line bg-gray-50 px-5 py-3 phone:hidden">{actions}</div>}
         </section>
       ))}
 
-      {!inline && <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">{actions}</div>}
+      {waiting.length > 0 && !unfolded && (
+        <button type="button" className="btn-secondary w-full !py-3 desk:hidden" onClick={() => setMore(true)}>
+          <Plus className="h-4 w-4" /> More details
+        </button>
+      )}
+
+      <div className={`sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 phone:flex-nowrap phone:pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${inline ? 'desk:hidden' : ''}`}>{actions}</div>
     </form>
   );
 }
@@ -381,7 +401,7 @@ function fillStateFromGstin(e: React.ChangeEvent<HTMLInputElement>) {
 
 function Label({ f, htmlFor }: { f: FormField; htmlFor: string }) {
   return (
-    <label htmlFor={htmlFor} className="mb-1 flex items-center gap-1 text-xs font-medium text-gray-700">
+    <label htmlFor={htmlFor} className="mb-1 flex items-center gap-1 text-xs font-medium text-gray-700 phone:text-sm">
       {f.required && <span className="text-red-500" aria-hidden>*</span>}
       {f.label}
       {f.helpText && (
@@ -400,6 +420,7 @@ export function FieldInput({
   error,
   controllingValue,
   onChangeValue,
+  offPhone,
 }: {
   field: FormField;
   value: unknown;
@@ -407,7 +428,10 @@ export function FieldInput({
   error?: string;
   controllingValue?: string;
   onChangeValue: (v: string) => void;
+  /** Left out of a phone's form (still sent with it). */
+  offPhone?: boolean;
 }) {
+  const wrap = offPhone ? 'phone:hidden' : undefined;
   const id = useContext(FieldIds) + f.apiName;
   const name = `f:${f.apiName}`;
   const str = value === null || value === undefined ? '' : String(value);
@@ -416,14 +440,14 @@ export function FieldInput({
   const common = { id, name, 'aria-invalid': Boolean(error), 'aria-describedby': describedBy, disabled: !f.editable };
 
   // The empty cell beside Salutation on person records.
-  if (f.type === 'spacer') return <div aria-hidden className="hidden md:block" />;
+  if (f.type === 'spacer') return <div aria-hidden className="hidden md:block phone:hidden" />;
   let input: React.ReactNode;
   switch (f.type) {
     case 'checkbox':
       return (
-        <div>
+        <div className={wrap}>
           <input type="hidden" name={`cb:${f.apiName}`} value="1" />
-          <label className="inline-flex items-center gap-2 pt-5 text-sm">
+          <label className="inline-flex items-center gap-2 pt-5 text-sm phone:w-full phone:py-2 phone:text-base">
             <input type="checkbox" {...common} value="true" defaultChecked={value === true || value === 'true'} className="h-4 w-4 accent-[var(--el-primary)]" />
             {f.label}
           </label>
@@ -507,7 +531,7 @@ export function FieldInput({
   }
 
   return (
-    <div>
+    <div className={wrap}>
       <Label f={f} htmlFor={id} />
       {input}
       {error && (

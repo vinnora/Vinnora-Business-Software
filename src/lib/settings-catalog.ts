@@ -79,7 +79,7 @@ export const DEVELOPER_SETTINGS: SettingGroup[] = [
 export const PLATFORM_SETTINGS: SettingGroup[] = [
   {
     title: 'Vinnora Platform',
-    items: [{ label: 'Subscribers', href: '/setup/subscribers', keywords: 'subscribers customers tenants workspaces companies plan payments renewals suspend reactivate extend trial expired console back office' }],
+    items: [{ label: 'Subscribers', href: '/setup/subscribers', keywords: 'subscribers customers tenants workspaces companies plan payments renewals suspend reactivate extend trial expired console back office' }, { label: 'Service Status', href: '/setup/service', keywords: 'health monitoring errors failures alerts backup scheduler jobs disk email bounced blocked commit version uptime logs' }],
   },
 ];
 

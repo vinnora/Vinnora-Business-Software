@@ -14,6 +14,7 @@ import { takePayment } from '@/lib/billing/settle';
 import { capturePayment, createOrder, fetchPayment, razorpayConfigured, razorpayKeyId, validCheckoutSignature } from '@/lib/billing/razorpay';
 import type { Subscription } from '@/lib/db/schema';
 import { appsLabel, quote, TERM_MONTHS, type Selection } from '@/lib/pricing';
+import { reportError } from '@/lib/ops/report';
 
 type Fail = { ok: false; error: string };
 
@@ -68,7 +69,7 @@ export async function startCheckout(raw: RawSelection): Promise<CheckoutStart> {
   try {
     order = await createOrder(c.amount * 100, `org_${cu.org.id.slice(0, 8)}_${Date.now().toString(36)}`, { orgId: cu.org.id, plan: sel.plan, apps: sel.apps.join(','), months: String(sel.months), users: String(sel.users) });
   } catch (e) {
-    console.error('[billing] create order', e);
+    reportError('billing', e, 'create order');
     return { ok: false, error: 'Could not reach the payment service. Try again in a minute.' };
   }
   await rememberOrder(cu.org.id, newOrder(order.id, sel, c));
@@ -102,7 +103,7 @@ export async function confirmCheckout(r: { orderId: string; paymentId: string; s
     if (p.status === 'authorized') p = await capturePayment(p.id, p.amount);
     if (p.status !== 'captured') return { ok: false, error: 'The payment has not gone through yet. If money left your account, it is refunded automatically.' };
   } catch (e) {
-    console.error('[billing] confirm', e);
+    reportError('billing', e, 'confirm');
     return { ok: false, error: 'Could not check the payment. If it went through, your plan updates within a few minutes.' };
   }
   // 'already': the webhook got there first and recorded it.

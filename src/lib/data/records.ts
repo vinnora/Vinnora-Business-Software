@@ -11,6 +11,7 @@ import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engin
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
 import { stateCodeOf, STATES } from '@/lib/india';
+import { reportError } from '@/lib/ops/report';
 import { AccessError, fieldAccess, objectAccess, recordAccess } from './access';
 import { matchCondition, resolveToken } from './conditions';
 import { decryptValue, maskValue } from './crypto';
@@ -576,7 +577,7 @@ export async function allOrNothing<T>(fn: () => Promise<T>): Promise<T> {
     return await inTransaction(fn);
   } catch (e) {
     if (!outermost || e instanceof RecordError || e instanceof AccessError) throw e;
-    console.error('[records] nothing was saved', e);
+    reportError('records', e, 'nothing was saved');
     throw new RecordError('Something went wrong, so nothing was saved. Please try again.', 500);
   }
 }

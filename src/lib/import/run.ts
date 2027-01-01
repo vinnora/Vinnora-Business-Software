@@ -7,6 +7,7 @@ import { getDb } from '@/lib/db';
 import { records, users } from '@/lib/db/schema';
 import { describeObject, getRecordTypes, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed } from '@/lib/metadata/field-types';
+import { reportError } from '@/lib/ops/report';
 import { RECORD_ID, RECORD_TYPE, type ImportField, type ImportOptions, type ImportRowResult } from './types';
 import { parseBoolean, parseDate, parseDateTime, parseNumber, parseTime, splitList } from './values';
 
@@ -255,7 +256,7 @@ export async function importBatch(cu: CU, apiName: string, mapping: string[], ro
     } catch (e) {
       if (e instanceof RecordError) out.push({ row: rowNo, status: 'failed', error: saveError(e) });
       else {
-        console.error('Import row failed', e);
+        reportError('import', e, 'row failed');
         out.push({ row: rowNo, status: 'failed', error: 'Unexpected error while saving this row' });
       }
     }

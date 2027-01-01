@@ -7,7 +7,9 @@ import { Suspense } from 'react';
 import { Search, Settings } from 'lucide-react';
 import { ElementIcon } from '@/components/icons';
 import { UserMenu } from '@/components/user-menu';
-import { MobileTabs } from '@/components/mobile/mobile-tabs';
+import { MobileTabs, type PhoneLink } from '@/components/mobile/mobile-tabs';
+import { PhoneGate } from '@/components/mobile/phone-gate';
+import { onPhoneMenu, PHONE_FIRST } from '@/lib/shell/phone';
 import { SaveNotices } from '@/components/records/save-notices';
 import { AppSwitcher } from '@/components/shell/app-switcher';
 import { objectInApp, PAGE_LABELS, pageInApp } from '@/lib/app-scope';
@@ -28,6 +30,7 @@ import { financeOf } from '@/lib/finance/settings';
 import { CRM_APP } from '@/lib/metadata/standard-objects';
 import { MascotCompanion } from '@/components/mascot/companion';
 import { getApp, listApps, listObjects } from '@/lib/metadata/queries';
+import { reportError } from '@/lib/ops/report';
 
 /** The app's name, for pages without a title of their own (e.g. its home). */
 export async function generateMetadata({ params }: LayoutProps<'/app/[app]'>): Promise<Metadata> {
@@ -45,8 +48,8 @@ export default function AppLayout({ children, params }: LayoutProps<'/app/[app]'
   );
 }
 
-/** Height of the fixed header and tab bar, so sticky bars inside a page sit just below them. */
-const SHELL_HEIGHT = '103px';
+/** Height of the fixed header and tab bar (phones have no tab bar), so sticky bars inside a page sit just below them. */
+const SHELL_HEIGHT = '[--shell-h:103px] phone:[--shell-h:3.5rem]';
 
 async function Shell({ children, params }: { children: React.ReactNode; params: Promise<{ app: string }> }) {
   const { app: appName } = await params;
@@ -59,7 +62,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
     const origin = await siteOrigin();
     after(async () => {
       const { runDailyIfDue } = await import('@/lib/finance/daily');
-      await runDailyIfDue(org.id, org.timezone, last, origin).catch((e) => console.error('[finance daily]', e));
+      await runDailyIfDue(org.id, org.timezone, last, origin).catch((e) => reportError('finance daily', e, '', { org: org.id }));
     });
   }
   // Contract renewals and renewal reminders, once a day from any app.
@@ -69,11 +72,11 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
       const { runSalesDailyIfDue } = await import('@/lib/sales/renewals');
       await runSalesDailyIfDue(org.id, org.timezone);
       const { runInventoryDailyIfDue } = await import('@/lib/inventory/daily');
-      await runInventoryDailyIfDue(org.id, org.timezone).catch((e) => console.error('[inventory daily]', e));
+      await runInventoryDailyIfDue(org.id, org.timezone).catch((e) => reportError('inventory daily', e, '', { org: org.id }));
       const { runHrDailyIfDue } = await import('@/lib/hr/daily');
-      await runHrDailyIfDue(org.id, org.timezone).catch((e) => console.error('[people daily]', e));
+      await runHrDailyIfDue(org.id, org.timezone).catch((e) => reportError('people daily', e, '', { org: org.id }));
       const { runFleetDailyIfDue } = await import('@/lib/fleet/core');
-      await runFleetDailyIfDue(org.id, org.timezone).catch((e) => console.error('[fleet daily]', e));
+      await runFleetDailyIfDue(org.id, org.timezone).catch((e) => reportError('fleet daily', e, '', { org: org.id }));
     });
   }
   // Marketing (queued messages, campaigns, journeys, social streams) and service (SLA breaches,
@@ -83,9 +86,9 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
     const origin = await siteOrigin();
     after(async () => {
       const { runMarketingIfDue } = await import('@/lib/marketing/runner');
-      await runMarketingIfDue(orgId, origin).catch((e) => console.error('[marketing]', e));
+      await runMarketingIfDue(orgId, origin).catch((e) => reportError('marketing', e, '', { org: orgId }));
       const { runServiceIfDue } = await import('@/lib/service/runner');
-      await runServiceIfDue(orgId).catch((e) => console.error('[service]', e));
+      await runServiceIfDue(orgId).catch((e) => reportError('service', e, '', { org: orgId }));
     });
   }
   if (!app || !(cu.profile?.appAccess || []).includes(app.apiName)) notFound();
@@ -143,13 +146,33 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
   const merged = new Set(pairs.map((p) => p.list));
   const navTabs = tabs.filter((t) => !merged.has(t.href));
 
+  // A phone's own menu: no tab bar and no Overview | List switch there, so both pages of a pair are listed.
+  const own = (key: string) => tabs.find((t) => t.key === key);
+  const home = own('home') ?? { label: 'Home', href: `/app/${app.apiName}`, icon: 'home' };
+  const phoneMenu: PhoneLink[] = [
+    ...tabs.filter((t) => t.key !== 'home' && onPhoneMenu(t.key)),
+    ...pairs.filter((p) => !tabs.some((t) => t.href === p.list) && onPhoneMenu(p.list.split('/')[3])).map((p) => ({ label: p.listLabel, href: p.list, icon: byApi.get(p.list.split('/')[3])?.icon ?? 'box' })),
+  ].map(({ label, href, icon }) => ({ label, href, icon }));
+  const isCrm = app.apiName === CRM_APP;
+  const phoneNew: PhoneLink[] = app.navItems
+    .map((k) => byApi.get(k))
+    .filter((o) => o !== undefined && onPhoneMenu(o.apiName) && objectAccess(cu, o.apiName).create && tabs.some((t) => t.key === o.apiName))
+    .map((o) => ({ label: o!.label, href: isCrm && o!.apiName === 'Enquiry' ? `/app/${app.apiName}/quick` : `/app/${app.apiName}/${o!.apiName}/new`, icon: o!.icon }));
+  // Field sales start with today's calls and sharing a quotation; other apps with their first pages.
+  const phoneFirst: PhoneLink[] = isCrm
+    ? [
+        ...(objectAccess(cu, 'FollowUp').read ? [{ label: 'Today', href: `/app/${app.apiName}/today`, icon: 'calendar-clock' }] : []),
+        ...(objectAccess(cu, 'Quotation').read ? [{ label: 'Share Quote', href: `/app/${app.apiName}/share`, icon: 'send' }] : []),
+      ]
+    : [...(PHONE_FIRST[app.apiName] ?? []).map((k) => phoneMenu.find((m) => m.href === `/app/${app.apiName}/${k}`)).filter((m) => m !== undefined), ...phoneMenu].filter((m, i, all) => all.indexOf(m) === i).slice(0, 2);
+
   const canSetup = hasSystemPermission(cu, 'viewSetup') || hasSystemPermission(cu, 'customizeApplication');
   const reminders = objectAccess(cu, 'FollowUp').read ? await dueReminders(cu) : null;
   // A timer for logging time from any page (see Timesheets).
   const timer = objectAccess(cu, 'Timesheet').create ? await (await import('@/lib/service/timesheets')).runningTimer(cu.org.id, cu.user.id) : null;
 
   return (
-    <div className="min-h-screen" style={{ ...elementVars(app.element), '--shell-h': SHELL_HEIGHT } as React.CSSProperties}>
+    <div className={`min-h-screen ${SHELL_HEIGHT}`} style={elementVars(app.element) as React.CSSProperties}>
       {/* Header and tabs stay fixed at the top while the page scrolls. */}
       <div className="sticky top-0 z-40 shadow-sm">
         <header className="bg-el-gradient text-white">
@@ -162,7 +185,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold leading-tight">
                   {app.label}
-                  {isAppKey(app.apiName) && <span className="font-normal text-white/75"> · {APP_CATALOG[app.apiName].subtitle}</span>}
+                  {isAppKey(app.apiName) && <span className="font-normal text-white/75 phone:hidden"> · {APP_CATALOG[app.apiName].subtitle}</span>}
                 </div>
                 <div className="truncate text-[11px] leading-tight text-white/70">{cu.org.name}</div>
               </div>
@@ -176,10 +199,15 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
                 <Search className="h-5 w-5" />
               </Link>
               {cu.org.parentOrgId && <SandboxBadge name={cu.org.sandboxName ?? ''} canDeploy={hasSystemPermission(cu, 'customizeApplication') && isDeveloper(cu)} />}
-              {objectAccess(cu, 'Timesheet').create && <HeaderTimer running={timer ? { since: String(timer.data.timerStartedAt ?? ''), label: String(timer.data.description || timer.name) } : null} />}
+              {objectAccess(cu, 'Timesheet').create && (
+                // On a phone only while one is running, to stop it; starting one is on the task's page.
+                <span className={timer ? undefined : 'phone:hidden'}>
+                  <HeaderTimer running={timer ? { since: String(timer.data.timerStartedAt ?? ''), label: String(timer.data.description || timer.name) } : null} />
+                </span>
+              )}
               {reminders && <ReminderBell items={reminders.items} total={reminders.total} appHref={`/app/${app.apiName}`} />}
               {canSetup && (
-                <Link href={`/setup?app=${app.apiName}`} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/15" title="Settings" aria-label="Settings">
+                <Link href={`/setup?app=${app.apiName}`} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/15 phone:hidden" title="Settings" aria-label="Settings">
                   <Settings className="h-5 w-5" />
                 </Link>
               )}
@@ -187,18 +215,21 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
             </div>
           </div>
         </header>
-        <AppTabs tabs={navTabs} editHref={hasSystemPermission(cu, 'customizeApplication') ? `/setup/navigation?app=${app.apiName}` : undefined} />
+        <div className="phone:hidden">
+          <AppTabs tabs={navTabs} editHref={hasSystemPermission(cu, 'customizeApplication') ? `/setup/navigation?app=${app.apiName}` : undefined} />
+        </div>
       </div>
-      <main className={`px-4 pt-5 sm:px-6 md:pb-5 ${app.apiName === CRM_APP ? 'pb-24' : 'pb-5'}`}>
+      <main className="px-4 pb-5 pt-5 sm:px-6 phone:pb-24 phone:pt-4 phone:[html[data-form-open]_&]:pb-0">
         <BillingNotice subscription={cu.org.subscription} isAdmin={hasSystemPermission(cu, 'customizeApplication')} />
         <Suspense>
           <SaveNotices />
         </Suspense>
-        {children}
+        <PhoneGate home={`/app/${app.apiName}`}>{children}</PhoneGate>
       </main>
-      {/* The phone tab bar is for field sales: today's follow-ups, quick add, share a quote. */}
-      {app.apiName === CRM_APP && <MobileTabs base={`/app/${app.apiName}`} />}
-      <MascotCompanion raised={app.apiName === CRM_APP} />
+      <MobileTabs tabs={[home, ...phoneFirst].map(({ label, href, icon }) => ({ label, href, icon }))} create={phoneNew} menu={phoneMenu} />
+      <div className="phone:hidden">
+        <MascotCompanion />
+      </div>
     </div>
   );
 }

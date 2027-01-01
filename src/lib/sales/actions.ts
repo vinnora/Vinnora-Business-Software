@@ -17,6 +17,7 @@ import { isId, isoDay, num, rawRecord, rawRecords, str } from '@/lib/finance/sys
 import { describeObject } from '@/lib/metadata/describe';
 import { CALL_OUTCOMES } from '@/lib/metadata/standard-objects';
 import { allowedFrom, routeTemplate, type RoutedEmail } from '@/lib/templates/email-routing';
+import { reportError } from '@/lib/ops/report';
 import { documentEmail, isFollowing } from './rules';
 import { enrichFromEmail } from './enrich';
 import { dispatchOrder, type DispatchInput } from './fulfil';
@@ -348,7 +349,9 @@ export async function logQueuedCall(
           const subject = await renderTemplate(cu, obj, rel.id, rel.values, str(t.data.subject));
           const text = await renderTemplate(cu, obj, rel.id, rel.values, str(t.data.body));
           await saveRecord(cu, 'FollowUp', null, { ...link, name: `Emailed: ${subject}`.slice(0, 255), type: 'Email', status: 'Completed', dueDate: isoDay(), comments: `To ${to}\n\n${text}`.slice(0, 5000) });
-          after(() => sendEmail({ fromName: cu.user.name || cu.org.name, replyTo: cu.user.email, to: [to], subject, text }).then((r) => r.status === 'failed' && console.error('[call email]', r.message)));
+          after(() => sendEmail({ fromName: cu.user.name || cu.org.name, replyTo: cu.user.email, to: [to], subject, text }).then((r) => {
+            if (r.status === 'failed') reportError('call email', r.message);
+          }));
           message += ` · emailed ${to}`;
         } else message += ' · no email address to write to';
       }

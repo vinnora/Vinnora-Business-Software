@@ -5,6 +5,7 @@
  */
 import { adminContext, isId, isoDay, patchData, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
 import { dateFromToday, formatDateIN } from '@/lib/india';
+import { reportError } from '@/lib/ops/report';
 import { reserveByDate } from './allocation';
 import { recurringCounts } from './operations';
 import { periodicChecks } from './quality';
@@ -55,7 +56,7 @@ export async function inventoryDaily(cu: CU, today = isoDay()) {
     try {
       await fn();
     } catch (e) {
-      console.error('[inventory daily]', name, e);
+      reportError('inventory daily', e, name);
     }
   };
   if (s?.autoReplenish !== false) await step('replenish', () => replenish(cu, { automaticOnly: true }));

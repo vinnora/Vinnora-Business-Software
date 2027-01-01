@@ -8,6 +8,7 @@ import { getDb } from '@/lib/db';
 import { objects, orgs, records, users, type OrgSettings, type ServiceSettings } from '@/lib/db/schema';
 import { isId, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { mToken, openMToken } from '@/lib/marketing/common';
+import { reportError } from '@/lib/ops/report';
 
 export type Values = Record<string, unknown>;
 export type Result = { ok: true; message: string; id?: string; href?: string } | { ok: false; error: string };
@@ -121,7 +122,7 @@ export async function emailUsers(cu: CU, userIds: unknown[], subject: string, te
   if (!to.length) return;
   const { sendOrQueue } = await import('@/lib/automation/outbox');
   const r = await sendOrQueue(cu.org.id, { kind: 'email', payload: { fromName: cu.org.name, to, subject, text } });
-  if (r.status === 'failed') console.error('[service email]', r.message);
+  if (r.status === 'failed') reportError('service email', r.message, '', { org: cu.org.id });
 }
 
 /** {{name}} style placeholders. */

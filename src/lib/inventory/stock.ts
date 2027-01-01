@@ -10,6 +10,7 @@ import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { INWARD_MOVES, OUTWARD_MOVES } from '@/lib/metadata/inventory-objects';
+import { reportError } from '@/lib/ops/report';
 
 export type Values = Record<string, unknown>;
 
@@ -497,7 +498,7 @@ async function warnShort(cu: CU, move: RawRecord, product: RawRecord) {
     { quiet: true, skipDuplicateCheck: true },
   ).catch((e) => {
     if (!isRefusal(e)) throw e;
-    console.error('[inventory] below zero to-do', move.name, e);
+    reportError('inventory', e, `below zero to-do ${move.name}`);
   });
 }
 
@@ -643,7 +644,7 @@ async function postMoves(cu: CU, product: RawRecord, moves: RawRecord[], worthOf
   // Anything else going wrong undoes the movement with its entry.
   const refused = (what: string, name: string) => (e: unknown) => {
     if (!isRefusal(e)) throw e;
-    console.error(what, name, e);
+    reportError('inventory', e, `${what} ${name}`);
     return null;
   };
   const actor = (await adminContext(orgId)) ?? cu;

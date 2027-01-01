@@ -4,6 +4,7 @@ import { audit } from '@/lib/audit/log';
 import { getCurrentUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { describeObject } from '@/lib/metadata/describe';
+import { reportError } from '@/lib/ops/report';
 import { parseCsv } from './csv';
 import { importBatch, ImportError } from './run';
 import { MAX_IMPORT_BYTES, MAX_IMPORT_CHARS, MAX_IMPORT_COLUMNS, MAX_IMPORT_ROWS, type BatchResult, type ImportOptions, type ParseResult } from './types';
@@ -34,7 +35,7 @@ export async function parseImportFile(form: FormData): Promise<ParseResult> {
     else return { ok: false, error: 'Choose a .csv or .xlsx file' };
   } catch (e) {
     if (e instanceof ZipError) return { ok: false, error: e.message };
-    console.error('Import parse failed', e);
+    reportError('import', e, 'parse failed');
     return { ok: false, error: 'Could not read this file. Save it as .xlsx or .csv and try again.' };
   }
   if (table.length < 2) return { ok: false, error: 'The file needs a header row and at least one row of data' };

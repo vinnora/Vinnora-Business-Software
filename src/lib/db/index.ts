@@ -8,6 +8,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import { reportError } from '@/lib/ops/report';
 import * as schema from './schema';
 
 export type DB = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -39,7 +40,10 @@ async function connect(): Promise<DB> {
     const { Pool } = await import('pg');
     const { drizzle } = await import('drizzle-orm/node-postgres');
     const { migrate } = await import('drizzle-orm/node-postgres/migrator');
-    const db = drizzle(new Pool({ connectionString: url, max: 10 }), { schema });
+    const pool = new Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 10_000 });
+    // Without this, a database restart ends the whole server: idle connections report it here.
+    pool.on('error', (e) => console.error('[database] a connection was lost:', e.message));
+    const db = drizzle(pool, { schema });
     await migrate(db, { migrationsFolder });
     return db as unknown as DB;
   }
@@ -114,7 +118,7 @@ export async function inTransaction<T>(fn: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       const { value, after } = await run(db, (tx) => tx.execute(sql`set local lock_timeout = '30s'`));
-      for (const job of after) await ambient.run(undefined, async () => job()).catch((e) => console.error('[after save]', e));
+      for (const job of after) await ambient.run(undefined, async () => job()).catch((e) => reportError('after save', e));
       return value;
     } catch (e) {
       const code = codeOf(e);
@@ -132,6 +136,9 @@ export async function afterCommit(job: () => unknown): Promise<void> {
   else await job();
 }
 
+/** Runs `fn` apart from any transaction under way: what it writes stays when that one is undone. */
+export const outsideTransaction = <T>(fn: () => Promise<T>): Promise<T> => ambient.run(undefined, fn);
+
 export const inTransactionNow = () => Boolean(current());
 
 /** An extra that may fail without stopping the save: its own writes are undone and the error is logged. */
@@ -139,7 +146,7 @@ export async function attempt<T>(what: string, fn: () => Promise<T>): Promise<T 
   try {
     return await inTransaction(fn);
   } catch (e) {
-    console.error(what, e);
+    reportError('extra step', e, what);
   }
 }
 

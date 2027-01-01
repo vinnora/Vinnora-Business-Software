@@ -11,6 +11,7 @@ import { invoiceProjectAction, postProjectUpdate, salesOrderFromProjectAction } 
 import { activeUsers, addDays, isDay, mondayOf, usersById } from '@/lib/service/common';
 import { burndown, canSeeProject, projectProfit, stagesOf, tasksWithCreated } from '@/lib/service/projects';
 import { dayIndex, daysFrom, holidaysIn, loggedByTask, taskTone, toCards, today, toList } from '@/lib/service/views';
+import { PhoneRedirect } from '@/components/mobile/phone-redirect';
 import { ActionButton } from '@/components/sales/sales-buttons';
 import { MiniForm } from '@/components/manufacturing/mfg-controls';
 import { DayChart, MonthCalendar, TaskBoard, TaskTable, type ChartRow } from '@/components/service/service-ui';
@@ -57,6 +58,7 @@ async function Project({ params, searchParams }: PageProps<'/app/[app]/projects/
     <div className="space-y-5">
       <Head
         title={p.name}
+        facts
         text={[manager?.name && `Managed by ${manager.name}`, str(p.data.billing), str(p.data.status), str(p.data.endDate) && `deadline ${str(p.data.endDate)}`, `${done}/${live.length} tasks done`].filter(Boolean).join(' · ')}
         action={
           <div className="flex flex-wrap gap-2">
@@ -86,7 +88,15 @@ async function Project({ params, searchParams }: PageProps<'/app/[app]/projects/
         }
       />
       <Tabs base={base} views={VIEWS} current={view} label="Project views" />
-      {view === 'board' && <Board cu={cu} appHref={appHref} projectId={id} tasks={live} canEdit={canTask.edit} />}
+      {view === 'board' && (
+        <>
+          {/* A phone opens a project on its task list. */}
+          <PhoneRedirect to={`${base}?view=list`} />
+          <div className="phone:hidden">
+            <Board cu={cu} appHref={appHref} projectId={id} tasks={live} canEdit={canTask.edit} />
+          </div>
+        </>
+      )}
       {view === 'list' && <List cu={cu} appHref={appHref} name={p.name} tasks={one(sp.show) === 'archived' ? tasks.filter((t) => t.data.archived) : live} archived={one(sp.show) === 'archived'} />}
       {view === 'calendar' && <Calendar cu={cu} appHref={appHref} tasks={live} month={/^\d{4}-\d{2}$/.test(one(sp.month)) ? one(sp.month) : today().slice(0, 7)} base={base} canEdit={canTask.edit} />}
       {view === 'gantt' && <Gantt cu={cu} appHref={appHref} tasks={live} from={isDay(one(sp.from)) ? one(sp.from) : addDays(mondayOf(today()), -7)} base={base} canEdit={canTask.edit} />}

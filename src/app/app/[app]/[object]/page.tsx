@@ -8,6 +8,8 @@ import { Columns3, Copy, Plus, Search, Table2, TriangleAlert } from 'lucide-reac
 import { ObjectIcon } from '@/components/icons';
 import { KanbanBoard } from '@/components/records/kanban-board';
 import { RecordGrid, type GridColumn } from '@/components/records/record-grid';
+import { PhoneList } from '@/components/records/phone-list';
+import { PhoneRedirect } from '@/components/mobile/phone-redirect';
 import { ViewPicker } from '@/components/records/view-picker';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
@@ -119,7 +121,7 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="grid h-10 w-10 place-items-center rounded-lg bg-el text-white">
+        <span className="grid h-10 w-10 place-items-center rounded-lg bg-el text-white phone:hidden">
           <ObjectIcon name={obj.icon} className="h-5 w-5" />
         </span>
         <div className="min-w-0">
@@ -127,15 +129,21 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
           <ViewPicker views={views.map((v) => ({ id: v.id, name: v.name }))} current={view?.id} baseHref={base} />
         </div>
         <ViewSwitch />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <form method="get" action={base} className="relative" role="search">
+        {/* Phones: New beside the title, the search box below, and none of the desktop's tools. */}
+        {access.create && (
+          <Link href={`${base}/new`} className="btn-primary ml-auto desk:hidden">
+            <Plus className="h-4 w-4" /> New
+          </Link>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-2 phone:w-full">
+          <form method="get" action={base} className="relative phone:w-full" role="search">
             {view && <input type="hidden" name="view" value={view.id} />}
             {mode === 'board' && <input type="hidden" name="mode" value="board" />}
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <input name="q" defaultValue={q} aria-label={`Search ${obj.pluralLabel.toLowerCase()}`} placeholder={`Search ${obj.pluralLabel.toLowerCase()}…`} className="field-input w-56 pl-9" type="search" />
+            <input name="q" defaultValue={q} aria-label={`Search ${obj.pluralLabel.toLowerCase()}`} placeholder={`Search ${obj.pluralLabel.toLowerCase()}…`} className="field-input pl-9 desk:w-56" type="search" />
           </form>
           {pickable.length > 0 && (
-            <div className="inline-flex rounded-md border border-line bg-white p-0.5" role="group" aria-label="Display as">
+            <div className="inline-flex rounded-md border border-line bg-white p-0.5 phone:hidden" role="group" aria-label="Display as">
               <Link href={qs({ mode: undefined, page: undefined })} aria-current={mode === 'table' ? 'page' : undefined} className={`inline-flex items-center gap-1 rounded px-2 py-1 text-sm ${mode === 'table' ? 'bg-el text-white' : 'text-gray-600 hover:bg-gray-100'}`} title="Table">
                 <Table2 className="h-4 w-4" /> Table
               </Link>
@@ -145,31 +153,33 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
             </div>
           )}
           {obj.apiName === 'Survey' && (
-            <Link href={`/app/${app}/surveys`} className="btn-secondary">
+            <Link href={`/app/${app}/surveys`} className="btn-secondary phone:hidden">
               Board & ready-made surveys
             </Link>
           )}
           {view && mode === 'table' && (
-            <ColumnPicker
-              objectApi={obj.apiName}
-              viewId={view.id}
-              columns={cols.map((c) => c.apiName)}
-              fields={columnFields(cu, obj, obj.fields.map((f) => f.apiName)).map((f) => ({ apiName: f.apiName, label: f.label, inlineEdit: f.settings.inlineEdit === true }))}
-              baseHref={base}
-              note={view.ownerId ? 'Changes your own list view.' : hasSystemPermission(cu, 'customizeApplication') ? 'Changes this list view for everyone.' : 'Saved as your own copy of this list view.'}
-            />
+            <div className="phone:hidden">
+              <ColumnPicker
+                objectApi={obj.apiName}
+                viewId={view.id}
+                columns={cols.map((c) => c.apiName)}
+                fields={columnFields(cu, obj, obj.fields.map((f) => f.apiName)).map((f) => ({ apiName: f.apiName, label: f.label, inlineEdit: f.settings.inlineEdit === true }))}
+                baseHref={base}
+                note={view.ownerId ? 'Changes your own list view.' : hasSystemPermission(cu, 'customizeApplication') ? 'Changes this list view for everyone.' : 'Saved as your own copy of this list view.'}
+              />
+            </div>
           )}
-          <Link href={`${base}/duplicates`} className="btn-secondary" title={`Find ${obj.pluralLabel.toLowerCase()} that look like duplicates`}>
+          <Link href={`${base}/duplicates`} className="btn-secondary phone:hidden" title={`Find ${obj.pluralLabel.toLowerCase()} that look like duplicates`}>
             <Copy className="h-4 w-4" /> Find duplicates
           </Link>
           {access.create && (
-            <Link href={`${base}/new`} className="btn-primary">
+            <Link href={`${base}/new`} className="btn-primary phone:hidden">
               <Plus className="h-4 w-4" /> New
             </Link>
           )}
         </div>
         {gaps && (
-          <p role="alert" className="flex w-full items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <p role="alert" className="phone:hidden flex w-full items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               Gap in the {obj.label.toLowerCase()} number sequence: {gaps.count === 1 ? 'number' : `${gaps.count} numbers`} {gaps.missing.join(', ')}
@@ -181,13 +191,13 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
       </div>
 
       {statusField && statusValues.length > 0 && (
-        <nav aria-label={`Filter by ${statusField.label.toLowerCase()}`} className="flex flex-wrap gap-1.5">
+        <nav aria-label={`Filter by ${statusField.label.toLowerCase()}`} className="flex flex-wrap gap-1.5 phone:-mx-4 phone:flex-nowrap phone:overflow-x-auto phone:px-4 phone:[scrollbar-width:none]">
           {[undefined, ...statusValues].map((s) => (
             <Link
               key={s ?? 'all'}
               href={qs({ status: s, page: undefined })}
               aria-current={status === s ? 'page' : undefined}
-              className={`rounded-full px-3 py-1 text-xs ${status === s ? 'bg-el text-white' : 'bg-white text-gray-700 ring-1 ring-line hover:bg-gray-50'}`}
+              className={`shrink-0 rounded-full px-3 py-1 text-xs phone:py-1.5 phone:text-sm ${status === s ? 'bg-el text-white' : 'bg-white text-gray-700 ring-1 ring-line hover:bg-gray-50'}`}
             >
               {s ?? 'All'}
             </Link>
@@ -196,7 +206,13 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
       )}
 
       {mode === 'board' ? (
-        <Board cu={cu} obj={obj} listOpts={listOpts} cols={cols} view={view} formatRules={formatRules} one={one} qs={qs} base={base} appHref={appHref} />
+        <>
+          {/* The board is for larger screens: a phone goes to the same records as a list. */}
+          <PhoneRedirect to={qs({ mode: undefined, by: undefined, sum: undefined, page: undefined })} />
+          <div className="phone:hidden">
+            <Board cu={cu} obj={obj} listOpts={listOpts} cols={cols} view={view} formatRules={formatRules} one={one} qs={qs} base={base} appHref={appHref} />
+          </div>
+        </>
       ) : (
         <Table
           cu={cu}
@@ -276,61 +292,72 @@ async function Table({
   });
   const bulkFields = obj.fields.filter((f) => f.apiName !== 'name' && inlineEditable(cu, obj, f)).map(editableField);
 
+  const callFields = columnFields(cu, obj, ['mobile', 'phone']).filter((f) => f.type === 'phone');
+  const emptyText = (
+    <>
+      <Pangolin mood={q || filtered ? 'curious' : 'sleeping'} size={110} className="mb-2" />
+      <br />
+      {q && filtered
+        ? `No ${obj.pluralLabel.toLowerCase()} match “${q}” with these filters.`
+        : q
+          ? `No ${obj.pluralLabel.toLowerCase()} match “${q}”.`
+          : filtered
+            ? `No ${obj.pluralLabel.toLowerCase()} match these filters.`
+            : `No ${obj.pluralLabel.toLowerCase()} yet.`}
+      {(q || filtered) && (
+        <>
+          {' '}
+          <Link href={clearHref} className="font-medium text-el hover:underline">
+            Clear filters
+          </Link>
+        </>
+      )}
+      {canCreate && !q && !filtered && (
+        <>
+          {' '}
+          <Link href={`${base}/new`} className="font-medium text-el hover:underline">
+            Create the first one
+          </Link>
+          {obj.apiName === 'Survey' && (
+            <>
+              {' '}or{' '}
+              <Link href={`${base.slice(0, base.lastIndexOf('/'))}/surveys`} className="font-medium text-el hover:underline">
+                start from a ready-made survey
+              </Link>
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+
   return (
     <>
-      <RecordGrid
-        object={obj.apiName}
-        objectLabel={obj.label}
-        pluralLabel={obj.pluralLabel}
+      <PhoneList
         recordHref={base}
-        appHref={appHref}
-        columns={columns}
-        rows={result.records.map((r) => ({ id: r.id, values: r.values, refNames: r.refNames, canEdit: r.access.edit, canDelete: r.access.delete }))}
-        bulkFields={bulkFields}
-        formatRules={formatRules}
-        emptyText={
-          <>
-            <Pangolin mood={q || filtered ? 'curious' : 'sleeping'} size={110} className="mb-2" />
-            <br />
-            {q && filtered
-              ? `No ${obj.pluralLabel.toLowerCase()} match “${q}” with these filters.`
-              : q
-                ? `No ${obj.pluralLabel.toLowerCase()} match “${q}”.`
-                : filtered
-                  ? `No ${obj.pluralLabel.toLowerCase()} match these filters.`
-                  : `No ${obj.pluralLabel.toLowerCase()} yet.`}
-            {(q || filtered) && (
-              <>
-                {' '}
-                <Link href={clearHref} className="font-medium text-el hover:underline">
-                  Clear filters
-                </Link>
-              </>
-            )}
-            {canCreate && !q && !filtered && (
-              <>
-                {' '}
-                <Link href={`${base}/new`} className="font-medium text-el hover:underline">
-                  Create the first one
-                </Link>
-                {obj.apiName === 'Survey' && (
-                  <>
-                    {' '}or{' '}
-                    <Link href={`${base.slice(0, base.lastIndexOf('/'))}/surveys`} className="font-medium text-el hover:underline">
-                      start from a ready-made survey
-                    </Link>
-                  </>
-                )}
-              </>
-            )}
-          </>
-        }
+        fields={cols.map(displayField)}
+        rows={result.records.map((r) => ({ id: r.id, values: r.values, refNames: r.refNames, call: callFields.map((f) => String(r.values[f.apiName] ?? '').replace(/[^\d+]/g, '')).find(Boolean) }))}
+        emptyText={emptyText}
       />
+      <div className="phone:hidden">
+        <RecordGrid
+          object={obj.apiName}
+          objectLabel={obj.label}
+          pluralLabel={obj.pluralLabel}
+          recordHref={base}
+          appHref={appHref}
+          columns={columns}
+          rows={result.records.map((r) => ({ id: r.id, values: r.values, refNames: r.refNames, canEdit: r.access.edit, canDelete: r.access.delete }))}
+          bulkFields={bulkFields}
+          formatRules={formatRules}
+          emptyText={emptyText}
+        />
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
         <span className="flex items-center gap-3">
           {result.total.toLocaleString('en-IN')} {result.total === 1 ? obj.label.toLowerCase() : obj.pluralLabel.toLowerCase()}
-          <span className="inline-flex items-center gap-1">
+          <span className="inline-flex items-center gap-1 phone:hidden">
             Rows per page:
             {PAGE_SIZES.map((n) => (
               <Link key={n} href={qs({ size: n === 25 ? undefined : n, page: undefined })} className={`rounded px-1.5 ${n === size ? 'bg-el-tint font-medium text-el-dark' : 'hover:text-ink'}`} aria-current={n === size ? 'true' : undefined}>

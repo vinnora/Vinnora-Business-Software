@@ -10,6 +10,7 @@ import { records } from '@/lib/db/schema';
 import { saveRecord } from '@/lib/data/records';
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { shortCode } from '@/lib/marketing/common';
+import { reportError } from '@/lib/ops/report';
 import { appOrigin, emailUsers, fillVars, rateToken, usersById, type Result, type Values } from './common';
 
 export const OPEN_TICKET = ['New', 'Assigned', 'In Progress', 'Waiting on Customer', 'Escalated'];
@@ -200,7 +201,7 @@ export async function messageCustomer(cu: CU, channel: string, to: { email: stri
   }
   if (logOnRecord) {
     const { logOn } = await import('@/lib/sales/inbound');
-    await logOn(cu, logOnRecord, { type: channel === 'WhatsApp' ? 'WhatsApp' : channel === 'SMS' ? 'To-do' : 'Email', subject: `${channel === 'SMS' ? 'SMS' : channel}: ${subject}`.slice(0, 250), notes: `${text}\n\n(${outcome.message})` }).catch((e) => console.error('[service log]', e));
+    await logOn(cu, logOnRecord, { type: channel === 'WhatsApp' ? 'WhatsApp' : channel === 'SMS' ? 'To-do' : 'Email', subject: `${channel === 'SMS' ? 'SMS' : channel}: ${subject}`.slice(0, 250), notes: `${text}\n\n(${outcome.message})` }).catch((e) => reportError('service log', e));
   }
   return outcome.message;
 }

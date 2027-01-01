@@ -15,6 +15,7 @@ import { appUrl } from '@/lib/env';
 import { formatINR } from '@/lib/india';
 import { vinnoraOrgId } from '@/lib/platform/access';
 import { appsLabel, CONTACT_EMAIL, quote } from '@/lib/pricing';
+import { reportError } from '@/lib/ops/report';
 import { paymentsToCheck, settlePayment, type CapturedPayment, type Settled, type Via } from './activate';
 import { documentsMissing, issueCreditNote, issueInvoice, notEmailed, type BillingInvoice } from './invoices';
 import { capturePayment, listPayments, listRefunds, razorpayConfigured, type RazorpayRefund } from './razorpay';
@@ -60,7 +61,7 @@ async function emailInvoice(inv: BillingInvoice) {
       link ? `View it or save it as a PDF (sign in first): ${link}` : 'You can view it or save it as a PDF under Profile → Subscription Plan.',
     ].join('\n'),
   }).catch((e) => ({ status: 'failed' as const, message: String(e) }));
-  if (sent.status !== 'done') return void console.error('[billing] invoice email', inv.number, sent.message);
+  if (sent.status !== 'done') return void reportError('billing', sent.message, `invoice email ${inv.number}`);
   const db = await getDb();
   await db.update(billingInvoices).set({ emailedAt: new Date() }).where(eq(billingInvoices.id, inv.id));
 }
@@ -69,7 +70,7 @@ async function emailInvoice(inv: BillingInvoice) {
 export async function alertStaff() {
   const open = (await paymentsToCheck()).filter((p) => !p.alertedAt);
   if (!open.length) return 0;
-  for (const p of open) console.error(`[billing] payment ${p.paymentId} needs a look: ${p.problem}`);
+  for (const p of open) reportError('billing', p.problem, `payment ${p.paymentId} needs a look`);
   if (!emailConfigured()) return open.length;
   const own = vinnoraOrgId();
   const staff = own ? await adminEmails(own) : [];
@@ -104,12 +105,12 @@ export async function takePayment(p: CapturedPayment, via: Via, by?: NonNullable
     try {
       const inv = await issueInvoice(p.id);
       if (inv) await emailInvoice(inv);
-      else console.error(`[billing] no invoice for ${p.id} yet: Vinnora's company details are incomplete`);
+      else reportError('billing', "Vinnora's company details are incomplete", `no invoice for ${p.id} yet`);
     } catch (e) {
-      console.error('[billing] invoice', p.id, e);
+      reportError('billing', e, `invoice ${p.id}`);
     }
   }
-  if (r.result !== 'already') await alertStaff().catch((e) => console.error('[billing] alert', e));
+  if (r.result !== 'already') await alertStaff().catch((e) => reportError('billing', e, 'alert'));
   return r;
 }
 
@@ -156,10 +157,10 @@ export async function reconcile(days = 3): Promise<Reconciled> {
         if (r.result === 'activated') out.activated++;
         if (r.result === 'unmatched') out.unmatched++;
       } catch (e) {
-        console.error('[billing] hourly check', p.id, e);
+        reportError('billing', e, `hourly check ${p.id}`);
       }
     }
-    for (const r of await listRefunds(from)) if (r.status !== 'failed' && r.status !== 'pending') await takeRefund(r).catch((e) => console.error('[billing] refund', r.id, e));
+    for (const r of await listRefunds(from)) if (r.status !== 'failed' && r.status !== 'pending') await takeRefund(r).catch((e) => reportError('billing', e, `refund ${r.id}`));
   }
   const missing = await documentsMissing();
   for (const id of missing.payments) if (await issueInvoice(id)) out.invoices++;

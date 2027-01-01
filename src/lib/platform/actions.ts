@@ -17,6 +17,7 @@ import { getDb } from '@/lib/db';
 import { billingPayments, orgs, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
 import { formatDateIN } from '@/lib/india';
 import { appsLabel, isPlanKey, planOf, quote, subscribedApps, TERM_MONTHS, TERMS } from '@/lib/pricing';
+import { reportError } from '@/lib/ops/report';
 import { platformAdmin, vinnoraOrgId } from './access';
 
 export type Result = { ok: true; message: string } | { ok: false; error: string };
@@ -65,7 +66,7 @@ async function change(orgId: string, make: (org: OrgRow, cu: Admin) => Made): Pr
   } catch (e) {
     // Only our own messages reach the screen; anything else is logged on the server.
     if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
-    console.error('Subscriber console', e);
+    reportError('subscriber console', e);
     return { ok: false, error: 'Something went wrong. Nothing was changed.' };
   }
 }
@@ -175,7 +176,7 @@ export async function resolvePayment(id: string, note: string): Promise<Result> 
     return { ok: true, message: 'Taken off the list.' };
   } catch (e) {
     if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
-    console.error('Subscriber console', e);
+    reportError('subscriber console', e);
     return { ok: false, error: 'Something went wrong. Nothing was changed.' };
   }
 }
@@ -190,7 +191,7 @@ export async function checkPayments(): Promise<Result> {
     return { ok: true, message: !razorpayConfigured() ? 'Razorpay is not set up on this server, so only missing invoices were checked.' : made.length ? `${made.join(', ')}.` : 'Everything matches.' };
   } catch (e) {
     if (e instanceof Error && e.message.startsWith('Only administrators')) return { ok: false, error: e.message };
-    console.error('Subscriber console', e);
+    reportError('subscriber console', e);
     return { ok: false, error: 'Could not reach Razorpay. Try again in a minute.' };
   }
 }

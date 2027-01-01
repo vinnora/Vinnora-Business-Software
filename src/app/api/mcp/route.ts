@@ -12,6 +12,7 @@ import type { FilterCondition } from '@/lib/db/schema';
 import { gstSummary, ledgerMovements } from '@/lib/finance/statements';
 import { describeObject } from '@/lib/metadata/describe';
 import { listObjects } from '@/lib/metadata/queries';
+import { reportError } from '@/lib/ops/report';
 
 type CU = NonNullable<Awaited<ReturnType<typeof apiUser>>>;
 type Json = Record<string, unknown>;
@@ -197,7 +198,7 @@ async function handle(cu: CU, msg: Json): Promise<Json | null> {
         return reply(id, { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], structuredContent: Array.isArray(out) ? { items: out } : out });
       } catch (e) {
         const known = e instanceof ToolError || e instanceof RecordError || e instanceof AccessError;
-        if (!known) console.error('[mcp]', name, e);
+        if (!known) reportError('mcp', e, name);
         const extra = e instanceof RecordError && Object.keys(e.fieldErrors).length ? ` ${JSON.stringify(e.fieldErrors)}` : '';
         return reply(id, { isError: true, content: [{ type: 'text', text: known ? `${(e as Error).message}${extra}` : 'Something went wrong' }] });
       }

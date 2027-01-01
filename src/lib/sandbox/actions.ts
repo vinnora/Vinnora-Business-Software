@@ -10,6 +10,7 @@ import { createSession } from '@/lib/auth/session';
 import { loadSampleData } from '@/lib/crm/sample-data';
 import { getDb } from '@/lib/db';
 import { orgs, profiles, users, type DeployedItem } from '@/lib/db/schema';
+import { reportError } from '@/lib/ops/report';
 import { cloneWorkspace, counterpartUser, findSandbox, isLiveWorkspace, listSandboxes, liveEmail, MAX_SANDBOXES, SANDBOX_NAME_RE, sandboxEmail } from './clone';
 import { deployToLive } from './deploy';
 
@@ -26,7 +27,7 @@ class SandboxError extends Error {}
 
 function fail(e: unknown): { ok: false; error: string } {
   if (e instanceof SandboxError) return { ok: false, error: e.message };
-  console.error('[sandbox]', e);
+  reportError('sandbox', e);
   return { ok: false, error: 'Something went wrong. Please try again.' };
 }
 

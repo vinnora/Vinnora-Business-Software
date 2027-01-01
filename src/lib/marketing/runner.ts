@@ -5,6 +5,7 @@
  * from /api/cron/marketing for workspaces nobody has open. Server-only.
  */
 import { adminContext, str } from '@/lib/finance/system';
+import { reportError } from '@/lib/ops/report';
 import { mkt, patchMarketing } from './common';
 
 const running = new Set<string>();
@@ -29,7 +30,7 @@ export async function runMarketingIfDue(orgId: string, origin: string, force = f
         const r = await fn();
         if (Array.isArray(r) ? r.length : r) log.push(`${name}: ${Array.isArray(r) ? r.join('; ') : String(r)}`);
       } catch (e) {
-        console.error(`[marketing ${name}]`, e);
+        reportError('marketing', e, name, { org: orgId });
       }
     };
     const { dueCampaigns, processQueue } = await import('./mailing');

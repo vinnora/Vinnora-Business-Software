@@ -176,6 +176,13 @@
       "when": 1798809548984,
       "tag": "0024_request_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798810826832,
+      "tag": "0025_service_status",
+      "breakpoints": true
     }
   ]
 }

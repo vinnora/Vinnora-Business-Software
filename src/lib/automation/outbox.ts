@@ -7,6 +7,7 @@ import { and, asc, eq, isNull, lte, lt, sql } from 'drizzle-orm';
 import { after } from 'next/server';
 import { afterCommit, getDb, inTransactionNow } from '@/lib/db';
 import { automationRuns, orgs, outbox, webhooks, type AutomationStepResult, type OutboxMessage } from '@/lib/db/schema';
+import { reportError } from '@/lib/ops/report';
 import { emailConfigured, sendEmail, sendWhatsApp, whatsAppConfigured } from './senders';
 
 type Outcome = { status: AutomationStepResult['status']; message: string };
@@ -23,7 +24,7 @@ export async function queueMessage(orgId: string, m: OutboxMessage, run?: { id: 
   const db = await getDb();
   const [row] = await db.insert(outbox).values({ orgId, kind: m.kind, payload: m.payload, runId: run?.id, step: run?.step }).returning({ id: outbox.id });
   await afterCommit(() => {
-    const job = () => deliverMessage(row.id).catch((e) => console.error('[outbox]', e));
+    const job = () => deliverMessage(row.id).catch((e) => reportError('outbox', e));
     try {
       after(job);
     } catch {
@@ -77,7 +78,7 @@ export async function deliverMessage(id: string): Promise<Outcome | null> {
   const retry = out.status === 'failed' && again && wait !== undefined;
   if (out.status !== 'failed') await db.delete(outbox).where(eq(outbox.id, id));
   else {
-    console.error('[outbox]', row.kind, id, out.message);
+    reportError('outbox', out.message, `${row.kind} ${id}`, { org: row.orgId, quiet: retry || row.kind === 'webhook' });
     await db
       .update(outbox)
       .set({ error: out.message.slice(0, 500), ...(retry ? { nextAt: sql`now() + ${`${wait} minutes`}::interval` as never } : { failedAt: new Date() }) })

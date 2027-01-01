@@ -54,10 +54,10 @@ async function LiveChat({ params, searchParams }: PageProps<'/app/[app]/livechat
         text="Answer website visitors, WhatsApp and social chats; canned responses with :shortcut, commands with /help; chatbots for when nobody is free."
         action={
           <div className="flex gap-2">
-            <Link href={`${appHref}/CannedResponse`} className="btn-secondary">
+            <Link href={`${appHref}/CannedResponse`} className="btn-secondary phone:hidden">
               Canned responses
             </Link>
-            <Link href={`${appHref}/Chatbot`} className="btn-secondary">
+            <Link href={`${appHref}/Chatbot`} className="btn-secondary phone:hidden">
               Chatbots
             </Link>
           </div>

@@ -6,6 +6,7 @@ import { headers } from 'next/headers';
 import { clientIp } from '@/lib/auth/sharing';
 import { getDb, inTransaction } from '@/lib/db';
 import { auditEvents } from '@/lib/db/schema';
+import { reportError } from '@/lib/ops/report';
 
 export const AUDIT_CATEGORIES = ['settings', 'users', 'security', 'sign-in', 'data', 'billing', 'support', 'platform'] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
@@ -73,7 +74,7 @@ export async function audit(who: HasUser | AuditActor, entry: AuditEntry): Promi
       ip,
     }));
   } catch (e) {
-    console.error('Audit trail: could not record', entry.action, e);
+    reportError('audit trail', e, `could not record ${entry.action}`);
   }
 }
 

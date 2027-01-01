@@ -14,6 +14,7 @@ import { inflateSync, constants as zc } from 'node:zlib';
 import jsQR from 'jsqr';
 import * as jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
+import { reportError } from '@/lib/ops/report';
 import type { BillRead } from './types';
 
 export interface Embedded {
@@ -66,7 +67,7 @@ export async function readEmbedded(bytes: Buffer, contentType: string): Promise<
       if (img) qrs.push(...scanQr(img));
     }
   } catch (e) {
-    console.error('[bill capture] reading embedded data', e);
+    reportError('bill capture', e, 'reading embedded data');
   }
 
   for (const q of qrs) {

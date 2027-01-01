@@ -27,6 +27,7 @@ import {
   str,
   type CU,
 } from "./system";
+import { reportError } from '@/lib/ops/report';
 
 export interface DailyReport {
   overdue: number;
@@ -81,7 +82,7 @@ const step = async (
     await fn();
   } catch (e) {
     report.errors.push(`${name}: ${reason(e)}`);
-    console.error("[finance daily]", name, e);
+    reportError('finance daily', e, name);
   }
 };
 

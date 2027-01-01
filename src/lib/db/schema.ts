@@ -1315,6 +1315,42 @@ export const requestKeys = pgTable(
   (t) => [primaryKey({ columns: [t.orgId, t.key] }), index('request_keys_created').on(t.createdAt)],
 );
 
+/** What goes wrong on the server, one row per problem (src/lib/ops/report.ts). No personal data. Kept for 180 days. */
+export const serviceErrors = pgTable(
+  'service_errors',
+  {
+    /** Fingerprint of the area and message. */
+    id: text('id').primaryKey(),
+    area: text('area').notNull(),
+    what: text('what').notNull().default(''),
+    message: text('message').notNull(),
+    stack: text('stack').notNull().default(''),
+    /** The workspace it last happened in, if known. */
+    orgId: uuid('org_id'),
+    count: integer('count').notNull().default(1),
+    firstAt: timestamp('first_at', { withTimezone: true }).notNull().defaultNow(),
+    lastAt: timestamp('last_at', { withTimezone: true }).notNull().defaultNow(),
+    alertedAt: timestamp('alerted_at', { withTimezone: true }),
+  },
+  (t) => [index('service_errors_last').on(t.lastAt)],
+);
+
+/** When each job that runs on its own last worked: "scheduler", and "backup", written by ops/backup.sh. */
+export const serviceState = pgTable('service_state', {
+  name: text('name').primaryKey(),
+  okAt: timestamp('ok_at', { withTimezone: true }),
+  failedAt: timestamp('failed_at', { withTimezone: true }),
+  error: text('error'),
+});
+
+/** Addresses the server no longer emails (src/lib/automation/blocked.ts). */
+export const emailBlocks = pgTable('email_blocks', {
+  email: text('email').primaryKey(),
+  reason: text('reason').$type<'bounced' | 'complained'>().notNull(),
+  detail: text('detail').notNull().default(''),
+  createdAt: createdAt(),
+});
+
 export interface FilterCondition {
   field: string;
   operator: 'equals' | 'notEquals' | 'contains' | 'notContains' | 'startsWith' | 'lessThan' | 'greaterThan' | 'lessOrEqual' | 'greaterOrEqual' | 'isBlank' | 'isNotBlank' | 'in';

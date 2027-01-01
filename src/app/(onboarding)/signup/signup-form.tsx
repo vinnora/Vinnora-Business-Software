@@ -32,12 +32,15 @@ export function SignupForm({
   initialIndustry,
   google,
   googleEnabled,
+  invite,
 }: {
   initialPlan: PlanValue;
   fromPricing: boolean;
   initialIndustry: string;
   google: { email: string; name: string } | null;
   googleEnabled: boolean;
+  /** The invitation code, while sign-up is by invitation only. */
+  invite: string;
 }) {
   const [state, action, pending] = useActionState(signup, undefined);
   const formRef = useRef<HTMLFormElement>(null);
@@ -131,6 +134,7 @@ export function SignupForm({
         {(Object.keys(f) as (keyof Fields)[]).map((k) => (
           <input key={k} type="hidden" name={k} value={f[k]} />
         ))}
+        <input type="hidden" name="invite" value={invite} />
         <input type="hidden" name="industry" value={industry} />
         <input type="hidden" name="sells" value={sells} />
         <input type="hidden" name="apps" value={plan.apps.join(',')} />

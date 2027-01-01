@@ -8,6 +8,7 @@ import { eq, sql } from 'drizzle-orm';
 import { getDb, inTransactionNow } from '@/lib/db';
 import { withLock } from '@/lib/db/lock';
 import { apps, orgs } from '@/lib/db/schema';
+import { reportError } from '@/lib/ops/report';
 import { installStandardApps } from './seed';
 import { METADATA_VERSION } from './standard-objects';
 
@@ -42,7 +43,7 @@ export function ensureStandardApps(orgId: string): Promise<void> {
     p = check(orgId).catch((e) => {
       // Never block the workspace; try again on the next request.
       checked.delete(orgId);
-      console.error('Updating the standard apps failed', e);
+      reportError('upgrade', e, 'updating the standard apps');
     });
     checked.set(orgId, p);
   }

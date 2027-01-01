@@ -37,6 +37,8 @@ export function envProblems(env: NodeJS.ProcessEnv): string[] {
   if (!r.success) for (const i of r.error.issues) out.push(`${String(i.path[0])}: ${i.message}`);
   if (!env.DATABASE_URL?.trim() && env.ALLOW_EMBEDDED_DB !== '1') out.push('DATABASE_URL: the Postgres database. Without it data would be kept in ./data on this machine (set ALLOW_EMBEDDED_DB=1 only to try a production build on your own computer)');
   for (const [name, keys] of TOGETHER) if (both(env, keys)) out.push(`${keys.filter((k) => !env[k]?.trim()).join(', ')}: ${name} is only partly set up; set ${keys.join(', ')} or none of them`);
+  const hook = env.ALERT_WEBHOOK_URL?.trim();
+  if (hook && !/^(https:\/\/\S+|http:\/\/(localhost|127\.0\.0\.1)[:/]\S*)$/.test(hook)) out.push('ALERT_WEBHOOK_URL: must be a full https:// address');
   return [...new Set(out)];
 }
 
