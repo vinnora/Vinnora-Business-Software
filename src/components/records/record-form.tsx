@@ -35,7 +35,7 @@ export interface FormField {
     values?: { value: string; label?: string; isActive?: boolean }[];
     controllingField?: string;
     dependencies?: Record<string, string[]>;
-    /** New records only: the value a dropdown starts with. */
+    /** New records only: the value a dropdown starts with, or 'true' for a box that starts ticked. */
     defaultValue?: string;
   };
   /** New records only: a required dropdown with no default starts on its first value. */
@@ -293,11 +293,14 @@ function rowMajor<T>(cols: T[][]): T[] {
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '';
 
 /**
- * What the form starts with. New records: dropdowns start on their default value, or a required one on
+ * What the form starts with. New records: boxes start ticked where that is their default (an unticked one
+ * is sent as such, so the server can't tell it was never touched), and dropdowns start on their default value, or a required one on
  * its first value. Controlling dropdowns are filled before the ones that depend on them.
  */
 export function startValues(fields: FormField[], values: Record<string, unknown>, isNew: boolean): Record<string, unknown> {
   const current = { ...values };
+  // Also for a box that joins the form after a failed save; one that was there has its answer in `values`.
+  for (const f of fields) if (f.type === 'checkbox' && f.settings.defaultValue === 'true' && current[f.apiName] === undefined) current[f.apiName] = true;
   if (!isNew) return current;
   for (const dependent of [false, true]) {
     for (const f of fields) {

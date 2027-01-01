@@ -52,7 +52,7 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
     // Locked status fields on existing records stay editable; only computed values are read-only.
     const editable = !computed && !readOnly.has(f.apiName) && !isManagedField(obj.apiName, f.apiName) && (f.isSystem ? f.apiName === 'name' || f.apiName === 'ownerId' : fa.edit);
     const isRequired = (f.required || required.has(f.apiName)) && editable;
-    const pickDefault = isNew && f.type === 'picklist' ? (f.settings.defaultValue ?? f.settings.values?.find((v) => v.isDefault)?.value) : undefined;
+    const startsWith = !isNew ? undefined : f.type === 'picklist' ? (f.settings.defaultValue ?? f.settings.values?.find((v) => v.isDefault)?.value) : f.type === 'checkbox' ? f.settings.defaultValue : undefined;
     return {
       apiName: f.apiName,
       label: f.label,
@@ -69,7 +69,7 @@ export function formSections(cu: CU, obj: ObjectDef, layout: LayoutDefinition, i
         values: rtValues[f.apiName] ? (f.settings.values || []).filter((v) => rtValues[f.apiName].includes(v.value)) : f.settings.values,
         controllingField: f.settings.controllingField,
         dependencies: f.settings.dependencies,
-        defaultValue: pickDefault === undefined || pickDefault === null || pickDefault === '' ? undefined : String(pickDefault),
+        defaultValue: startsWith === undefined || startsWith === null || startsWith === '' ? undefined : String(startsWith),
       },
     };
   };
