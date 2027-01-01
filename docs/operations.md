@@ -77,6 +77,21 @@ CI restores a small backup on every change (`ops/prove-restore.sh`) and compares
 
 An address that bounces for good, or marks our mail as spam, gets no more email. It is listed under Service Status, where it can be allowed again.
 
+## Sign-in
+
+- Administrators, and everyone in Vinnora's own workspace, need a code from an authenticator app as well as their password. They set it up at their next sign-in. Others can turn it on under Profile → Sign-in & Security.
+- The release that brings this (`0027_sign_in_security.sql`) signs everyone out once.
+- After 10 wrong passwords for an account (5 wrong codes, 100 tries from one address) each further try waits, from a minute up to an hour. The counts are in `sign_in_limits`. The address comes from `X-Forwarded-For`, so the proxy must set that header itself and not pass on what the visitor sent (Caddy does this by default).
+- Changing or resetting a password, changing an email and deactivating a user sign that user out everywhere else.
+- Lost phone and recovery codes: another administrator resets it under Settings → Users. If the company has none, Vinnora does it under Settings → Subscribers, after checking who is asking.
+- Keep two administrators in Vinnora's own workspace. If its only one is locked out, someone with the database can run:
+
+```
+delete from user_two_step where user_id = (select id from users where email = 'name@example.com');
+```
+
+- `AUTH_SECRET` and `FIELD_ENCRYPTION_KEY` also protect recovery codes and authenticator apps. Changing either locks out everyone who uses them.
+
 ## Tests
 
 `npm test` runs on an in-memory database. To run on Postgres, as CI does, and for the browser test (after `npm run build`):

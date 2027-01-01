@@ -957,7 +957,7 @@ export interface PlatformEvent {
   at: string;
   /** The staff member's name and email. */
   by: string;
-  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer';
+  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer' | 'two-step';
   detail: string;
 }
 
@@ -1361,6 +1361,50 @@ export const jobRuns = pgTable(
   },
   (t) => [primaryKey({ columns: [t.orgId, t.job, t.day] }), index('job_runs_day').on(t.day)],
 );
+
+/** Who is signed in where (src/lib/auth/session.ts). Deleting a row signs that browser out. */
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    id: id(),
+    orgId: orgId(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** In a sandbox opened from the live workspace: the live user who opened it. */
+    liveUserId: uuid('live_user_id').references(() => users.id, { onDelete: 'cascade' }),
+    /** Whether a code was given as well as the password. */
+    twoStep: boolean('two_step').notNull().default(false),
+    ip: text('ip'),
+    device: text('device').notNull().default(''),
+    createdAt: createdAt(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('user_sessions_user').on(t.userId), index('user_sessions_live_user').on(t.liveUserId)],
+);
+
+/** Users with two-step sign-in on (src/lib/auth/two-step.ts). */
+export const userTwoStep = pgTable('user_two_step', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  orgId: orgId(),
+  /** The authenticator app's secret, encrypted. */
+  secret: text('secret').notNull(),
+  /** The last 30-second step a code was used for: a code works once. */
+  lastStep: integer('last_step').notNull(),
+  /** Fingerprints of the recovery codes not used yet. */
+  recovery: jsonb('recovery').$type<string[]>().notNull(),
+  createdAt: createdAt(),
+});
+
+/** Tries at passwords and codes (src/lib/auth/limits.ts). */
+export const signInLimits = pgTable('sign_in_limits', {
+  key: text('key').primaryKey(),
+  tries: integer('tries').notNull(),
+  blockedUntil: timestamp('blocked_until', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 /** Addresses the server no longer emails (src/lib/automation/blocked.ts). */
 export const emailBlocks = pgTable('email_blocks', {

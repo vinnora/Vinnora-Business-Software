@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Building2, CreditCard, UserRound } from 'lucide-react';
+import { Building2, CreditCard, ShieldCheck, UserRound } from 'lucide-react';
 
 /** Profile is about the person and the business; how the app works lives in Settings. */
 const ITEMS = [
   { label: 'Personal Information', href: '/profile', icon: UserRound },
+  { label: 'Sign-in & Security', href: '/profile/security', icon: ShieldCheck },
   { label: 'Company Details', href: '/profile/company', icon: Building2 },
   { label: 'Subscription Plan', href: '/profile/plan', icon: CreditCard },
 ];

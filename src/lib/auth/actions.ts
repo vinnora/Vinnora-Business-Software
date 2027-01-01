@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { eq } from 'drizzle-orm';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { parseApps } from '@/lib/app-catalog';
@@ -23,9 +24,11 @@ import { isValidGSTIN, stateCodeOf } from '@/lib/india';
 import { getCurrentUser } from './current';
 import { forgetGoogleSignup, pendingGoogleSignup } from './google';
 import { checkResetToken, resetToken } from './password-reset';
-import { destroySession } from './session';
+import { ACCOUNT_TRIES, ADDRESS_TRIES, clearLimit, giveBack, limitKey, RESET_TRIES, take, waitText } from './limits';
+import { knownDevice } from './known-device';
+import { destroySession, endSessions } from './session';
 import { mayCreateWorkspace } from './invitation';
-import { passwordProblem } from './sharing';
+import { clientIp, passwordProblem } from './sharing';
 import { auditSignIn, safeNext, startSession, userByEmail } from './sign-in';
 
 /** `step`: the sign-up step (0 account, 1 business, 2 apps and plan) the error belongs to. */
@@ -124,22 +127,34 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
   redirect(`/login?created=${google ? 'google' : '1'}`);
 }
 
+/** Compared when the email is unknown, so that takes as long as a wrong password. Of a random password nobody has. */
+const NOBODY = '$2b$12$8TZx8RqTkmCc4TRaBk5JXOUeDSolYScFd/EydVOEUiekNWXeAMs46';
+
 export async function login(_prev: AuthState, form: FormData): Promise<AuthState> {
   const email = String(form.get('email') ?? '').trim().toLowerCase();
   const password = String(form.get('password') ?? '');
   if (!email || !password) return { error: 'Enter your email and password', fields: { email } };
 
   const user = await userByEmail(email);
+  // The limits are the same whether or not the email has an account.
+  const device = user && (await knownDevice(user.id));
+  const ip = clientIp(await headers());
+  const account = device ? limitKey('device', device) : limitKey('account', email);
+  const address = ip && limitKey('ip', ip);
+  const wait = (address && (await take(address, ADDRESS_TRIES))) || (await take(account, ACCOUNT_TRIES));
+  if (wait) return { error: `Too many wrong passwords. Wait ${waitText(wait)} and try again, or use “Forgot password?”.`, fields: { email } };
   // Same message (and a hash comparison either way) whether the email or the password is wrong.
-  const ok = await bcrypt.compare(password, user?.passwordHash ?? '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali');
+  const ok = await bcrypt.compare(password, user?.passwordHash ?? NOBODY);
   if (!user || !ok) {
     // Unknown emails belong to no workspace, so only a wrong password for a real user is recorded.
     if (user) await auditSignIn(user, 'password', { reason: 'wrong-password', message: 'Wrong password' });
     return { error: 'Email or password is incorrect', fields: { email } };
   }
-  const problem = await startSession(user, 'password');
-  if (problem) return { error: problem, fields: { email } };
-  redirect(safeNext(String(form.get('next') ?? '')));
+  await clearLimit(account);
+  if (address) await giveBack(address, ADDRESS_TRIES);
+  const r = await startSession(user, 'password', safeNext(String(form.get('next') ?? '')));
+  if ('error' in r) return { error: r.error, fields: { email } };
+  redirect(r.go);
 }
 
 export async function logout() {
@@ -159,7 +174,9 @@ const SENT = 'If an account uses that email, a link to reset the password is on 
 export async function requestPasswordReset(_prev: AuthState, form: FormData): Promise<AuthState> {
   const email = String(form.get('email') ?? '').trim().toLowerCase();
   if (!z.string().email().safeParse(email).success) return { error: 'Enter the email you sign in with', fields: { email } };
-  const user = await userByEmail(email);
+  // A few an hour for one address: enough for a slow inbox, too few to flood it.
+  const wait = await take(limitKey('reset', email), RESET_TRIES);
+  const user = wait ? null : await userByEmail(email);
   if (user?.isActive) {
     const link = `${await siteOrigin()}/reset-password?token=${encodeURIComponent(await resetToken(user))}`;
     const r = await sendEmail({
@@ -203,6 +220,8 @@ export async function resetPassword(_prev: AuthState, form: FormData): Promise<A
     .update(users)
     .set({ passwordHash: await bcrypt.hash(password, 12) })
     .where(eq(users.id, userId));
+  await endSessions(userId);
+  await clearLimit(limitKey('account', row.email.toLowerCase()));
   await audit({ orgId: row.orgId, userId, name: row.name, email: row.email }, { category: 'sign-in', action: 'password.reset', summary: 'Reset the password from an emailed link' });
   redirect('/login?reset=1');
 }

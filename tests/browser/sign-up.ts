@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
+import { codeAt, stepAt } from '../../src/lib/auth/totp';
 
-/** Signs up a new company for one app and signs its owner in. */
+/** Signs up a new company for one app and signs its owner in, setting up their authenticator app. */
 export async function signUp(page: Page, app: string) {
   const email = `owner-${Date.now()}@example.test`;
   const password = 'Browser-test-9134';
@@ -22,5 +23,14 @@ export async function signUp(page: Page, app: string) {
   await page.locator('input[name="email"]:visible').fill(email);
   await page.locator('input[name="password"]:visible').fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.waitForURL(/\/login\/two-step/);
+  const secret = (await page.locator('code').innerText()).replace(/\s/g, '');
+  await page.getByLabel('6-digit code').fill(codeAt(secret, stepAt()));
+  await page.getByRole('button', { name: 'Turn on and sign in' }).click();
+  const codes = page.getByRole('list', { name: 'Recovery codes' }).getByRole('listitem');
+  await codes.first().waitFor();
+  const recovery = await codes.allInnerTexts();
+  await page.getByRole('button', { name: 'I have saved them, continue' }).click();
   await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+  return { email, password, secret, recovery };
 }

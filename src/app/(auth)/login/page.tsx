@@ -12,6 +12,7 @@ const NOTICES: Record<string, { tone: 'ok' | 'error'; text: string }> = {
   'error:google-off': { tone: 'error', text: 'Google sign-in is not set up on this server.' },
   'error:google-cancelled': { tone: 'error', text: 'Google sign-in was cancelled.' },
   'error:google-failed': { tone: 'error', text: 'Google sign-in did not complete. Try again.' },
+  'error:code-expired': { tone: 'error', text: 'That took too long. Sign in again.' },
   'error:network': { tone: 'error', text: 'Sign-in is not allowed from this network. Ask your administrator.' },
   'error:inactive': { tone: 'error', text: 'Your user has been deactivated. Ask your administrator.' },
 };

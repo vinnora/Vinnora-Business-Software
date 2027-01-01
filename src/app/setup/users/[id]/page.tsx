@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
-import { ResetPasswordForm, UserForm } from '@/components/setup/security-forms';
+import { ResetPasswordForm, ResetTwoStepForm, UserForm } from '@/components/setup/security-forms';
 import { isDeveloper, requireSetupAccess } from '@/lib/auth/current';
 import { can, securityLists } from '@/lib/security/queries';
 import type { Metadata } from 'next';
@@ -47,6 +47,7 @@ async function UserDetail({ params }: PageProps<'/setup/users/[id]'>) {
       </div>
       <UserForm user={user} profiles={profiles} roles={roles} people={users.filter((u) => u.isActive)} canEdit={canEdit} />
       <ResetPasswordForm userId={user.id} canEdit={canEdit} />
+      {id !== cu.user.id && <ResetTwoStepForm userId={user.id} on={user.twoStep} canEdit={canEdit} />}
     </div>
   );
 }

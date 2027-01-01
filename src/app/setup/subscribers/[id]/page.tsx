@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
-import { NotesForm, PlanForm, SuspendCard } from '@/components/platform/subscriber-actions';
+import { NotesForm, PlanForm, SuspendCard, TwoStepCard } from '@/components/platform/subscriber-actions';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { GRACE_DAYS, offerOf, selectionOf } from '@/lib/billing';
@@ -40,7 +40,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-const ACTION_LABEL: Record<string, string> = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes', 'founding-offer': 'Founding offer' };
+const ACTION_LABEL: Record<string, string> = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes', 'founding-offer': 'Founding offer', 'two-step': 'Two-step sign-in reset' };
 
 async function Subscriber({ params }: Props) {
   const { id } = await params;
@@ -168,6 +168,8 @@ async function Subscriber({ params }: Props) {
           </tbody>
         </table>
       </section>
+
+      {org.id !== vinnoraOrgId() && <TwoStepCard orgId={org.id} people={s.people.filter((p) => p.twoStep).map((p) => ({ id: p.id, name: p.name, email: p.email }))} />}
 
       <section className="card overflow-x-auto">
         <h2 className="px-5 pt-4 font-semibold">Payments</h2>

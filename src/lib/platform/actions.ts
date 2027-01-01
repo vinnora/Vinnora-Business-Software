@@ -7,14 +7,17 @@
  * is written to the workspace's log. Suspension and plan changes also go to the subscriber's own audit
  * trail, as "Vinnora staff" (the staffer's name is in the details, never their email).
  */
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { APP_KEYS, isAppKey, type AppKey } from '@/lib/app-catalog';
 import { audit, type AuditEntry } from '@/lib/audit/log';
 import { razorpayConfigured } from '@/lib/billing/razorpay';
 import { reconcile } from '@/lib/billing/settle';
 import { getDb } from '@/lib/db';
-import { billingPayments, orgs, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
+import { clearLimit, limitKey } from '@/lib/auth/limits';
+import { endSessions } from '@/lib/auth/session';
+import { removeTwoStep, tellUser } from '@/lib/auth/two-step';
+import { billingPayments, orgs, users, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
 import { formatDateIN } from '@/lib/india';
 import { appsLabel, isPlanKey, planOf, quote, subscribedApps, TERM_MONTHS, TERMS } from '@/lib/pricing';
 import { reportError } from '@/lib/ops/report';
@@ -147,6 +150,30 @@ export async function setSubscriberPlan(orgId: string, input: PlanInput): Promis
       audit: { action: 'plan.set-by-vinnora', summary: `Set the plan to ${describe(subscription)}`, details: { from: describe(org.subscription), to: describe(subscription) } },
     };
   });
+}
+
+/** For a subscriber whose only administrator lost their phone and recovery codes. Check who is asking first. */
+export async function resetSubscriberTwoStep(orgId: string, userId: string, reason: string): Promise<Result> {
+  await platformAdmin();
+  const why = String(reason ?? '').trim().slice(0, 300);
+  const db = await getDb();
+  const [who] = await db.select({ name: users.name, email: users.email }).from(users).where(and(eq(sql`${users.id}::text`, String(userId)), eq(sql`${users.orgId}::text`, String(orgId)))).limit(1);
+  const r = await change(orgId, (org, cu) => {
+    if (org.id === vinnoraOrgId()) throw new ConsoleError('For Vinnora’s own people, use Settings → Users.');
+    if (!who) throw new ConsoleError('User not found');
+    if (why.length < 3) throw new ConsoleError('Say how you checked who is asking.');
+    return {
+      set: { platform: { ...org.platform, log: logged(org.platform, cu, 'two-step', `${who.name}: ${why}`) } },
+      message: `${who.name} can set up a new authenticator app the next time they sign in.`,
+      audit: { action: 'user.two-step-reset', summary: `Reset two-step sign-in of ${who.name}`, href: `/setup/users/${userId}`, details: { reason: why } },
+    };
+  });
+  if (!r.ok) return r;
+  await removeTwoStep(userId);
+  await endSessions(userId);
+  await clearLimit(limitKey('code', userId));
+  await tellUser(who, 'Your two-step sign-in was reset', 'Vinnora removed the authenticator app from your user, as you asked, and signed you out. You can set up a new one the next time you sign in.');
+  return r;
 }
 
 export async function saveSubscriberNotes(orgId: string, notes: string): Promise<Result> {

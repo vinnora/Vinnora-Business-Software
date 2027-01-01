@@ -6,7 +6,7 @@
 import { and, eq, gte, lt, sql } from 'drizzle-orm';
 import { billingBlocked } from '@/lib/billing';
 import { getDb } from '@/lib/db';
-import { jobRuns, orgs } from '@/lib/db/schema';
+import { jobRuns, orgs, signInLimits, userSessions } from '@/lib/db/schema';
 import { appUrl } from '@/lib/env';
 import { adminContext, patchFinance, rawRecords, type CU } from '@/lib/finance/system';
 import { addDays } from '@/lib/inventory/stock';
@@ -119,6 +119,8 @@ export async function runDailyJobs(): Promise<{ done: number; failed: number }> 
     const db = await getDb();
     const recent = addDays(new Date().toISOString().slice(0, 10), -CATCH_UP_DAYS - 2);
     await db.delete(jobRuns).where(lt(jobRuns.day, addDays(recent, -KEEP_DAYS)));
+    await db.delete(signInLimits).where(lt(signInLimits.updatedAt, sql`now() - interval '1 day'`));
+    await db.delete(userSessions).where(lt(userSessions.createdAt, sql`now() - interval '30 days'`));
     const lastDone = new Map<string, string>();
     for (const r of await db.select({ orgId: jobRuns.orgId, job: jobRuns.job, day: sql<string>`max(${jobRuns.day})` }).from(jobRuns).where(and(eq(jobRuns.status, 'done'), gte(jobRuns.day, recent))).groupBy(jobRuns.orgId, jobRuns.job)) lastDone.set(`${r.orgId} ${r.job}`, r.day);
     const all = await db.select({ id: orgs.id, timezone: orgs.timezone, subscription: orgs.subscription, platform: orgs.platform, parentOrgId: orgs.parentOrgId }).from(orgs);

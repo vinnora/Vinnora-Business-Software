@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { MyProfileForm, PasswordForm } from '@/components/profile/forms';
+import { MyProfileForm } from '@/components/profile/forms';
 import { requireUser } from '@/lib/auth/current';
 import type { Metadata } from 'next';
 
@@ -24,7 +24,6 @@ async function MyProfile() {
         </p>
       </div>
       <MyProfileForm initial={{ name: cu.user.name, email: cu.user.email, phone: cu.user.phone ?? '', title: cu.user.title ?? '' }} />
-      <PasswordForm />
     </div>
   );
 }

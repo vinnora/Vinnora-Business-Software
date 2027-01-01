@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Ban, CheckCircle2 } from 'lucide-react';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
-import { checkPayments, reactivateWorkspace, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
+import { checkPayments, reactivateWorkspace, resetSubscriberTwoStep, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
 import { FREE_LIMITS, priceLabel, quote, TERMS, type PlanKey } from '@/lib/pricing';
 
 function useSave() {
@@ -56,6 +56,43 @@ export function ResolvePayment({ id }: { id: string }) {
       </button>
       <Status status={s.status} />
     </span>
+  );
+}
+
+/** Lets someone who lost their phone and recovery codes set up a new authenticator app. */
+export function TwoStepCard({ orgId, people }: { orgId: string; people: { id: string; name: string; email: string }[] }) {
+  const [who, setWho] = useState('');
+  const [reason, setReason] = useState('');
+  const s = useSave();
+  if (!people.length) return null;
+  return (
+    <section className="card space-y-3 p-5">
+      <h2 className="font-semibold">Lost authenticator app</h2>
+      <p className="text-sm text-muted">Another administrator of theirs can do this under Settings → Users. Reset it here only when they have none, and only after checking who is asking on a phone number you already have.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">User</span>
+          <select className="field-input" value={who} onChange={(e) => (s.clear(), setWho(e.target.value))}>
+            <option value="">Choose…</option>
+            {people.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.email})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">How you checked</span>
+          <input className="field-input" maxLength={300} value={reason} onChange={(e) => (s.clear(), setReason(e.target.value))} placeholder="Called the number on file" />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="btn-secondary" disabled={s.pending || !who || reason.trim().length < 3} onClick={() => s.run(() => resetSubscriberTwoStep(orgId, who, reason), () => setReason(''))}>
+          {s.pending ? 'Resetting…' : 'Reset two-step sign-in'}
+        </button>
+        <Status status={s.status} />
+      </div>
+    </section>
   );
 }
 

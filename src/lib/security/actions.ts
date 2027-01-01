@@ -11,7 +11,10 @@ import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
 import { audit, changes } from '@/lib/audit/log';
 import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
+import { clearLimit, limitKey } from '@/lib/auth/limits';
+import { endSessions } from '@/lib/auth/session';
 import { clientIp, ipAllowed, passwordProblem, validIpEntry } from '@/lib/auth/sharing';
+import { removeTwoStep, tellUser } from '@/lib/auth/two-step';
 import { objectAccess, recordAccess } from '@/lib/data/access';
 import { getDb } from '@/lib/db';
 import { objects, orgs, profiles, recordShares, records, roles, sharingRules, users, type FieldPermission, type ObjectPermission, type SecurityPolicy } from '@/lib/db/schema';
@@ -125,6 +128,7 @@ export async function saveUser(id: string | null, input: UserInput): Promise<Res
       .update(users)
       .set({ name, email, title: clean(input.title, 80) || null, phone: clean(input.phone, 20) || null, profileId: prof.id, roleId, managerId, isActive })
       .where(eq(users.id, id));
+    if (id !== cu.user.id && (!isActive || email !== existing.email.toLowerCase())) await endSessions(id);
     // Names rather than ids for the audit trail.
     const pn = new Map((await db.select({ id: profiles.id, name: profiles.name }).from(profiles).where(eq(profiles.orgId, cu.org.id))).map((r) => [r.id, r.name]));
     const rn = new Map((await db.select({ id: roles.id, name: roles.name }).from(roles).where(eq(roles.orgId, cu.org.id))).map((r) => [r.id, r.name]));
@@ -165,8 +169,27 @@ export async function resetUserPassword(id: string, password: string): Promise<R
     const db = await getDb();
     const [row] = await db.update(users).set({ passwordHash: await bcrypt.hash(password, 12) }).where(and(eq(users.id, id), eq(users.orgId, cu.org.id))).returning({ name: users.name, email: users.email });
     if (!row) return fail('User not found');
+    await endSessions(id);
+    await clearLimit(limitKey('account', row.email.toLowerCase()));
     await audit(cu, { category: 'users', action: 'user.password-reset', summary: `Reset the password of ${row.name} (${row.email})`, href: `/setup/users/${id}` });
     return done(`Password changed for ${row.name}. Share it with them privately.`);
+  });
+}
+
+/** For someone who lost their phone and their recovery codes. They still need their password. */
+export async function resetTwoStep(id: string): Promise<Result> {
+  return run(async () => {
+    const cu = await requirePerm('manageUsers');
+    if (id === cu.user.id) return fail('Change your own two-step sign-in in your profile. If you lost your codes, ask another administrator.');
+    const db = await getDb();
+    const [row] = await db.select({ name: users.name, email: users.email }).from(users).where(and(eq(users.id, id), eq(users.orgId, cu.org.id))).limit(1);
+    if (!row) return fail('User not found');
+    if (!(await removeTwoStep(id))) return fail(`${row.name} has no authenticator app set up.`);
+    await endSessions(id);
+    await clearLimit(limitKey('code', id));
+    await audit(cu, { category: 'users', action: 'user.two-step-reset', summary: `Reset two-step sign-in of ${row.name} (${row.email})`, href: `/setup/users/${id}` });
+    await tellUser(row, 'Your two-step sign-in was reset', `${cu.user.name} removed the authenticator app from your Vinnora user and signed you out. You can set up a new one the next time you sign in.`);
+    return done(`${row.name} can set up a new authenticator app the next time they sign in.`);
   });
 }
 

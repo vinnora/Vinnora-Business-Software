@@ -10,6 +10,7 @@ import { billingBlocked } from '@/lib/billing';
 import { appSubscribed } from '@/lib/pricing';
 import { workspaceSuspended } from '@/lib/platform/suspension';
 import { readSession } from './session';
+import { isDeveloperOrg, twoStepRequired } from './two-step-rule';
 import { setRequestTimeZone } from '@/lib/time-zone';
 import { clientIp, DEFAULT_SESSION_HOURS, EMPTY_SHARING, ipAllowed, loadSharing } from './sharing';
 
@@ -23,8 +24,10 @@ async function loadCurrentUser() {
   // Settings → Security: session length and the addresses users may work from.
   const policy = cu.org.settings?.security;
   const hours = policy?.sessionHours ?? DEFAULT_SESSION_HOURS;
-  if (session.issuedAt && Date.now() / 1000 - session.issuedAt > hours * 3600) return null;
+  if (Date.now() / 1000 - session.issuedAt > hours * 3600) return null;
   if (policy?.allowedIps?.length && !ipAllowed(clientIp(await headers()), policy.allowedIps)) return null;
+  // Administrators must have given a code. Someone made one since they signed in signs in again.
+  if (!session.twoStep && twoStepRequired(cu.profile?.systemPermissions, cu.org)) return null;
   return cu;
 }
 
@@ -86,8 +89,7 @@ export async function requireSetupAccess() {
  * so a subscriber can never give themselves developer controls.
  */
 export function isDeveloper(cu: NonNullable<CurrentUser>): boolean {
-  const dev = process.env.VINNORA_DEVELOPER_ORG_ID?.trim();
-  return Boolean(dev) && (cu.org.id === dev || cu.org.parentOrgId === dev);
+  return isDeveloperOrg(cu.org);
 }
 
 /** The current user if they may open a developer page of Settings, otherwise a redirect to Settings home. */

@@ -9,6 +9,7 @@ import {
   deleteProfile,
   deleteRole,
   deleteSharingRule,
+  resetTwoStep,
   resetUserPassword,
   saveFieldPermissions,
   saveObjectAccessByProfile,
@@ -209,7 +210,7 @@ export function UserForm({ user, profiles, roles, people, canEdit }: { user: Use
               ))}
           </select>,
         )}
-        {!user && field('Password', <input type="password" autoComplete="new-password" className="field-input" value={u.password} onChange={(e) => set({ password: e.target.value })} />, 'Share it with the user privately; they can change it from My Profile.')}
+        {!user && field('Password', <input type="password" autoComplete="new-password" className="field-input" value={u.password} onChange={(e) => set({ password: e.target.value })} />, 'Share it with the user privately; they can change it under Profile → Sign-in & Security.')}
         {user && (
           <label className="flex items-center gap-2 self-end pb-2 text-sm">
             <Check checked={u.isActive} onChange={(v) => set({ isActive: v })} label="Active" /> Active (can sign in)
@@ -244,6 +245,27 @@ export function ResetPasswordForm({ userId, canEdit }: { userId: string; canEdit
         <button className="btn-secondary" disabled={s.pending || !pw} onClick={() => s.run(() => resetUserPassword(userId, pw), () => setPw(''))}>
           Set password
         </button>
+        <Status status={s.status} />
+      </div>
+    </section>
+  );
+}
+
+export function ResetTwoStepForm({ userId, on, canEdit }: { userId: string; on: boolean; canEdit: boolean }) {
+  const s = useSave();
+  if (!canEdit) return null;
+  return (
+    <section className="card space-y-3 p-5">
+      <h2 className="font-semibold">Two-step sign-in</h2>
+      <p className="text-sm text-muted">
+        {on ? 'On. If they lost their phone and recovery codes, reset it: they are signed out and can set up a new authenticator app. Check first that it is really them asking.' : 'Not set up. Administrators set it up the next time they sign in; others can turn it on in their profile.'}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {on && (
+          <button className="btn-secondary" disabled={s.pending} onClick={() => window.confirm('Remove their authenticator app and sign them out?') && s.run(() => resetTwoStep(userId))}>
+            Reset two-step sign-in
+          </button>
+        )}
         <Status status={s.status} />
       </div>
     </section>
