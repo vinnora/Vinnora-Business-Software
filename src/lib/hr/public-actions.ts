@@ -8,6 +8,7 @@
 import { isId, num, rawRecord, str } from '@/lib/finance/system';
 import { hrSave, openHrToken } from './common';
 import { adminForRecord, orgForToken } from './public';
+import { publicLimit, uncount, within } from '@/lib/ops/rate-limit';
 import { claimPublicLink, openPublicLink, releasePublicLink } from '@/lib/public-links';
 
 type Result = { ok: true; message: string; state?: 'in' | 'out' } | { ok: false; error: string };
@@ -24,6 +25,9 @@ export async function applyForJob(token: string, jobId: string, form: FormData):
   if (!job || job.data.isPublished !== true) return { ok: false, error: 'This job is no longer open' };
   // A hidden field people don't see: bots fill it in.
   if (str(form.get('website'))) return { ok: true, message: 'Thank you for applying!' };
+  // A campus drive shares one connection, so more tries than elsewhere.
+  const wait = await publicLimit('apply', cu.org.id, { address: str(form.get('email')), perIp: 40 });
+  if (wait) return { ok: false, error: wait };
   const answers: Record<string, string> = {};
   for (const [k, v] of form.entries()) if (k.startsWith('q') && typeof v === 'string') answers[k] = v.slice(0, 2000);
   let resume: { name: string; type: string; bytes: Buffer } | null = null;
@@ -84,16 +88,15 @@ export async function declineOffer(token: string, reason: string): Promise<Resul
 
 /* Kiosk ---------------------------------------------------------------- */
 
-const tries = new Map<string, { n: number; at: number }>();
 export async function kioskCheck(token: string, code: string, pin: string): Promise<Result> {
   const cu = await orgForToken('kiosk', str(token));
   if (!cu) return { ok: false, error: 'This kiosk is switched off' };
   // Slows down guessing: 10 wrong PINs a minute per kiosk.
-  const t = tries.get(cu.org.id);
-  if (t && Date.now() - t.at < 60000 && t.n >= 10) return { ok: false, error: 'Too many tries: wait a minute' };
+  const key = `kiosk:${cu.org.id}`;
+  if (!(await within(key, 10, 1))) return { ok: false, error: 'Too many tries: wait a minute' };
   const { kioskPunch } = await import('./attendance');
   const r = await kioskPunch(cu, str(code), str(pin));
-  if (!r.ok) tries.set(cu.org.id, { n: t && Date.now() - t.at < 60000 ? t.n + 1 : 1, at: t && Date.now() - t.at < 60000 ? t.at : Date.now() });
+  if (r.ok) await uncount(key);
   return r;
 }
 

@@ -207,7 +207,7 @@ export async function processDocument(orgId: string, docId: string, origin: stri
   if (aiConfigured()) {
     try {
       const hints = hintsFor(tpl, await vendorName(vendorId));
-      ai = await readWithAi(fileArg, emb, hints);
+      ai = await readWithAi(orgId, fileArg, emb, hints);
       usedTemplate = Boolean(hints);
     } catch (e) {
       if (!(e instanceof ReadError)) throw e;
@@ -225,7 +225,7 @@ export async function processDocument(orgId: string, docId: string, origin: stri
     // The vendor turned out to have a learnt template: read again with it.
     if (hints && ai) {
       try {
-        ai = await readWithAi(fileArg, emb, hints);
+        ai = await readWithAi(orgId, fileArg, emb, hints);
         read = merged(ai, emb);
         usedTemplate = true;
       } catch (e) {
@@ -351,7 +351,7 @@ async function processReceipt(
   let ai: BillRead | null = null;
   if (aiConfigured()) {
     try {
-      ai = await readWithAi({ bytes: file.content, contentType: file.contentType, fileName: file.fileName }, emb, null, 'receipt');
+      ai = await readWithAi(orgId, { bytes: file.content, contentType: file.contentType, fileName: file.fileName }, emb, null, 'receipt');
     } catch (e) {
       if (!(e instanceof ReadError)) throw e;
       if (!emb.sources.length) return void (await patchData(orgId, doc.id, { status: 'Failed', message: e.message }));

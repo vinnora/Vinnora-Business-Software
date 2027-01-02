@@ -27,7 +27,6 @@ const TOGETHER: [string, string[]][] = [
   ['Email', ['RESEND_API_KEY', 'EMAIL_FROM']],
   ['Payments', ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET']],
   ['Sign in with Google', ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']],
-  ['WhatsApp', ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID']],
 ];
 
 /** What is wrong with the settings, one line each; never includes a value. Empty: all good. */

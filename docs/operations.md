@@ -77,9 +77,27 @@ CI restores a small backup on every change (`ops/prove-restore.sh`) and compares
 
 An address that bounces for good, or marks our mail as spam, gets no more email. It is listed under Service Status, where it can be allowed again.
 
+## Limits and message costs
+
+Counted in the database for each workspace (`src/lib/ops/usage.ts`, `USAGE_LIMITS`):
+
+| | Free and trial | Paid |
+|---|---|---|
+| Emails from our address, a day | 100 | 1,000 |
+| Emails from our address, a month | 1,000 | 15,000 |
+| Campaign emails among them, a day | 50 | 500 |
+| AI readings and answers, a month | 25 | 300 |
+
+- A campaign over the limit goes on the next day. A workspace with its own mail server (Settings → Marketing) has no email limit. Vinnora's own workspace has the paid limits.
+- Email of a workspace pauses by itself when, over 7 days, 10 or more emails and over 8% bounced, or 3 or more and over 0.3% were marked as spam. This needs the Resend webhook above. The subscriber's page in Settings → Subscribers shows it, with a button to allow email again.
+- Suspended and unpaid workspaces send nothing. A sandbox emails its own team only, and sends no SMS or WhatsApp.
+- WhatsApp goes from each workspace's own number (the WhatsApp page of Marketing); there is no number of ours.
+- Set a monthly spending limit in the AI provider's console too: these limits are per workspace, not for all together.
+- Forms anyone can open (bookings, enquiries, applications, tickets, surveys, sign-up) allow so many tries per connection, address and workspace (`src/lib/ops/rate-limit.ts`).
+
 ## Sign-in
 
-- Administrators, and everyone in Vinnora's own workspace, need a code from an authenticator app as well as their password. They set it up at their next sign-in. Others can turn it on under Profile → Sign-in & Security.
+- Administrators, and everyone in Vinnora's own workspace, are asked to set up an authenticator app each time they sign in, and may skip it. Skipping is noted in the audit trail. Once it is set up, its code is always needed and they can't turn it off. Vinnora's own users reach every subscriber, so they should not skip it. Others can turn it on under Profile → Sign-in & Security.
 - The release that brings this (`0027_sign_in_security.sql`) signs everyone out once.
 - After 10 wrong passwords for an account (5 wrong codes, 100 tries from one address) each further try waits, from a minute up to an hour. The counts are in `sign_in_limits`. The address comes from `X-Forwarded-For`, so the proxy must set that header itself and not pass on what the visitor sent (Caddy does this by default).
 - Someone who signs up must open the link in an email before they can sign in, and a new email is used only once the link sent to it is opened. **Email must work on the server (see above), or nobody new can sign in.** Until then the login page says the email could not be sent, and Service Status shows the error.

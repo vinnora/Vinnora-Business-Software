@@ -135,7 +135,7 @@ export async function sendRfq(cu: CU, poId: string, origin: string): Promise<Res
     'Regards,',
     org.legalName || org.name,
   ].join('\n');
-  const r = await sendEmail({ fromName: org.name, replyTo: cu.user.email, to: [to], subject: `Request for quotation ${po.name} from ${org.legalName || org.name}`, text });
+  const r = await sendEmail({ org: orgId, fromName: org.name, replyTo: cu.user.email, to: [to], subject: `Request for quotation ${po.name} from ${org.legalName || org.name}`, text });
   if (r.status === 'failed') return { ok: false, error: r.message ?? 'The email could not be sent' };
   if (r.status === 'skipped') return { ok: false, error: r.message ?? 'Email is not set up on this server' };
   await patchData(orgId, poId, { rfqSentOn: new Date().toISOString(), status: po.data.status === 'Draft' ? 'Sent' : undefined });

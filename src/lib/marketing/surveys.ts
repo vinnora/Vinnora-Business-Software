@@ -452,7 +452,8 @@ export async function replyToRespondent(cu: CU, responseId: string, text: string
   const { sendMail } = await import('./senders');
   const { mkt } = await import('./common');
   const { esc } = await import('./email-design');
-  const sent = await sendMail(mkt(cu.org.settings), {
+  const sent = await sendMail(cu.org.id, mkt(cu.org.settings), {
+    personal: true,
     fromName: cu.org.name,
     replyTo: cu.user.email ?? undefined,
     to,

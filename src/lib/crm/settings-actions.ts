@@ -6,9 +6,12 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { audit, changes } from '@/lib/audit/log';
 import { hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
+import { resendDelivery } from '@/lib/automation/outbox';
 import { getDb } from '@/lib/db';
-import { apiKeys, orgs, users, webhooks, type OrgSettings } from '@/lib/db/schema';
+import { apiKeys, users, webhooks, type OrgSettings } from '@/lib/db/schema';
+import { isId } from '@/lib/finance/system';
 import { describeObject } from '@/lib/metadata/describe';
+import { changeSettings } from '@/lib/settings-store';
 import { hashApiKey } from './api-auth';
 import { BUSINESS_PRESETS, isBusinessType } from './business-type';
 import { applyBusinessType } from './business-type-apply';
@@ -42,12 +45,8 @@ const guard = async (fn: () => Promise<SettingsResult>): Promise<SettingsResult>
 
 /** Returns the settings before and after, for the audit trail. */
 async function patchSettings(orgId: string, patch: (s: OrgSettings) => OrgSettings) {
-  const db = await getDb();
-  const [row] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId)).limit(1);
-  const before = row?.settings ?? {};
-  const after = patch(before);
-  await db.update(orgs).set({ settings: after }).where(eq(orgs.id, orgId));
-  return { before: before as Record<string, unknown>, after: after as Record<string, unknown> };
+  const s = await changeSettings(orgId, patch);
+  return { before: s.before as Record<string, unknown>, after: s.after as Record<string, unknown> };
 }
 /** Before → after inside one settings section, e.g. sales. */
 const section = (s: { before: Record<string, unknown>; after: Record<string, unknown> }, key: string) => changes((s.before[key] ?? {}) as Record<string, unknown>, (s.after[key] ?? {}) as Record<string, unknown>);
@@ -224,6 +223,18 @@ export async function deleteWebhook(id: string): Promise<SettingsResult> {
     if (row) await audit(cu, { category: 'security', action: 'webhook.deleted', summary: `Deleted webhook "${row.name}"`, href: null, details: { url: row.url } });
     revalidatePath('/setup/integrations');
     return { ok: true, message: 'Webhook deleted.' };
+  });
+}
+
+/** Sends a delivery that was given up again, with the same delivery id. */
+export async function retryDelivery(id: string): Promise<SettingsResult> {
+  return guard(async () => {
+    const cu = await requireDeveloperAdmin();
+    if (!isId(id)) return { ok: false, error: 'Delivery not found' };
+    const r = await resendDelivery(cu.org.id, id);
+    revalidatePath('/setup/integrations');
+    if (!r) return { ok: false, error: 'This delivery is no longer waiting' };
+    return r.status === 'done' ? { ok: true, message: `Delivered: ${r.message}` } : { ok: false, error: `Not delivered: ${r.message}${r.status === 'failed' ? '. It is tried again for about a day.' : ''}` };
   });
 }
 

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { signUp } from './sign-up';
 
 test('sign in with a code and sign out another device', async ({ page, browser }) => {
-  const u = await signUp(page, 'operations');
+  const u = await signUp(page, 'operations', true);
 
   const other = await browser.newContext();
   const phone = await other.newPage();

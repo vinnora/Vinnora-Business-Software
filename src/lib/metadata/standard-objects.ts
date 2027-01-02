@@ -805,7 +805,7 @@ export const CRM_APP = 'crm';
  * Version of the standard metadata. Raise it when standard objects, fields, formulas or app tabs
  * change, so existing workspaces are brought up to date once (see upgrade.ts).
  */
-export const METADATA_VERSION = 22;
+export const METADATA_VERSION = 23;
 export const STANDARD_APPS: StdApp[] = [
   {
     apiName: CRM_APP,

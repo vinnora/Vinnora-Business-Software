@@ -17,6 +17,7 @@ import { isPlanKey, quote, TERM_MONTHS, TRIAL_DAYS } from '@/lib/pricing';
 import { trialEnd } from '@/lib/billing';
 import { foundingOfferOpen } from '@/lib/platform/offer';
 import { seedWorkspace } from '@/lib/metadata/seed';
+import { publicLimit } from '@/lib/ops/rate-limit';
 import { reportError } from '@/lib/ops/report';
 import { isBusinessType } from '@/lib/crm/business-type';
 import { applyBusinessType } from '@/lib/crm/business-type-apply';
@@ -82,6 +83,8 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
   const q = quote({ apps, plan, months, users: logins });
   if (plan === 'starter' && apps.length > 1) return fail('The free plan has one app. Choose one, or a paid plan for more.', 2);
 
+  const wait = await publicLimit('signup', 'all');
+  if (wait) return fail(wait, 0);
   if ((await userByEmail(d.email)) || (google && (await userByGoogle(google.sub)))) return fail('An account with this email already exists. Sign in instead.', 0);
 
   // Google users get an unusable random password; "Forgot password" can set a real one later.
@@ -194,6 +197,7 @@ export async function requestPasswordReset(_prev: AuthState, form: FormData): Pr
   if (user) {
     const link = `${await siteOrigin()}/reset-password?token=${encodeURIComponent(await resetToken(user))}`;
     const r = await sendEmail({
+      org: null,
       fromName: 'Vinnora',
       account: true,
       to: [user.email],

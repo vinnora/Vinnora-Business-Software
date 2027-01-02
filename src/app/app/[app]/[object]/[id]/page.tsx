@@ -273,12 +273,13 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
               </Link>
             )}
             {record.access.edit && !editing && (
-              <Link href={`${self}?edit=record`} scroll={false} className="btn-secondary">
+              // Editing takes the place of the record in the browser's history, so its Back never lands on the form.
+              <Link href={`${self}?edit=record`} replace scroll={false} className="btn-secondary">
                 <Pencil className="h-4 w-4" /> Edit
               </Link>
             )}
             {canCustomize && !editingLayout && (
-              <Link href={`${self}?edit=layout`} className="btn-secondary desk:order-1 phone:hidden" title={`Arrange the fields on every ${obj.label.toLowerCase()} page`}>
+              <Link href={`${self}?edit=layout`} replace className="btn-secondary desk:order-1 phone:hidden" title={`Arrange the fields on every ${obj.label.toLowerCase()} page`}>
                 <LayoutPanelTop className="h-4 w-4" /> Edit page
               </Link>
             )}

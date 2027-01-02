@@ -10,7 +10,7 @@ import { billingBlocked, billingClosed as closed } from '@/lib/billing';
 import { appSubscribed } from '@/lib/pricing';
 import { workspaceSuspended } from '@/lib/platform/suspension';
 import { readSession } from './session';
-import { isDeveloperOrg, twoStepRequired } from './two-step-rule';
+import { isDeveloperOrg } from './two-step-rule';
 import { setRequestTimeZone } from '@/lib/time-zone';
 import { clientIp, DEFAULT_SESSION_HOURS, EMPTY_SHARING, ipAllowed, loadSharing } from './sharing';
 
@@ -26,8 +26,6 @@ async function loadCurrentUser(): Promise<CurrentUser> {
   const hours = policy?.sessionHours ?? DEFAULT_SESSION_HOURS;
   if (Date.now() / 1000 - session.issuedAt > hours * 3600) return null;
   if (policy?.allowedIps?.length && !ipAllowed(clientIp(await headers()), policy.allowedIps)) return null;
-  // Administrators must have given a code. Someone made one since they signed in signs in again.
-  if (!session.twoStep && twoStepRequired(cu.profile?.systemPermissions, cu.org)) return null;
   return billingLocked(cu) ? readOnly(cu) : cu;
 }
 

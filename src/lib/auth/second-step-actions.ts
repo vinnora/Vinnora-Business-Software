@@ -1,8 +1,11 @@
 'use server';
 
 /** The code page of sign-in (/login/two-step). */
+import { and, eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { audit } from '@/lib/audit/log';
+import { getDb } from '@/lib/db';
+import { userSessions } from '@/lib/db/schema';
 import { seal, unseal } from './seal';
 import { endSecondStep, pendingSecondStep } from './second-step';
 import { finishSignIn } from './sign-in';
@@ -28,12 +31,24 @@ export async function submitCode(_prev: CodeState, form: FormData): Promise<Code
   redirect(r.recovery && r.left < 3 ? '/profile/security' : p.next);
 }
 
+/** Not now: in with the password alone, and asked again at the next sign-in. Never past an app that is set up. */
+export async function skipSetup() {
+  const p = await pendingSecondStep();
+  if (!p?.setup || (await twoStepOf(p.user.id))) redirect(EXPIRED);
+  await audit({ orgId: p.user.orgId, userId: p.user.id, name: p.user.name, email: p.user.email }, { category: 'security', action: 'two-step.skipped', summary: `${p.user.name} skipped setting up two-step sign-in`, href: '/profile/security' });
+  await finishSignIn(p.user, p.method, false);
+  await endSecondStep();
+  redirect(p.next);
+}
+
 /** First time: the app shows the right code. The recovery codes are shown before going on. */
 export async function confirmFirstCode(_prev: CodeState, form: FormData): Promise<CodeState> {
   const p = await pendingSecondStep();
   if (!p?.setup) redirect(EXPIRED);
   const r = await enrol(p.user, p.setup, form.get('code'));
   if (!r.ok) return { error: r.error };
+  // Browsers that skipped it give a code from now on too.
+  await (await getDb()).delete(userSessions).where(and(eq(userSessions.userId, p.user.id), eq(userSessions.twoStep, false)));
   await audit({ orgId: p.user.orgId, userId: p.user.id, name: p.user.name, email: p.user.email }, { category: 'security', action: 'two-step.on', summary: `${p.user.name} set up two-step sign-in`, href: '/profile/security' });
   return { codes: r.codes, proof: await seal('first-code', { userId: p.user.id, since: (await twoStepOf(p.user.id))?.since.getTime() }, 15 * 60) };
 }

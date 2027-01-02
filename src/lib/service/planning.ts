@@ -175,7 +175,7 @@ export async function sendSchedule(cu: CU, from: string, days: number): Promise<
       mailed++;
     } else if (str(emp?.data.workEmail)) {
       const { sendEmail } = await import('@/lib/automation/senders');
-      await sendEmail({ fromName: cu.org.name, to: [str(emp!.data.workEmail)], subject: `Your schedule from ${from}`, text });
+      await sendEmail({ org: cu.org.id, fromName: cu.org.name, to: [str(emp!.data.workEmail)], subject: `Your schedule from ${from}`, text });
       mailed++;
     }
   }

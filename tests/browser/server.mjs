@@ -16,7 +16,7 @@ const url = new URL(server);
 url.pathname = '/browser_test';
 
 const port = process.argv[2];
-const off = Object.fromEntries(['RESEND_API_KEY', 'EMAIL_FROM', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'ANTHROPIC_API_KEY', 'ALERT_WEBHOOK_URL', 'ALERT_EMAIL', 'SIGNUP_INVITE_CODES', 'VINNORA_DEVELOPER_ORG_ID'].map((k) => [k, '']));
+const off = Object.fromEntries(['RESEND_API_KEY', 'EMAIL_FROM', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ANTHROPIC_API_KEY', 'ALERT_WEBHOOK_URL', 'ALERT_EMAIL', 'SIGNUP_INVITE_CODES', 'VINNORA_DEVELOPER_ORG_ID'].map((k) => [k, '']));
 const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', port], {
   stdio: 'inherit',
   env: { ...process.env, ...off, DATABASE_URL: url.href, APP_URL: `http://localhost:${port}`, AUTH_SECRET: 'browser-test-secret-'.repeat(3), FIELD_ENCRYPTION_KEY: 'browser-test-key-'.repeat(3), CRON_SECRET: 'browser-test' },

@@ -144,7 +144,7 @@ describe('an address that bounced', () => {
     const sig = createHmac('sha256', Buffer.from(secret, 'base64')).update(`id.${ts}.${body}`).digest('base64');
     return resend(new Request('http://localhost/', { method: 'POST', body, headers: { 'svix-id': 'id', 'svix-timestamp': ts, 'svix-signature': `v1,${sig}` } }));
   };
-  const mail = (to: string[], more = {}) => sendEmail({ fromName: 'A', to, subject: 's', text: 't', ...more });
+  const mail = (to: string[], more = {}) => sendEmail({ org: null, fromName: 'A', to, subject: 's', text: 't', ...more });
   beforeEach(() => {
     vi.stubEnv('RESEND_API_KEY', 'test');
     vi.stubEnv('EMAIL_FROM', 'no-reply@example.test');
@@ -156,7 +156,7 @@ describe('an address that bounced', () => {
     await event('email.bounced', 'Permanent');
     sent = [];
     expect(await mail(['gone@example.test'])).toMatchObject({ status: 'skipped', message: expect.stringContaining('gone@example.test') });
-    expect((await sendMail({}, { fromName: 'A', to: 'gone@example.test', subject: 's', html: 'h', text: 't' })).status).toBe('failed');
+    expect((await sendMail(crypto.randomUUID(), {}, { fromName: 'A', to: 'gone@example.test', subject: 's', html: 'h', text: 't' })).status).toBe('failed');
     expect(mails()).toEqual([]);
     expect((await mail(['gone@example.test', 'here@example.test'])).status).toBe('done');
     expect(mails()[0].to).toEqual(['here@example.test']);

@@ -113,6 +113,7 @@ export async function sendRecordEmail(
     const routed = t && obj ? await routeTemplate(cu, obj, id, record.values, t) : null;
     const { sendEmail } = await import('@/lib/automation/senders');
     const r = await sendEmail({
+      org: cu.org.id,
       fromName: routed?.fromName || cu.user.name || cu.org.name,
       fromAddress: allowedFrom(cu, t?.data.fromAddress),
       replyTo: routed?.replyTo || cu.user.email,
@@ -209,9 +210,11 @@ export async function makeVariants(appHref: string, productId: string): Promise<
     const { record: p } = await getRecord(cu, 'Product', productId);
     const attrs = parseAttributes(str(p.values.variantAttributes));
     if (!attrs.length) return { ok: false, error: 'Fill in Variant Options first, e.g. "Size: S, M, L; Colour: Red, Blue"' };
+    // Counted before they are made: a few long lists multiply into millions.
+    const count = attrs.reduce((n, [, vs]) => n * vs.length, 1);
+    if (count > 100) return { ok: false, error: `That makes ${count.toLocaleString('en-IN')} variants; 100 at most at a time` };
     let combos: string[][] = [[]];
     for (const [, vs] of attrs) combos = combos.flatMap((c) => vs.map((v) => [...c, v]));
-    if (combos.length > 100) return { ok: false, error: `That makes ${combos.length} variants; 100 at most at a time` };
     const have = new Set((await rawRecords(cu.org.id, 'Product', sql`${records.data}->>'variantOf' = ${productId}`, 1000)).map((r) => str(r.data.variantValues)));
     const copy = ['productType', 'category', 'brand', 'hsnCode', 'gstRate', 'unit', 'mrp', 'listPrice', 'costPrice', 'weightKg', 'packUnit', 'unitsPerPack', 'invoicePolicy', 'description'];
     let made = 0;
@@ -350,7 +353,7 @@ export async function logQueuedCall(
           const subject = await renderTemplate(cu, obj, rel.id, rel.values, str(t.data.subject));
           const text = await renderTemplate(cu, obj, rel.id, rel.values, str(t.data.body));
           await saveRecord(cu, 'FollowUp', null, { ...link, name: `Emailed: ${subject}`.slice(0, 255), type: 'Email', status: 'Completed', dueDate: isoDay(), comments: `To ${to}\n\n${text}`.slice(0, 5000) });
-          after(() => sendEmail({ fromName: cu.user.name || cu.org.name, replyTo: cu.user.email, to: [to], subject, text }).then((r) => {
+          after(() => sendEmail({ org: cu.org.id, fromName: cu.user.name || cu.org.name, replyTo: cu.user.email, to: [to], subject, text }).then((r) => {
             if (r.status === 'failed') reportError('call email', r.message);
           }));
           message += ` · emailed ${to}`;

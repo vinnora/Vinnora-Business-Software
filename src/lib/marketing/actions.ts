@@ -543,7 +543,7 @@ export async function smsFromRecord(object: string, id: string, text: string): P
   const parts = smsParts(msg).parts;
   if (smsReady(m) && !(await takeCredits(cu.org.id, parts, `SMS to ${p.name}`))) return bad('Out of SMS credits');
   return run(async () => {
-    const s = await sendSms(m, to, msg);
+    const s = await sendSms(cu.org.id, m, to, msg);
     if (s.status !== 'done' && smsReady(m)) await takeCredits(cu.org.id, -parts, `Refund: SMS to ${p.name}`);
     const { logOn } = await import('@/lib/sales/inbound');
     if (s.status === 'done') await logOn(cu, { object, id }, { type: 'To-do', subject: `SMS sent: ${msg.slice(0, 80)}`, notes: msg }).catch(() => undefined);

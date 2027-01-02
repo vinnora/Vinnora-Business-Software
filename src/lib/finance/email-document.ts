@@ -85,7 +85,7 @@ export async function emailDocument(object: string, id: string, to: string, appH
   }
   lines.push('', isPo ? 'Regards,' : 'Thank you for your business.', '', org.legalName || org.name);
 
-  const r = await sendEmail({ fromName: org.name, replyTo: cu.user.email, to: recipients, subject: `${title} ${number} from ${org.legalName || org.name}`, text: lines.join('\n') });
+  const r = await sendEmail({ org: org.id, fromName: org.name, replyTo: cu.user.email, to: recipients, subject: `${title} ${number} from ${org.legalName || org.name}`, text: lines.join('\n') });
   if (r.status === 'failed') return { ok: false, error: r.message ?? 'The email could not be sent.' };
   if (object === 'Invoice') await patchData(org.id, id, { emailedAt: new Date().toISOString() });
   if (isPo && r.status !== 'skipped') await patchData(org.id, id, { rfqSentOn: new Date().toISOString(), status: v.status === 'Draft' || !v.status ? 'Sent' : undefined, vendorMessage: message.trim() ? message.trim().slice(0, 4000) : undefined });

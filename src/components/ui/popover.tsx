@@ -4,12 +4,15 @@
  * A pop-up panel tied to a trigger button. It is drawn on document.body with position: fixed, so
  * cards and tables with overflow hidden/auto never clip it. It opens below the trigger (above when
  * there is no room), stays inside the screen, follows scrolling, and closes on Escape or a click
- * outside. Focus moves into the panel on open and back to the trigger on close.
+ * outside. Focus moves into the panel on open and back to the trigger on close. It takes the app's
+ * colours along, and is drawn above a dialog when its trigger is in one.
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 const FOCUSABLE = 'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+const COLOURS = ['--el-primary', '--el-dark', '--el-tint', '--el-gradient'];
 
 export function Popover({
   open,
@@ -21,6 +24,7 @@ export function Popover({
   className = '',
   manageFocus = true,
   dismiss = true,
+  matchWidth = false,
   children,
 }: {
   open: boolean;
@@ -36,6 +40,8 @@ export function Popover({
   manageFocus?: boolean;
   /** Off when the owner closes it itself (Escape and outside clicks are left alone). */
   dismiss?: boolean;
+  /** As wide as the trigger, for the list under a field. */
+  matchWidth?: boolean;
   children: React.ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -47,6 +53,11 @@ export function Popover({
   // Place the panel against the trigger: below, or above when there is no room, kept inside the screen.
   useLayoutEffect(() => {
     if (!open) return;
+    if (anchor.current && panel.current) {
+      const from = getComputedStyle(anchor.current);
+      for (const k of COLOURS) panel.current.style.setProperty(k, from.getPropertyValue(k));
+      if (anchor.current.closest('[aria-modal]')) panel.current.style.zIndex = '70';
+    }
     const place = () => {
       const a = anchor.current;
       const p = panel.current;
@@ -56,6 +67,7 @@ export function Popover({
       const vh = window.innerHeight;
       const m = 8;
       const gap = 4;
+      if (matchWidth) p.style.width = `${Math.round(r.width)}px`;
       const w = p.offsetWidth;
       const h = p.offsetHeight;
       const left = Math.max(m, Math.min(align === 'right' ? r.right - w : r.left, vw - w - m));
@@ -75,7 +87,7 @@ export function Popover({
       window.removeEventListener('resize', place);
       ro?.disconnect();
     };
-  }, [open, anchor, align]);
+  }, [open, anchor, align, matchWidth]);
 
   // Focus in on open, back to the trigger on close; Escape and outside clicks close.
   useEffect(() => {

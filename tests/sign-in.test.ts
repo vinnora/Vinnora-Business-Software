@@ -8,7 +8,7 @@ import { deviceName, devicesOf } from '@/lib/auth/devices';
 import { ACCOUNT_TRIES, ADDRESS_TRIES, CODE_TRIES, giveBack, limitKey, take } from '@/lib/auth/limits';
 import { resetToken } from '@/lib/auth/password-reset';
 import { pendingSecondStep } from '@/lib/auth/second-step';
-import { confirmFirstCode, goOn, submitCode } from '@/lib/auth/second-step-actions';
+import { confirmFirstCode, goOn, skipSetup, submitCode } from '@/lib/auth/second-step-actions';
 import { makeRecoveryCodes, signOutDevice, signOutOthers, startTwoStep, turnOffTwoStep, turnOnTwoStep } from '@/lib/auth/security-actions';
 import { readSession, SESSION_COOKIE } from '@/lib/auth/session';
 import { codeAt, matchStep, newSecret, stepAt } from '@/lib/auth/totp';
@@ -329,11 +329,37 @@ describe('two-step sign-in', () => {
     expect(secret).not.toBe(theirs);
   });
 
-  it('is asked of someone made an administrator while signed in', async () => {
+  it('may be skipped until it is set up, and is asked for again', async () => {
+    const u = await person('Administrator');
+    const skipped = browser();
+    expect(await signIn(u.email)).toBe('/login/two-step');
+    expect(await went(skipSetup())).toBe('/app/crm');
+    expect(await signedIn()).toBe(u.email);
+    // Waiting at the same page elsewhere, with only the password, while the owner sets it up.
+    const thief = browser();
+    expect(await signIn(u.email)).toBe('/login/two-step');
+    browser();
+    await firstTime(u.email);
+    expect(await signedIn()).toBe(u.email);
+    browser(thief);
+    expect(await went(skipSetup())).toBe('/login?error=code-expired');
+    expect(await signedIn()).toBeNull();
+    browser(skipped);
+    expect(await signedIn()).toBeNull();
+    // Nor can the code of an app that is on be skipped, or the step be opened without a password.
+    expect(await signIn(u.email)).toBe('/login/two-step');
+    expect(await went(skipSetup())).toBe('/login?error=code-expired');
+    browser();
+    expect(await went(skipSetup())).toBe('/login?error=code-expired');
+  });
+
+  it('is asked of someone made an administrator at their next sign-in', async () => {
     const u = await person('Standard User');
     await signIn(u.email);
     expect(await signedIn()).toBe(u.email);
     await w.db.update(users).set({ profileId: w.admin.profile!.id }).where(eq(users.id, u.id));
+    browser();
+    expect(await signIn(u.email)).toBe('/login/two-step');
     expect(await signedIn()).toBeNull();
   });
 

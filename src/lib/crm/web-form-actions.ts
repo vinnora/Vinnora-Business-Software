@@ -1,27 +1,15 @@
 'use server';
 
 /** Submissions from the public web enquiry form. */
-import { headers } from 'next/headers';
 import { userContext } from '@/lib/auth/current';
 import { RecordError, saveRecord } from '@/lib/data/records';
+import { publicLimit } from '@/lib/ops/rate-limit';
 import { formActingUserId, formByToken, formFields } from './web-form';
 
 export type WebFormState = { done?: string; error?: string; fieldErrors?: Record<string, string>; values?: Record<string, string> } | undefined;
 
 /** Bots fill hidden fields and submit instantly; people don't. */
 const MIN_FILL_MS = 2500;
-const WINDOW_MS = 10 * 60_000;
-const MAX_PER_WINDOW = 10;
-const recent = new Map<string, number[]>();
-
-function tooMany(key: string) {
-  const now = Date.now();
-  const list = (recent.get(key) || []).filter((t) => now - t < WINDOW_MS);
-  list.push(now);
-  recent.set(key, list);
-  if (recent.size > 5000) recent.clear();
-  return list.length > MAX_PER_WINDOW;
-}
 
 export async function submitWebForm(token: string, _prev: WebFormState, form: FormData): Promise<WebFormState> {
   const found = await formByToken(token);
@@ -39,8 +27,8 @@ export async function submitWebForm(token: string, _prev: WebFormState, form: Fo
   // Spam checks: a hidden field people never see, and a minimum time on the page.
   const started = Number(form.get('_t'));
   if (form.get('website_url') || !Number.isFinite(started) || Date.now() - started < MIN_FILL_MS) return { done: found.form.thankYou };
-  const ip = ((await headers()).get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
-  if (tooMany(`${token}:${ip}`)) return { error: 'Too many submissions from your connection. Please try again in a few minutes.', values };
+  const wait = await publicLimit('enquiry', found.orgId);
+  if (wait) return { error: wait, values };
 
   const fieldErrors: Record<string, string> = {};
   if (!values.name?.trim()) fieldErrors.name = 'Please enter your name';

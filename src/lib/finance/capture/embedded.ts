@@ -174,6 +174,14 @@ function decodeStream(st: PdfStream): Buffer | null {
   return null;
 }
 
+/** How many pages a PDF has, as far as it says. Newer files keep their page list in packed streams. */
+export function pdfPages(buf: Buffer): number {
+  const count = (s: string) => (s.match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+  let n = count(buf.toString('latin1'));
+  for (const st of pdfStreams(buf)) if (/\/ObjStm/.test(st.dict)) n += count((decodeStream(st) ?? Buffer.alloc(0)).toString('latin1'));
+  return n;
+}
+
 /** Text shown by a page's content stream: literal strings in Tj / TJ. Fonts with custom encodings come out garbled and are ignored by the searches. */
 function contentText(s: string): string {
   const parts: string[] = [];

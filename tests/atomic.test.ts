@@ -6,10 +6,13 @@ import { mergeRecords } from '@/lib/data/merge';
 import { afterCommit, getDb, inTransaction, inTransactionNow } from '@/lib/db';
 import { withLock } from '@/lib/db/lock';
 import { automationRuns, automations, objects, outbox, webhooks } from '@/lib/db/schema';
-import { sendWaiting } from '@/lib/automation/outbox';
+import { failedDeliveries, resendDelivery, sendWaiting } from '@/lib/automation/outbox';
 import { rawRecords } from '@/lib/finance/system';
 import { breaking } from './breaking';
 import { ledgerOf, save, stored, workspace } from './helpers';
+
+// The webhook's address isn't a real one.
+vi.mock('@/lib/net/safe-fetch', async (original) => ({ ...(await original<object>()), safeFetch: (url: string, init: RequestInit) => fetch(url, init) }));
 
 type W = Awaited<ReturnType<typeof workspace>>;
 let w: W;
@@ -126,13 +129,21 @@ describe('messages', () => {
   it('are tried again with the same key, then given up', async () => {
     answer = () => new Response('down', { status: 503 });
     await save(w.admin, 'Customer', null, { name: 'Retry me' });
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       await sendWaiting();
       await w.db.update(outbox).set({ nextAt: new Date(0) });
     }
-    expect(sent).toHaveLength(4);
+    expect(sent).toHaveLength(6);
     expect(new Set(sent.map((s) => s.key)).size).toBe(1);
-    expect((await w.db.select().from(outbox))[0]).toMatchObject({ attempts: 4, error: expect.stringContaining('503'), failedAt: expect.any(Date) });
+    expect((await w.db.select().from(outbox))[0]).toMatchObject({ attempts: 6, error: expect.stringContaining('503'), failedAt: expect.any(Date) });
+    // Listed for the developer, who can send it again with the same id; only in its own workspace.
+    const [d] = await failedDeliveries(w.orgId);
+    expect(d).toMatchObject({ record: 'Retry me', error: expect.stringContaining('503') });
+    answer = () => new Response('{}');
+    expect(await resendDelivery(crypto.randomUUID(), d.id)).toBeNull();
+    expect(await resendDelivery(w.orgId, d.id)).toMatchObject({ status: 'done' });
+    expect(new Set(sent.map((s) => s.key)).size).toBe(1);
+    expect(await failedDeliveries(w.orgId)).toEqual([]);
   });
 });
 

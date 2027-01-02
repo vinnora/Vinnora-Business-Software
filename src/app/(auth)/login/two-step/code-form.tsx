@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useActionState, useState } from 'react';
 import { RecoveryCodes, SetupKey } from '@/components/auth/recovery-codes';
-import { confirmFirstCode, goOn, submitCode } from '@/lib/auth/second-step-actions';
+import { confirmFirstCode, goOn, skipSetup, submitCode } from '@/lib/auth/second-step-actions';
 
 function Problem({ text }: { text?: string }) {
   if (!text) return null;
@@ -70,6 +70,10 @@ export function FirstCodeForm({ qr, secret }: { qr: string; secret: string }) {
         <button className="btn-primary w-full !bg-slate-900" disabled={pending}>
           {pending ? 'Checking…' : 'Turn on and sign in'}
         </button>
+      </form>
+      <form action={skipSetup} className="text-center">
+        <button className="btn-secondary w-full">Skip for now</button>
+        <p className="mt-1 text-xs text-muted">We’ll ask again the next time you sign in.</p>
       </form>
       <OtherUser />
     </div>

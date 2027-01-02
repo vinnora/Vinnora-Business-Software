@@ -5,6 +5,7 @@ import { unstable_rethrow } from 'next/navigation';
 import { createContext, lazy, startTransition, Suspense, useActionState, useContext, useEffect, useRef, useState } from 'react';
 import { Info, Plus, Search, X } from 'lucide-react';
 import { focusField, MessageBar, Toasts, type MessageItem, type ToastItem } from '@/components/ui/messages';
+import { Popover } from '@/components/ui/popover';
 import { newRequestKey, NO_ANSWER } from '@/components/ui/use-once';
 import { saveRecordAction, type SaveState } from '@/lib/data/actions';
 import { STATES } from '@/lib/india';
@@ -197,7 +198,7 @@ export function RecordForm({
 
   const actions = (
     <>
-      <Link href={cancelHref} scroll={!inline} data-discard className="btn-secondary phone:flex-1 phone:!py-3">
+      <Link href={cancelHref} replace scroll={!inline} data-discard className="btn-secondary phone:flex-1 phone:!py-3">
         Cancel
       </Link>
       {!id && (
@@ -632,6 +633,7 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
   const { results, create, loading, active, move, chosen } = useLookup(f.settings.referenceTo, q, open);
   const inputId = useContext(FieldIds) + f.apiName;
   const listId = `${inputId}-list`;
+  const box = useRef<HTMLDivElement>(null);
   const pick = (r: LookupMatch | 'create' | null) => {
     if (!r) return;
     setOpen(false);
@@ -653,7 +655,7 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
           )}
         </div>
       ) : (
-        <div className="relative">
+        <div className="relative" ref={box}>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
             id={inputId}
@@ -688,8 +690,9 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
           />
         </div>
       )}
-      {open && !selected && (
-        <ul id={listId} className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-line bg-white py-1 shadow-lg" role="listbox">
+      {/* Drawn on top of the page, or the card around the field would cut it off. Pressing its scrollbar keeps it open. */}
+      <Popover open={open && !selected} onClose={() => setOpen(false)} anchor={box} role="none" manageFocus={false} dismiss={false} matchWidth>
+        <ul id={listId} className="max-h-64 overflow-y-auto py-1" role="listbox" aria-label={f.label} onMouseDown={(e) => e.preventDefault()}>
           {loading && !results.length && <li className="px-3 py-2 text-sm text-muted">Searching…</li>}
           {!loading && !results.length && <li className="px-3 py-2 text-sm text-muted">No matches</li>}
           {results.map((r, i) => (
@@ -702,7 +705,7 @@ function LookupInput({ field: f, value, refName, invalid }: { field: FormField; 
           ))}
           {create && <CreateOption label={create} active={active === results.length} onClick={() => pick('create')} />}
         </ul>
-      )}
+      </Popover>
       {creating && (
         <Suspense>
           <QuickCreate

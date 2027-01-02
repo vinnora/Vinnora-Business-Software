@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
-import { NotesForm, PlanForm, RefundCard, SuspendCard, TwoStepCard } from '@/components/platform/subscriber-actions';
+import { NotesForm, PlanForm, RefundCard, ResumeEmail, SuspendCard, TwoStepCard } from '@/components/platform/subscriber-actions';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { GRACE_DAYS, offerOf, selectionOf } from '@/lib/billing';
@@ -41,14 +41,15 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-const ACTION_LABEL: Record<string, string> = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes', 'founding-offer': 'Founding offer', 'two-step': 'Two-step sign-in reset', refund: 'Refund' };
+const ACTION_LABEL: Record<string, string> = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes', 'founding-offer': 'Founding offer', 'two-step': 'Two-step sign-in reset', refund: 'Refund', email: 'Email' };
+const count = (n: number) => n.toLocaleString('en-IN');
 
 async function Subscriber({ params }: Props) {
   const { id } = await params;
   await requirePlatformAdmin();
   const s = await getSubscriber(id);
   if (!s) notFound();
-  const { org, plan, apps, usage } = s;
+  const { org, plan, apps, usage, sending } = s;
   const sub = org.subscription;
   const sel = selectionOf(sub);
   const term = TERMS.find((t) => t.months === sub?.months)?.label ?? (sub ? `${sub.months} months` : '—');
@@ -140,7 +141,14 @@ async function Subscriber({ params }: Props) {
             <Fact label="Records in all">{usage.records.toLocaleString('en-IN')}</Fact>
             <Fact label="All users">{String(s.people.length)}</Fact>
             <Fact label="First-year discount">{offer ? `${OFFERS[offer].label}, ${Math.round(OFFERS[offer].discount * 100)}%${sub?.offer?.until ? ` until ${formatDateIN(sub.offer.until, IST)}` : ' (from the first payment)'}` : 'None'}</Fact>
+            <Fact label="Emails from our address">
+              {`${count(sending.emailToday)} of ${count(sending.limits.emailDay)} today, ${count(sending.emailMonth)} of ${count(sending.limits.emailMonth)} this month`}
+            </Fact>
+            <Fact label="Bounced or spam, 7 days">{`${count(sending.week.bounced)} bounced, ${count(sending.week.complained)} marked as spam, of ${count(sending.week.sent)}`}</Fact>
+            <Fact label="AI readings this month">{`${count(sending.ai)} of ${count(sending.limits.aiMonth)}`}</Fact>
+            <Fact label="AI tokens this month">{`${count(sending.tokensIn)} read, ${count(sending.tokensOut)} written`}</Fact>
           </dl>
+          {sending.paused && <ResumeEmail orgId={org.id} why={sending.paused} />}
           <p className="mt-4 text-xs text-muted">Counts include sample data. The subscriber&apos;s own records are not shown here.</p>
         </section>
       </div>

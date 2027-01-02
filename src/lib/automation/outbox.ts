@@ -3,18 +3,21 @@
  * same transaction as the change, so a change that is undone sends nothing and a saved one never loses
  * its message. They are sent right after the save; the scheduled job tries again what failed. Server-only.
  */
-import { and, asc, eq, isNull, lte, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, lte, lt, sql } from 'drizzle-orm';
 import { after } from 'next/server';
 import { afterCommit, getDb, inTransactionNow } from '@/lib/db';
 import { automationRuns, orgs, outbox, webhooks, type AutomationStepResult, type OutboxMessage } from '@/lib/db/schema';
 import { reportError } from '@/lib/ops/report';
-import { emailConfigured, sendEmail, sendWhatsApp, whatsAppConfigured } from './senders';
+import { emailConfigured, sendEmail, type Outcome } from './senders';
 
-type Outcome = { status: AutomationStepResult['status']; message: string };
 type Row = typeof outbox.$inferSelect;
 
 /** Minutes until the next try, after each failed one. */
 const RETRY_MINUTES = [1, 10, 60];
+/** A webhook's server may be down for most of a day: about 24 hours in all. */
+const WEBHOOK_RETRY_MINUTES = [1, 10, 60, 360, 1000];
+/** A message put off by a limit is too late to be of use after this. */
+const LATE_DAYS = 3;
 /** A try that never reported back is taken over after this long. */
 const TAKEN_MINUTES = 5;
 const KEEP_FAILED_DAYS = 30;
@@ -35,7 +38,7 @@ export async function queueMessage(orgId: string, m: OutboxMessage, run?: { id: 
 
 /** Sends now and says how it went; inside a save, the message waits until that is saved. */
 export async function sendOrQueue(orgId: string, m: Exclude<OutboxMessage, { kind: 'webhook' }>): Promise<Outcome> {
-  const ready = m.kind === 'email' ? emailConfigured() : m.kind === 'whatsapp' ? whatsAppConfigured() : true;
+  const ready = m.kind === 'email' ? emailConfigured() : m.kind === 'whatsapp' ? await (await import('@/lib/marketing/whatsapp')).defaultAccount(orgId) : true;
   if (!inTransactionNow() || !ready) return send({ id: crypto.randomUUID(), orgId, kind: m.kind, payload: m.payload });
   await queueMessage(orgId, m);
   return { status: 'done', message: 'Being sent' };
@@ -43,13 +46,13 @@ export async function sendOrQueue(orgId: string, m: Exclude<OutboxMessage, { kin
 
 async function send(row: Pick<Row, 'id' | 'orgId' | 'kind' | 'payload'>): Promise<Outcome> {
   const m = { kind: row.kind, payload: row.payload } as OutboxMessage;
-  if (m.kind === 'email') return sendEmail({ ...m.payload, key: row.id });
-  if (m.kind === 'whatsapp') return sendWhatsApp(m.payload.to, m.payload.text);
+  if (m.kind === 'email') return sendEmail({ ...m.payload, org: row.orgId, key: row.id });
+  if (m.kind === 'whatsapp') return (await import('@/lib/marketing/whatsapp')).sendMessage(row.orgId, m.payload.to, m.payload.text);
   const db = await getDb();
   if (m.kind === 'sms') {
     const [org] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, row.orgId)).limit(1);
     const { sendSms } = await import('@/lib/marketing/senders');
-    return (await sendSms(org?.settings?.marketing ?? {}, m.payload.to, m.payload.text)) as Outcome;
+    return sendSms(row.orgId, org?.settings?.marketing ?? {}, m.payload.to, m.payload.text);
   }
   if (m.kind !== 'webhook') return { status: 'failed', message: 'Unknown message' };
   const [hook] = await db.select().from(webhooks).where(and(eq(webhooks.id, m.payload.hook), eq(webhooks.isActive, true))).limit(1);
@@ -74,17 +77,18 @@ export async function deliverMessage(id: string): Promise<Outcome | null> {
     again = row.kind === 'email' || row.kind === 'webhook';
     return { status: 'failed', message: (e instanceof Error ? e.message : String(e)).slice(0, 300) };
   });
-  const wait = RETRY_MINUTES[row.attempts - 1];
-  const retry = out.status === 'failed' && again && wait !== undefined;
+  const wait = (row.kind === 'webhook' ? WEBHOOK_RETRY_MINUTES : RETRY_MINUTES)[row.attempts - 1];
+  const later = out.later && out.later.getTime() - row.createdAt.getTime() < LATE_DAYS * 86400_000 ? out.later : null;
+  const retry = out.status === 'failed' && again && (later !== null || (!out.later && wait !== undefined));
   if (out.status !== 'failed') await db.delete(outbox).where(eq(outbox.id, id));
   else {
     reportError('outbox', out.message, `${row.kind} ${id}`, { org: row.orgId, quiet: retry || row.kind === 'webhook' });
     await db
       .update(outbox)
-      .set({ error: out.message.slice(0, 500), ...(retry ? { nextAt: sql`now() + ${`${wait} minutes`}::interval` as never } : { failedAt: new Date() }) })
+      .set({ error: out.message.slice(0, 500), ...(later ? { nextAt: later, attempts: row.attempts - 1 } : retry ? { nextAt: sql`now() + ${`${wait} minutes`}::interval` as never } : { failedAt: new Date() }) })
       .where(eq(outbox.id, id));
   }
-  if (row.runId && row.step !== null) await report(row.runId, row.step, retry ? { status: 'sending', message: `${out.message} (trying again)` } : out);
+  if (row.runId && row.step !== null) await report(row.runId, row.step, retry ? { status: 'sending', message: later ? out.message : `${out.message} (trying again)` } : out);
   return out;
 }
 
@@ -104,6 +108,28 @@ async function report(runId: string, step: number, out: Outcome) {
     const steps = run.steps.map((s, i) => (i === step ? { ...s, status: out.status, message: out.message } : s));
     await tx.update(automationRuns).set({ steps, status: runStatus(steps) }).where(eq(automationRuns.id, runId));
   });
+}
+
+/** Webhook deliveries that were given up, newest first. */
+export async function failedDeliveries(orgId: string, limit = 50) {
+  const db = await getDb();
+  const rows = await db.select().from(outbox).where(and(eq(outbox.orgId, orgId), eq(outbox.kind, 'webhook'), isNotNull(outbox.failedAt))).orderBy(desc(outbox.failedAt)).limit(limit);
+  return rows.map((r) => {
+    const p = r.payload as { hook: string; body: string };
+    const b = JSON.parse(p.body) as { event?: string; object?: string; record?: { name?: unknown } | null };
+    return { id: r.id, hook: p.hook, event: b.event ?? '', object: b.object ?? '', record: String(b.record?.name ?? ''), failedAt: r.failedAt!.toISOString(), error: r.error ?? '' };
+  });
+}
+
+/** Tries a given-up webhook delivery again now, and after that as if it were new. */
+export async function resendDelivery(orgId: string, id: string): Promise<Outcome | null> {
+  const db = await getDb();
+  const [row] = await db
+    .update(outbox)
+    .set({ failedAt: null, attempts: 0, nextAt: sql`now()` as never })
+    .where(and(eq(outbox.id, id), eq(outbox.orgId, orgId), eq(outbox.kind, 'webhook'), isNotNull(outbox.failedAt)))
+    .returning({ id: outbox.id });
+  return row ? deliverMessage(row.id) : null;
 }
 
 /** Sends what is still waiting: messages that failed, and those of a server that stopped. */

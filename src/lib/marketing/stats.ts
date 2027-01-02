@@ -218,6 +218,7 @@ export async function notifyUndelivered(orgId: string) {
     if (!u?.email) continue;
     const lines = ts.slice(0, 20).map((t) => `• ${t.name}: ${str(t.data.status)}${str(t.data.error) ? ` (${str(t.data.error).slice(0, 120)})` : ''}`);
     await sendEmail({
+      org: orgId,
       fromName: admin.org.name,
       to: [u.email],
       subject: `${ts.length} marketing message${ts.length > 1 ? 's' : ''} not delivered`,

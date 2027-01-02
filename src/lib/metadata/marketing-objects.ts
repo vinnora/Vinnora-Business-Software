@@ -401,6 +401,7 @@ export const MARKETING_FIELD_ADDITIONS: Record<string, StdField[]> = {
     num('failedCount', 'Failed', 0),
     dt('sentAt', 'Sent At', { locked: true }),
   ],
+  WhatsappTemplate: [check('forAutomations', 'Use for Automatic Messages', { helpText: 'Automations, payment reminders and ticket updates use this template when the person hasn’t written in the last 24 hours. Its body needs one {{1}}, where the message goes, e.g. “Hello from us. {{1}} Reply to this message for help.”' })],
   SocialPost: [
     link('socialAccount', 'Publish On', 'SocialAccount', { relationshipLabel: 'Posts' }),
     link('trackedLink', 'Tracked Link', 'MarketingLink', { relationshipLabel: 'Posts' }),

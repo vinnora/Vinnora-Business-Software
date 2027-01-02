@@ -4,3 +4,4 @@ export const redirect = (to: string) => {
 export const notFound = () => {
   throw new Error('not found');
 };
+export const RedirectType = { push: 'push', replace: 'replace' } as const;

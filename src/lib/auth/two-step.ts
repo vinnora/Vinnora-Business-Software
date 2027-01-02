@@ -84,6 +84,7 @@ export async function removeTwoStep(userId: string): Promise<boolean> {
 /** Tells someone their sign-in changed, in case it wasn't them. Never stops the change. */
 export async function tellUser(user: { name: string; email: string }, subject: string, what: string) {
   const r = await sendEmail({
+    org: null,
     fromName: 'Vinnora',
     account: true,
     to: [user.email],

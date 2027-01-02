@@ -4,8 +4,8 @@
  * workspace administrator. Server-only.
  */
 import { and, eq, sql } from "drizzle-orm";
-import { queueMessage } from "@/lib/automation/outbox";
-import { sendEmail, sendWhatsApp } from "@/lib/automation/senders";
+import { queueMessage, sendOrQueue } from "@/lib/automation/outbox";
+import { normalizeMobile } from "@/lib/automation/senders";
 import { listAllRecords, RecordError, saveRecord } from "@/lib/data/records";
 import { getDb } from "@/lib/db";
 import { records, users } from "@/lib/db/schema";
@@ -274,29 +274,33 @@ async function overdue(
       merge,
     );
     const channels = str(level.data.channels || "Email");
-    // Noted before it is sent: a reminder that is lost is better than a customer chased twice.
-    let claimed = false;
+    // Noted and queued together: a server that stops here neither loses the reminder nor sends it twice.
     await withRecord(cu.org.id, inv.id, async (now) => {
-      claimed = str(now.data.dunningLevel) === str(v.dunningLevel) && !['Paid', 'Cancelled'].includes(str(now.data.status));
-      if (claimed) await patchData(cu.org.id, inv.id, { dunningLevel: level.id, lastReminder: today });
+      if (str(now.data.dunningLevel) !== str(v.dunningLevel) || ['Paid', 'Cancelled'].includes(str(now.data.status))) return;
+      let sent = false;
+      if (channels.includes("Email") && str(customer.data.email)) {
+        const r = await sendOrQueue(cu.org.id, {
+          kind: "email",
+          payload: {
+            fromName: cu.org.legalName || cu.org.name,
+            replyTo: cu.user.email,
+            to: [str(customer.data.email)],
+            subject: `Payment reminder: ${str(inv.values.name)} (${merge.amount})`,
+            text,
+          },
+        });
+        sent ||= r.status === "done";
+      }
+      const mobile = normalizeMobile(str(customer.data.phone) || str(customer.data.mobile));
+      if (channels.includes("WhatsApp") && mobile) {
+        const r = await sendOrQueue(cu.org.id, { kind: "whatsapp", payload: { to: mobile, text } });
+        sent ||= r.status === "done";
+      }
+      // With no way to reach them yet, the reminder stays due.
+      if (!sent) return;
+      await patchData(cu.org.id, inv.id, { dunningLevel: level.id, lastReminder: today });
+      report.reminders++;
     });
-    if (!claimed) return;
-    let sent = false;
-    if (channels.includes("Email") && str(customer.data.email)) {
-      const r = await sendEmail({
-        fromName: cu.org.legalName || cu.org.name,
-        replyTo: cu.user.email,
-        to: [str(customer.data.email)],
-        subject: `Payment reminder: ${str(inv.values.name)} (${merge.amount})`,
-        text,
-      });
-      sent ||= r.status === "done";
-    }
-    if (channels.includes("WhatsApp") && str(customer.data.phone)) {
-      const r = await sendWhatsApp(str(customer.data.phone), text);
-      sent ||= r.status === "done";
-    }
-    if (sent) report.reminders++;
   };
   for (const inv of open.records) await work.step("Overdue invoices", () => one(inv));
 }

@@ -21,7 +21,6 @@ export async function ServerServices() {
       warn: razorpayConfigured() && !env.RAZORPAY_WEBHOOK_SECRET ? 'Add RAZORPAY_WEBHOOK_SECRET so a payment counts even if the payer closes the window early.' : null,
     },
     { name: 'Sign in with Google', on: googleConfigured(), off: 'The Google buttons are hidden.', needs: 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET' },
-    { name: 'WhatsApp', on: Boolean(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID), off: 'WhatsApp messages are logged, not sent.', needs: 'WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID' },
     { name: 'Reading bills with AI', on: aiConfigured(), off: 'Only e-invoice QR codes and embedded data are read.', needs: 'ANTHROPIC_API_KEY' },
     { name: 'Public address', on: Boolean(env.APP_URL), off: 'Links in emails use the address of whoever triggered them.', needs: 'APP_URL' },
   ];

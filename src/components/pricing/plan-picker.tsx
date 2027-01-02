@@ -127,6 +127,11 @@ export function PlanChoice({ value, onChange }: { value: Selection; onChange: (v
           </ul>
         </button>
       </div>
+      {!free && q.perMonth === 0 && (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          One app with {q.users === 1 ? 'one login' : `${q.users} logins`} costs nothing, so the limits of Free apply: {FREE_LIMITS.contacts} customers and contacts, and {FREE_LIMITS.quotesPerMonth} quotations a month. Add an app or more logins for unlimited use.
+        </p>
+      )}
       {!free && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-4">
           <div className="min-w-0 flex-1">
@@ -156,7 +161,7 @@ export function PlanSummary({ value, onChange }: { value: Selection; onChange?: 
       <div className="rounded-2xl border border-line bg-white p-5 text-sm shadow-sm">
         <h2 className="font-semibold">{q.plan.key === 'starter' ? 'Free' : `${q.plan.name} · free`}</h2>
         <p className="mt-1 text-muted">
-          {q.apps.map((a) => APP_CATALOG[a].name).join(', ')} for up to {q.plan.key === 'starter' ? FREE_LIMITS.users : q.users} users, free. Add apps or people any time.
+          {q.apps.map((a) => APP_CATALOG[a].name).join(', ')} for up to {q.plan.key === 'starter' ? FREE_LIMITS.users : q.users} users, free, with up to {FREE_LIMITS.contacts} customers and contacts and {FREE_LIMITS.quotesPerMonth} quotations a month. Add apps or people any time.
         </p>
       </div>
     );

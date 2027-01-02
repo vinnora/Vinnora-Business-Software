@@ -37,6 +37,7 @@ export async function sendConfirmLink(u: Person, to?: string): Promise<string | 
   const link = `${await siteOrigin()}/confirm-email?token=${encodeURIComponent(await confirmToken(u, to))}`;
   const hello = `Hello ${u.name.split(' ')[0]},`;
   const r = await sendEmail({
+    org: null,
     fromName: 'Vinnora',
     account: true,
     to: [to ?? u.email],

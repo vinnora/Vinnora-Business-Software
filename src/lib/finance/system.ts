@@ -5,10 +5,11 @@
  */
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { userContext, type CurrentUser } from '@/lib/auth/current';
-import { getDb, inTransaction } from '@/lib/db';
-import { objects, orgs, profiles, records, users, type FinanceSettings } from '@/lib/db/schema';
+import { getDb } from '@/lib/db';
+import { objects, profiles, records, users, type FinanceSettings } from '@/lib/db/schema';
 
 import { istDay } from '@/lib/india';
+import { changeSettings } from '@/lib/settings-store';
 
 export type CU = NonNullable<CurrentUser>;
 
@@ -79,13 +80,5 @@ export async function patchData(orgId: string, id: string, patch: Record<string,
 
 /** Merges into the workspace's finance settings as they are now. */
 export async function patchFinance(orgId: string, patch: Partial<FinanceSettings>) {
-  await inTransaction(async () => {
-    const db = await getDb();
-    const [row] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId)).for('update').limit(1);
-    const s = row?.settings ?? {};
-    await db
-      .update(orgs)
-      .set({ settings: { ...s, finance: { ...(s.finance ?? {}), ...patch } } })
-      .where(eq(orgs.id, orgId));
-  });
+  await changeSettings(orgId, (s) => ({ ...s, finance: { ...(s.finance ?? {}), ...patch } }));
 }

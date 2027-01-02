@@ -5,14 +5,13 @@
  * ready-made email templates copied into the workspace.
  */
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { hasSystemPermission, requireSetupAccess } from '@/lib/auth/current';
 import { audit, changes } from '@/lib/audit/log';
 import { RecordError, saveRecord } from '@/lib/data/records';
-import { getDb } from '@/lib/db';
-import { orgs, type DocumentSettings, type SavedDocTemplate } from '@/lib/db/schema';
+import { type DocumentSettings, type SavedDocTemplate } from '@/lib/db/schema';
 import { appSubscribed } from '@/lib/pricing';
+import { changeSettings } from '@/lib/settings-store';
 import { DOC_TEMPLATE_APP, type DocDraft } from './documents';
 import { EMAIL_SAMPLES } from './email-samples';
 
@@ -33,13 +32,7 @@ async function docAdmin(object: string) {
 }
 
 async function patchDocuments(orgId: string, change: (d: DocumentSettings) => DocumentSettings) {
-  const db = await getDb();
-  const [row] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId)).limit(1);
-  const s = row?.settings ?? {};
-  await db
-    .update(orgs)
-    .set({ settings: { ...s, documents: change(s.documents ?? {}) } })
-    .where(eq(orgs.id, orgId));
+  await changeSettings(orgId, (s) => ({ ...s, documents: change(s.documents ?? {}) }));
 }
 
 /** Cleans what the editor sent; null when it is not a usable template. */

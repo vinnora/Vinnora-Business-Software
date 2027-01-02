@@ -17,10 +17,11 @@ import { clientIp, ipAllowed, passwordProblem, validIpEntry } from '@/lib/auth/s
 import { removeTwoStep, tellUser } from '@/lib/auth/two-step';
 import { objectAccess, recordAccess } from '@/lib/data/access';
 import { getDb } from '@/lib/db';
-import { objects, orgs, profiles, recordShares, records, roles, sharingRules, users, type FieldPermission, type ObjectPermission, type SecurityPolicy } from '@/lib/db/schema';
+import { objects, profiles, recordShares, records, roles, sharingRules, users, type FieldPermission, type ObjectPermission, type SecurityPolicy } from '@/lib/db/schema';
 import { describeObject } from '@/lib/metadata/describe';
 import { SYSTEM_PERMISSIONS } from '@/lib/metadata/seed';
 import { userLimitReason } from '@/lib/plan-limits';
+import { changeSettings } from '@/lib/settings-store';
 
 export type Result = { ok: true; message?: string; id?: string } | { ok: false; error: string };
 const fail = (error: string): Result => ({ ok: false, error });
@@ -552,10 +553,8 @@ export async function saveSecurityPolicy(input: SecurityPolicy): Promise<Result>
     const ip = clientIp(await headers());
     if (ips.length && !ipAllowed(ip, ips)) return fail(`Your own address (${ip}) is not in the list; saving would sign you out. Add it first.`);
     const policy: SecurityPolicy = { passwordMinLength: min, passwordNeedsMix: Boolean(input.passwordNeedsMix), sessionHours: hours, allowedIps: ips, hierarchyAccess: input.hierarchyAccess !== false };
-    const db = await getDb();
-    const [org] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, cu.org.id)).limit(1);
-    await db.update(orgs).set({ settings: { ...(org?.settings ?? {}), security: policy } }).where(eq(orgs.id, cu.org.id));
-    await audit(cu, { category: 'security', action: 'policy.saved', summary: 'Changed the workspace security policy', href: '/setup/security', details: changes({ ...(org?.settings?.security ?? {}) }, { ...policy }) });
+    const { before } = await changeSettings(cu.org.id, (s) => ({ ...s, security: policy }));
+    await audit(cu, { category: 'security', action: 'policy.saved', summary: 'Changed the workspace security policy', href: '/setup/security', details: changes({ ...(before.security ?? {}) }, { ...policy }) });
     return done('Security settings saved.');
   });
 }

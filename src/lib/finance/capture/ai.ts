@@ -6,7 +6,8 @@
  * Needs ANTHROPIC_API_KEY on the server. Server-only.
  */
 import Anthropic from '@anthropic-ai/sdk';
-import type { Embedded } from './embedded';
+import { AiLimit, withAi } from '@/lib/ops/usage';
+import { pdfPages, type Embedded } from './embedded';
 import { EMPTY_READ, EXPENSE_HEADS, TDS_SECTIONS, type BillLine, type BillRead } from './types';
 
 const MODEL = 'claude-opus-5-5';
@@ -86,12 +87,18 @@ This document was submitted by an employee as the receipt for an expense they wa
 - totalAmount is the amount actually paid, including taxes, tips and service charges.
 - Use null for anything not printed; small receipts often have no GSTIN or invoice number.`;
 
+/** Each page is paid for; a bill is rarely longer. */
+const MAX_PAGES = 20;
+
 export async function readWithAi(
+  orgId: string,
   file: { bytes: Buffer; contentType: string; fileName: string },
   embedded: Embedded,
   template?: TemplateHints | null,
   mode: 'bill' | 'receipt' = 'bill',
 ): Promise<BillRead> {
+  const pages = file.contentType === 'application/pdf' ? pdfPages(file.bytes) : 1;
+  if (pages > MAX_PAGES) throw new ReadError(`This file has ${pages} pages; ${MAX_PAGES} at most. Upload only the pages of the bill.`);
   const data = file.bytes.toString('base64');
   const source: Anthropic.Beta.BetaContentBlockParam =
     file.contentType === 'application/pdf'
@@ -111,7 +118,7 @@ export async function readWithAi(
 
   let msg: Anthropic.Beta.BetaMessage;
   try {
-    msg = await getClient().beta.messages.create({
+    msg = await withAi(orgId, () => getClient().beta.messages.create({
       model: MODEL,
       max_tokens: 16000,
       // If the model declines, the API retries on a fallback model in the same call.
@@ -120,8 +127,9 @@ export async function readWithAi(
       output_config: { effort: 'high', format: { type: 'json_schema', schema: SCHEMA } },
       system: mode === 'receipt' ? SYSTEM + RECEIPT : SYSTEM,
       messages: [{ role: 'user', content: [source, { type: 'text', text: parts.join('\n\n') }] }],
-    });
+    }));
   } catch (e) {
+    if (e instanceof AiLimit) throw new ReadError(e.message);
     if (e instanceof Anthropic.AuthenticationError) throw new ReadError('The AI key on the server was not accepted. Check ANTHROPIC_API_KEY.');
     if (e instanceof Anthropic.RateLimitError) throw new ReadError('The AI service is busy (rate limit). Retry in a few minutes.');
     if (e instanceof Anthropic.BadRequestError) throw new ReadError(`The AI could not open this file: ${e.message.slice(0, 200)}`);

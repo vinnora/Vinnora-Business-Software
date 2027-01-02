@@ -11,6 +11,7 @@ import { sql } from 'drizzle-orm';
 import { records } from '@/lib/db/schema';
 import { saveRecord } from '@/lib/data/records';
 import { isId, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { normalizeMobile } from '@/lib/automation/senders';
 import { eqData } from '@/lib/inventory/stock';
 import { mobileKey } from './audience';
 import { fill, personOf, recordSecret, seal, type Person, type Result } from './common';
@@ -341,7 +342,7 @@ export async function reply(cu: CU, convoId: string, input: { text?: string; med
       payload = { type: 'text', text: { body: text, preview_url: true } };
     }
   }
-  const r: Sent = await sendWa(account, to, payload);
+  const r: Sent = await sendWa(orgId, account, to, payload);
   if (r.status === 'failed') return { ok: false, error: r.message };
   const now = new Date().toISOString();
   const first = !messagesOf(c).some((m) => m.dir === 'out');
@@ -351,6 +352,38 @@ export async function reply(cu: CU, convoId: string, input: { text?: string; med
     ...(c.ownerId ? {} : { ownerId: cu.user.id }),
   });
   return { ok: true, message: r.status === 'done' ? 'Sent' : r.message };
+}
+
+/**
+ * A message the system writes by itself (an automation, a payment reminder, a ticket update), from the
+ * workspace's own number. Within 24 hours of the person's last message it goes as written; otherwise Meta
+ * only takes an approved template, so the text goes into the one marked "Use for Automatic Messages".
+ */
+export async function sendMessage(orgId: string, mobile: string, text: string): Promise<Sent> {
+  const to = normalizeMobile(mobile);
+  if (!to) return { status: 'failed', message: `${mobile} is not a mobile number` };
+  const account = await defaultAccount(orgId);
+  if (!account) return { status: 'skipped', message: `WhatsApp is not connected: connect your number on the WhatsApp page. Would have messaged +${to}.` };
+  const { isOptedOut } = await import('./audience');
+  if (await isOptedOut(orgId, 'WhatsApp', to)) return { status: 'skipped', message: `+${to} opted out of WhatsApp messages` };
+
+  const since = new Date(Date.now() - WINDOW_MS).toISOString();
+  const recent = await rawRecords(orgId, 'ChatConversation', sql`${records.data}->>'channel' = 'WhatsApp' and ${records.data}->>'whatsappAccount' = ${account.id} and ${records.data}->>'lastInboundAt' > ${since}`, 5000);
+  const chat = recent.find((c) => mobileKey(str(c.data.mobile)) === mobileKey(to) && windowOpen(c));
+  if (chat) {
+    const r = await sendWa(orgId, account, to, { type: 'text', text: { body: text.slice(0, 4096), preview_url: true } });
+    if (r.status === 'done') await addMessage(orgId, chat, { dir: 'out', at: new Date().toISOString(), text, kind: 'text', id: r.providerId, status: 'sent', by: 'Automatic' });
+    return r;
+  }
+
+  const marked = await rawRecords(orgId, 'WhatsappTemplate', sql`${records.data}->>'account' = ${account.id} and ${records.data}->>'forAutomations' = 'true' and ${records.data}->>'status' = 'Approved'`, 20);
+  const t = marked.find((x) => (str(x.data.body).match(/\{\{\d+\}\}/g) ?? []).join() === '{{1}}');
+  if (!t) return { status: 'skipped', message: `Not sent to +${to}: more than 24 hours since their last message, and no approved template with one {{1}} is marked “Use for Automatic Messages”` };
+  const payload = templatePayload(t, null);
+  // Meta takes no line breaks, tabs or long gaps in a template's values.
+  const body = payload.template.components?.find((c) => c.type === 'body');
+  if (body) body.parameters = [{ type: 'text', text: text.replace(/\s+/g, ' ').trim().slice(0, 1000) }];
+  return sendWa(orgId, account, to, payload);
 }
 
 async function linkedPerson(orgId: string, c: RawRecord): Promise<Person> {

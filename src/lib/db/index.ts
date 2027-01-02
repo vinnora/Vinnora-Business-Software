@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import type { ClientBase } from 'pg';
 import { sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { reportError } from '@/lib/ops/report';
@@ -33,6 +34,9 @@ function current(): Work | undefined {
   return w;
 }
 
+const STATEMENT_TIMEOUT = '2min';
+const IDLE_TIMEOUT = '5min';
+
 async function connect(): Promise<DB> {
   const migrationsFolder = path.join(process.cwd(), 'drizzle');
   const url = process.env.DATABASE_URL;
@@ -40,12 +44,17 @@ async function connect(): Promise<DB> {
     const { Pool } = await import('pg');
     const { drizzle } = await import('drizzle-orm/node-postgres');
     const { migrate } = await import('drizzle-orm/node-postgres/migrator');
-    const pool = new Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 10_000 });
+    // Updating the database may take its time, so it has a connection of its own without the limits below.
+    const updates = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 10_000 });
+    updates.on('error', (e) => console.error('[database] a connection was lost:', e.message));
+    await migrate(drizzle(updates, { schema }), { migrationsFolder }).finally(() => updates.end());
+    // One stuck query or forgotten transaction must not hold a connection, and its locks, for ever. Set with
+    // a query, not as a start-up setting, which the poolers of hosted databases refuse.
+    const onConnect = async (c: ClientBase) => void (await c.query(`set statement_timeout = '${STATEMENT_TIMEOUT}'; set idle_in_transaction_session_timeout = '${IDLE_TIMEOUT}'`));
+    const pool = new Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 10_000, onConnect });
     // Without this, a database restart ends the whole server: idle connections report it here.
     pool.on('error', (e) => console.error('[database] a connection was lost:', e.message));
-    const db = drizzle(pool, { schema });
-    await migrate(db, { migrationsFolder });
-    return db as unknown as DB;
+    return drizzle(pool, { schema }) as unknown as DB;
   }
   const { PGlite } = await import('@electric-sql/pglite');
   const { drizzle } = await import('drizzle-orm/pglite');

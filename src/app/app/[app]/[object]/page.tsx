@@ -10,6 +10,7 @@ import { KanbanBoard } from '@/components/records/kanban-board';
 import { RecordGrid, type GridColumn } from '@/components/records/record-grid';
 import { PhoneList } from '@/components/records/phone-list';
 import { PhoneRedirect } from '@/components/mobile/phone-redirect';
+import { RememberList } from '@/components/records/back-button';
 import { ViewPicker } from '@/components/records/view-picker';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
@@ -124,6 +125,7 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
 
   return (
     <div className="space-y-4">
+      <RememberList listHref={base} href={qs({})} />
       <div className="flex flex-wrap items-center gap-3">
         <span className="grid h-10 w-10 place-items-center rounded-lg bg-el text-white phone:hidden">
           <ObjectIcon name={obj.icon} className="h-5 w-5" />

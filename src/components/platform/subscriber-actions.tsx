@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Ban, CheckCircle2 } from 'lucide-react';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
-import { checkPayments, reactivateWorkspace, refundPayment, resetSubscriberTwoStep, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
+import { allowEmailAgain, checkPayments, reactivateWorkspace, refundPayment, resetSubscriberTwoStep, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
 import { FREE_LIMITS, priceLabel, quote, TERMS, type PlanKey } from '@/lib/pricing';
 
 function useSave() {
@@ -93,6 +93,24 @@ export function TwoStepCard({ orgId, people }: { orgId: string; people: { id: st
         <Status status={s.status} />
       </div>
     </section>
+  );
+}
+
+/** Lets a workspace send email again after it was paused for bounces or spam reports. */
+export function ResumeEmail({ orgId, why }: { orgId: string; why: string }) {
+  const [reason, setReason] = useState('');
+  const s = useSave();
+  return (
+    <div className="mt-4 space-y-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+      <p>{why} It starts again by itself after a week.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="field-input w-64 bg-white" maxLength={300} value={reason} onChange={(e) => (s.clear(), setReason(e.target.value))} placeholder="What was done about it" aria-label="What was done about it" />
+        <button type="button" className="btn-secondary" disabled={s.pending || reason.trim().length < 3} onClick={() => s.run(() => allowEmailAgain(orgId, reason))}>
+          {s.pending ? 'Saving…' : 'Allow email again'}
+        </button>
+        <Status status={s.status} />
+      </div>
+    </div>
   );
 }
 

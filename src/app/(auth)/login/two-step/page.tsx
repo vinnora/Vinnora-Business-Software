@@ -23,7 +23,7 @@ async function Step() {
     return (
       <>
         <h1 className="text-2xl font-semibold tracking-tight">Set up two-step sign-in</h1>
-        <p className="mt-1 text-sm text-muted">You can change your company’s setup, so a password alone isn’t enough. Signing in also takes a code from your phone.</p>
+        <p className="mt-1 text-sm text-muted">You can change your company’s setup, so protect it with a code from your phone as well as your password.</p>
         <FirstCodeForm qr={await qrOf(p.setup, p.user.email)} secret={p.setup} />
       </>
     );

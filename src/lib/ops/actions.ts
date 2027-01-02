@@ -19,7 +19,7 @@ export async function sendTestAlert(): Promise<Result> {
 
 export async function sendTestEmail(): Promise<Result> {
   const cu = await platformAdmin();
-  const r = await sendEmail({ fromName: 'Vinnora', to: [cu.user.email], subject: 'Vinnora test email', text: 'This is a test. Open "Show original" in your mail app: SPF, DKIM and DMARC should all say PASS.' }).catch((e: Error) => ({ status: 'failed', message: e.message }));
+  const r = await sendEmail({ org: null, fromName: 'Vinnora', to: [cu.user.email], subject: 'Vinnora test email', text: 'This is a test. Open "Show original" in your mail app: SPF, DKIM and DMARC should all say PASS.' }).catch((e: Error) => ({ status: 'failed', message: e.message }));
   return { ok: r.status === 'done', message: r.message };
 }
 

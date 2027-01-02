@@ -29,6 +29,7 @@ async function emailInvoice(inv: BillingInvoice) {
   const link = appUrl() ? `${appUrl()}/print/plan-invoice/${inv.id}` : null;
   const rs = (paise: number) => formatINR(paise / 100);
   const sent = await sendEmail({
+    org: null,
     fromName: 'Vinnora',
     replyTo: CONTACT_EMAIL,
     to,
@@ -61,6 +62,7 @@ export async function alertStaff() {
   const own = vinnoraOrgId();
   const staff = own ? await adminEmails(own) : [];
   const sent = await sendEmail({
+    org: null,
     fromName: 'Vinnora billing',
     to: staff.length ? staff : [CONTACT_EMAIL],
     subject: `${open.length === 1 ? 'A payment needs' : `${open.length} payments need`} a look`,

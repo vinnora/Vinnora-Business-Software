@@ -7,9 +7,12 @@ import Anthropic from '@anthropic-ai/sdk';
 import { num, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
 import { aiConfigured } from '@/lib/finance/capture/ai';
 import { eqData } from '@/lib/inventory/stock';
+import { within } from '@/lib/ops/rate-limit';
+import { AiLimit, withAi } from '@/lib/ops/usage';
 import { runSlips, slipValues } from './payroll';
 
 const MODEL = 'claude-opus-5-5';
+const HOURLY_QUESTIONS = 30;
 let client: Anthropic | null = null;
 
 const SYSTEM = `You help an Indian company's HR and payroll team check a monthly pay run before they approve it.
@@ -26,6 +29,7 @@ export async function askPayroll(cu: CU, runId: string, question: string): Promi
   const orgId = cu.org.id;
   const run = await rawRecord(orgId, 'PayrollRun', runId);
   if (!run) return { ok: false, error: 'Payroll run not found' };
+  if (!(await within(`assistant:${cu.user.id}`, HOURLY_QUESTIONS, 60))) return { ok: false, error: 'You have asked many questions this hour. Try again a little later.' };
   const rows: string[] = [];
   for (const s of (await runSlips(orgId, runId)).slice(0, 400)) {
     const v = await slipValues(cu, s);
@@ -49,17 +53,18 @@ export async function askPayroll(cu: CU, runId: string, question: string): Promi
   }
   const context = `Pay run ${run.name}, ${str(run.data.periodStart)} to ${str(run.data.periodEnd)}, status ${str(run.data.status)}.\n${rows.length} payslips:\n${rows.join('\n')}`;
   try {
-    const msg = await (client ??= new Anthropic({ maxRetries: 2, timeout: 120000 })).messages.create({
+    const msg = await withAi(orgId, () => (client ??= new Anthropic({ maxRetries: 2, timeout: 120000 })).messages.create({
       model: MODEL,
       max_tokens: 4000,
       thinking: { type: 'adaptive' },
       system: SYSTEM,
       messages: [{ role: 'user', content: `${context}\n\nQuestion: ${q}` }],
-    });
+    }));
     if (msg.stop_reason === 'refusal') return { ok: false, error: 'The assistant declined to answer that.' };
     const answer = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim();
     return answer ? { ok: true, answer } : { ok: false, error: 'No answer came back. Try rephrasing.' };
   } catch (e) {
+    if (e instanceof AiLimit) return { ok: false, error: e.message };
     if (e instanceof Anthropic.AuthenticationError) return { ok: false, error: 'The AI key on the server was not accepted. Check ANTHROPIC_API_KEY.' };
     if (e instanceof Anthropic.RateLimitError) return { ok: false, error: 'The AI service is busy. Try again in a minute.' };
     if (e instanceof Anthropic.APIError) return { ok: false, error: `AI service error ${e.status ?? ''}` };

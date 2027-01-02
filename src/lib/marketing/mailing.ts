@@ -5,8 +5,10 @@
  * email and SMS carries an unsubscribe link. A/B tests send each version to a share of the people,
  * then the winner to the rest. Server-only.
  */
-import { sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { getDb } from '@/lib/db';
 import { records } from '@/lib/db/schema';
+import { reportError } from '@/lib/ops/report';
 import { isId, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { eqData } from '@/lib/inventory/stock';
 import { audiencePeople, reachable, type Channel } from './audience';
@@ -197,17 +199,27 @@ export async function sendTest(cu: CU, object: CampaignObject, id: string, to: s
 /* The queue                                                           */
 /* ------------------------------------------------------------------ */
 
+/** A try that never reported back is taken over after this long. */
+const TAKEN_MINUTES = 10;
+/** Minutes until the next try, after each that failed for a passing reason. */
+const RETRY_MINUTES = [1, 10, 60];
+
+const fromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+/** Not put off, and nobody is sending it. */
+const due = () => sql`coalesce(${records.data}->>'_nextTry', '') <= ${new Date().toISOString()}`;
+
 const istHour = () => new Date(Date.now() + 5.5 * 3600_000).getUTCHours();
 
 /** Sends up to `max` queued messages. Promotional SMS waits for 10 am – 9 pm India time (TRAI). */
 export async function processQueue(orgId: string, origin: string, o: { campaignIds?: string[]; max?: number } = {}) {
   const max = o.max ?? BATCH;
-  const where = sql`${records.data}->>'status' = 'Queued' and not (${records.data} ? 'hold')`;
+  const where = sql`${records.data}->>'status' = 'Queued' and not (${records.data} ? 'hold') and ${due()}`;
   let queued = await rawRecords(orgId, 'MailingTrace', where, o.campaignIds ? 20000 : max * 3);
   if (o.campaignIds) queued = queued.filter((t) => o.campaignIds!.includes(str(t.data.variant)));
   const camps = new Map<string, RawRecord | null>();
   let sent = 0;
   const touched = new Set<string>();
+  const waiting = new Set<Channel>();
   for (const t of queued) {
     if (sent >= max) break;
     const channel = str(t.data.channel) as Channel;
@@ -219,9 +231,15 @@ export async function processQueue(orgId: string, origin: string, o: { campaignI
       continue;
     }
     if (channel === 'SMS' && str(c.data.category) === 'Promotional' && !t.data.isTest && (istHour() < 10 || istHour() >= 21)) continue;
-    await sendTrace(orgId, origin, t, c);
+    if (waiting.has(channel)) continue;
+    const r = await sendTrace(orgId, origin, t, c);
     touched.add(c.id);
     sent++;
+    // Today's limit is reached: the rest need not ask one by one.
+    if (r.later) {
+      waiting.add(channel);
+      await postpone(orgId, channel, r.later, r.message);
+    }
   }
   for (const cid of touched) await finishIfDone(orgId, cid);
   return sent;
@@ -238,8 +256,62 @@ async function finishIfDone(orgId: string, cid: string) {
   }
 }
 
-/** Sends one queued message and records what happened. */
+/** Every queued message of a channel waits until then. */
+async function postpone(orgId: string, channel: Channel, until: Date, why: string) {
+  const list = await rawRecords(orgId, 'MailingTrace', sql`${records.data}->>'status' = 'Queued' and ${records.data}->>'channel' = ${channel} and ${due()}`, 200_000);
+  if (!list.length) return;
+  const db = await getDb();
+  for (let i = 0; i < list.length; i += 1000) {
+    const ids = list.slice(i, i + 1000).map((t) => t.id);
+    await db
+      .update(records)
+      .set({ data: sql`${records.data} || ${JSON.stringify({ _nextTry: until.toISOString(), error: why.slice(0, 250) })}::jsonb` })
+      .where(and(eq(records.orgId, orgId), inArray(records.id, ids)));
+  }
+}
+
+/** Takes a queued message, so that no other server or page sends it too. Null when somebody else has it. */
+async function claim(orgId: string, id: string) {
+  const db = await getDb();
+  const d = records.data;
+  const [row] = await db
+    .update(records)
+    .set({ data: sql`${d} || ${JSON.stringify({ _nextTry: fromNow(TAKEN_MINUTES), _claimed: true })}::jsonb || jsonb_build_object('_tries', coalesce((${d}->>'_tries')::int, 0) + 1, '_lost', ${d} ? '_claimed')` })
+    .where(and(eq(records.id, id), eq(records.orgId, orgId), sql`${d}->>'status' = 'Queued'`, due()))
+    .returning({ data: records.data });
+  return row ? { tries: num(row.data._tries), lost: row.data._lost === true } : null;
+}
+
+/**
+ * Sends one queued message, if nobody else is sending it, and records what happened. One that failed for a
+ * passing reason stays queued and is tried again (`retry` or `later` in the answer).
+ */
 export async function sendTrace(orgId: string, origin: string, t: RawRecord, c: RawRecord): Promise<Sent> {
+  const mine = await claim(orgId, t.id);
+  if (!mine) return { status: 'skipped', message: 'Already being sent' };
+  const email = str(t.data.channel) === 'Email';
+  let r: Sent;
+  if (mine.lost && !email) r = { status: 'failed', message: 'The server stopped while sending this; it may have gone out, so it is not sent again' };
+  else if (mine.tries > RETRY_MINUTES.length + 1) r = { status: 'failed', message: 'Given up after several tries' };
+  else {
+    r = await compose(orgId, origin, t, c).catch((e): Sent => {
+      reportError('campaign', e, t.id, { org: orgId });
+      return { status: 'failed', message: 'Something went wrong while sending', retry: email };
+    });
+  }
+  const wait = RETRY_MINUTES[mine.tries - 1];
+  const again = r.status === 'failed' && (r.later || (r.retry && wait !== undefined));
+  if (again) {
+    await patchData(orgId, t.id, { _claimed: null, _lost: null, _tries: r.later ? mine.tries - 1 : mine.tries, _nextTry: r.later ? r.later.toISOString() : fromNow(wait), error: r.message.slice(0, 250) });
+    return { ...r, retry: !r.later };
+  }
+  const ok = r.status === 'done';
+  await patchData(orgId, t.id, { status: ok ? 'Sent' : 'Failed', sentAt: ok ? new Date().toISOString() : undefined, providerId: r.providerId, error: ok ? null : r.message.slice(0, 250), _claimed: null, _lost: null, _tries: null, _nextTry: null });
+  if (!t.data.isTest && !isId(t.data.journey)) await bump(orgId, c.id, ok ? { sentCount: 1, deliveredCount: 1 } : { failedCount: 1 });
+  return { ...r, retry: false };
+}
+
+async function compose(orgId: string, origin: string, t: RawRecord, c: RawRecord): Promise<Sent> {
   const { adminContext } = await import('@/lib/finance/system');
   const admin = await adminContext(orgId);
   if (!admin) return { status: 'failed', message: 'No administrator' };
@@ -259,7 +331,7 @@ export async function sendTrace(orgId: string, origin: string, t: RawRecord, c: 
     html = fillHtml(html, person).replace('</body>', `<img src="${origin}/api/m/open/${token}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0"></body>`);
     const blocks = parseBlocks(c.data.blocks);
     const text = `${fill(blocks.length ? plainText(blocks) : str(c.data.body).replace(/<[^>]+>/g, ' '), person)}\n\nUnsubscribe: ${unsubscribeUrl}`;
-    r = await sendMail(m, { fromName: str(c.data.fromName) || admin.org.name, fromEmail: str(c.data.fromEmail), replyTo: str(c.data.replyTo), to: str(t.data.email), subject: fill(str(c.data.subject), person), html, text, unsubscribeUrl });
+    r = await sendMail(orgId, m, { key: t.id, fromName: str(c.data.fromName) || admin.org.name, fromEmail: str(c.data.fromEmail), replyTo: str(c.data.replyTo), to: str(t.data.email), subject: fill(str(c.data.subject), person), html, text, unsubscribeUrl });
   } else if (channel === 'SMS') {
     let text = fill(str(c.data.message), person);
     const links = await trackedLinks(admin, 'SMS', c, text.match(SMS_URL) ?? [], origin);
@@ -269,19 +341,15 @@ export async function sendTrace(orgId: string, origin: string, t: RawRecord, c: 
     const parts = smsParts(text).parts;
     if (smsReady(m) && !(await takeCredits(orgId, parts, `SMS: ${c.name}`))) r = { status: 'failed', message: 'Out of SMS credits' };
     else {
-      r = await sendSms(m, str(t.data.mobile), text, { senderId: str(c.data.senderId), dltTemplateId: str(c.data.dltTemplateId), category: str(c.data.category), statusUrl: `${origin}/api/m/sms-status/${token}` });
+      r = await sendSms(orgId, m, str(t.data.mobile), text, { senderId: str(c.data.senderId), dltTemplateId: str(c.data.dltTemplateId), category: str(c.data.category), statusUrl: `${origin}/api/m/sms-status/${token}` });
       if (r.status !== 'done' && smsReady(m)) await takeCredits(orgId, -parts, `Refund: ${c.name}`);
       else if (r.status === 'done') await bump(orgId, c.id, { creditsUsed: parts });
     }
   } else {
     const { campaignPayload } = await import('./whatsapp');
     const p = await campaignPayload(orgId, c, person);
-    r = p.account ? await sendWa(p.account, str(t.data.mobile), p.payload) : { status: 'skipped', message: 'No WhatsApp account connected: add one on the WhatsApp page' };
+    r = p.account ? await sendWa(orgId, p.account, str(t.data.mobile), p.payload) : { status: 'skipped', message: 'No WhatsApp account connected: add one on the WhatsApp page' };
   }
-  const now = new Date().toISOString();
-  const ok = r.status === 'done';
-  await patchData(orgId, t.id, { status: ok ? 'Sent' : 'Failed', sentAt: ok ? now : undefined, providerId: r.providerId, error: ok ? null : r.message.slice(0, 250) });
-  if (!t.data.isTest && !isId(t.data.journey)) await bump(orgId, c.id, ok ? { sentCount: 1, deliveredCount: 1 } : { failedCount: 1 });
   return r;
 }
 

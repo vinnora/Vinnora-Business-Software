@@ -11,7 +11,7 @@ import * as schema from '@/lib/db/schema';
 
 process.env.AUTH_SECRET = 'test-secret-used-only-by-the-automated-tests';
 // Nothing leaves the machine: no email, payment, WhatsApp or AI keys.
-for (const k of ['RESEND_API_KEY', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'WHATSAPP_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'APP_URL', 'ALERT_WEBHOOK_URL', 'ALERT_EMAIL', 'SIGNUP_INVITE_CODES']) delete process.env[k];
+for (const k of ['RESEND_API_KEY', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'APP_URL', 'ALERT_WEBHOOK_URL', 'ALERT_EMAIL', 'SIGNUP_INVITE_CODES']) delete process.env[k];
 
 let tidy: (() => Promise<void>) | undefined;
 afterAll(() => tidy?.());

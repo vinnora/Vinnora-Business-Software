@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm
 import { selectionOf } from '@/lib/billing';
 import { getDb } from '@/lib/db';
 import { objects, orgs, profiles, records, users, userTwoStep, type Subscription } from '@/lib/db/schema';
+import { usageOf } from '@/lib/ops/usage';
 import { CONTACT_OBJECTS } from '@/lib/plan-limits';
 import { planOf, quote, subscribedApps } from '@/lib/pricing';
 import { isPaying, subscriberStatus } from './status';
@@ -63,7 +64,7 @@ export async function getSubscriber(id: string) {
   const db = await getDb();
   const [org] = await db.select().from(orgs).where(and(eq(orgs.id, id), isNull(orgs.parentOrgId))).limit(1);
   if (!org) return null;
-  const [people, sandboxRows, [all], [contacts]] = await Promise.all([
+  const [people, sandboxRows, [all], [contacts], sending] = await Promise.all([
     db
       .select({ id: users.id, name: users.name, email: users.email, title: users.title, phone: users.phone, isActive: users.isActive, lastLoginAt: users.lastLoginAt, createdAt: users.createdAt, profile: profiles.name, twoStep: isNotNull(userTwoStep.userId).mapWith(Boolean) })
       .from(users)
@@ -78,6 +79,7 @@ export async function getSubscriber(id: string) {
       .from(records)
       .innerJoin(objects, eq(objects.id, records.objectId))
       .where(and(eq(records.orgId, id), eq(records.isDeleted, false), inArray(objects.apiName, CONTACT_OBJECTS))),
+    usageOf(org),
   ]);
   const status = subscriberStatus(org.subscription, org.platform);
   return {
@@ -89,5 +91,6 @@ export async function getSubscriber(id: string) {
     people,
     sandboxes: sandboxRows,
     usage: { records: all?.n ?? 0, contacts: contacts?.n ?? 0, activeUsers: people.filter((p) => p.isActive).length },
+    sending,
   };
 }

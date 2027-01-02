@@ -6,10 +6,12 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
+import { normalizeMobile } from '@/lib/automation/senders';
 import { records } from '@/lib/db/schema';
 import { saveRecord } from '@/lib/data/records';
 import { adminContext, isId, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { EMAIL_RE } from '@/lib/marketing/common';
+import { withRecord } from '@/lib/ops/tasks';
 import { addDays, appOrigin, bookingToken, emailUsers, isDay, usersById, type Result, type Values } from './common';
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -344,19 +346,21 @@ export async function bookingReminders(admin: CU) {
   const now = new Date().toISOString();
   const list = await rawRecords(orgId, 'Appointment', sql`${records.data}->>'startAt' between ${now} and ${soon} and coalesce(${records.data}->>'reminderSentAt', '') = '' and ${records.data}->>'status' in ('Booked', 'Confirmed')`, 2000);
   const types = new Map((await rawRecords(orgId, 'AppointmentType', undefined, 500)).map((t) => [t.id, t]));
+  const { sendOrQueue } = await import('@/lib/automation/outbox');
   let n = 0;
   for (const a of list) {
     const type = types.get(str(a.data.appointmentType));
     const hours = num(type?.data.reminderHours ?? 24);
     if (!type || hours <= 0 || Date.parse(str(a.data.startAt)) - Date.now() > hours * 3600000) continue;
-    await patchData(orgId, a.id, { reminderSentAt: now });
-    await bookingEmails(admin, type, a, 'reminder');
-    if (type.data.reminderSms === true && str(a.data.mobile)) {
-      const { sendSms } = await import('@/lib/marketing/senders');
-      const { mkt } = await import('@/lib/marketing/common');
-      await sendSms(mkt(admin.org.settings), str(a.data.mobile), `Reminder: ${type.name} on ${when(str(a.data.startAt), str(type.data.timezone))}. ${admin.org.name}`);
-    }
-    n++;
+    // Noted and queued together: a server that stops here neither forgets the reminder nor sends it twice.
+    await withRecord(orgId, a.id, async (r) => {
+      if (str(r.data.reminderSentAt) || str(r.data.startAt) !== str(a.data.startAt) || !['Booked', 'Confirmed'].includes(str(r.data.status))) return;
+      await patchData(orgId, r.id, { reminderSentAt: now });
+      await bookingEmails(admin, type, r, 'reminder');
+      const mobile = normalizeMobile(str(r.data.mobile));
+      if (type.data.reminderSms === true && mobile) await sendOrQueue(orgId, { kind: 'sms', payload: { to: mobile, text: `Reminder: ${type.name} on ${when(str(r.data.startAt), str(type.data.timezone))}. ${admin.org.name}` } });
+      n++;
+    });
   }
   return n;
 }

@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Copy, KeyRound, Plus, Send, Trash2, Webhook } from 'lucide-react';
 import { ActiveSwitch } from '@/components/ui/status-toggle';
-import { createApiKey, createWebhook, deleteWebhook, revokeApiKey, setWebhookActive, testWebhook, type SettingsResult } from '@/lib/crm/settings-actions';
+import { createApiKey, createWebhook, deleteWebhook, retryDelivery, revokeApiKey, setWebhookActive, testWebhook, type SettingsResult } from '@/lib/crm/settings-actions';
 import { formatDateTimeIN } from '@/lib/india';
 
 function useRunner() {
@@ -133,9 +133,11 @@ const EVENTS = [
 export function WebhooksPanel({
   objects,
   hooks,
+  failed,
 }: {
   objects: { apiName: string; label: string }[];
   hooks: { id: string; name: string; url: string; objects: string[]; events: string[]; isActive: boolean; lastStatus: string | null; lastDeliveredAt: string | null }[];
+  failed: { id: string; hook: string; event: string; object: string; record: string; failedAt: string; error: string }[];
 }) {
   const { run, pending, status } = useRunner();
   const [adding, setAdding] = useState(false);
@@ -244,6 +246,30 @@ export function WebhooksPanel({
             </li>
           ))}
         </ul>
+      )}
+      {failed.length > 0 && (
+        <div>
+          <h3 className="text-sm font-medium">Not delivered</h3>
+          <p className="text-xs text-muted">Tried for about a day without success. They stay here for 30 days. The <code>X-Vinnora-Delivery</code> header is the same as before, so your server can skip one it already has.</p>
+          <ul className="mt-2 divide-y divide-line rounded-lg border border-line">
+            {failed.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate">
+                    {label.get(d.object) ?? d.object} {d.event}
+                    {d.record && `: ${d.record}`}
+                  </div>
+                  <div className="truncate text-xs text-muted">
+                    {hooks.find((h) => h.id === d.hook)?.name ?? 'Deleted webhook'} · {when(d.failedAt)} · {d.error}
+                  </div>
+                </div>
+                <button type="button" className="btn-ghost text-xs" disabled={pending} onClick={() => run(() => retryDelivery(d.id))}>
+                  <Send className="h-3.5 w-3.5" /> Send again
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

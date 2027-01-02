@@ -9,6 +9,7 @@ import { revalidatePath } from 'next/cache';
 import { openPortalToken } from '@/lib/crm/share-link';
 import { RecordError, saveRecord } from '@/lib/data/records';
 import { adminContext, isId, patchData, rawRecord, rawRecords, str } from '@/lib/finance/system';
+import { publicLimit } from '@/lib/ops/rate-limit';
 import { openBookingToken, openRateToken, recordAnyOrg } from './common';
 
 export type PublicResult = { ok: true; message: string; href?: string } | { ok: false; error: string };
@@ -26,9 +27,13 @@ export async function bookSlot(orgId: string, slug: string, input: { start?: str
   if (!EMAIL.test(email)) return { ok: false, error: 'Enter a valid email' };
   if (!/^\d{4}-\d{2}-\d{2}T/.test(str(input?.start))) return { ok: false, error: 'Choose a time' };
   const answers = Object.fromEntries(Object.entries(input?.answers ?? {}).slice(0, 12).map(([k, v]) => [clip(k, 4), clip(v, 1000)]));
+  // The guests get an email too: a few are enough, so the page can't be used to write to strangers.
+  const guests = clip(input?.guests, 500).split(/[,;\s]+/).filter(Boolean).slice(0, 5).join(', ');
+  const wait = await publicLimit('book', orgId, { address: email });
+  if (wait) return { ok: false, error: wait };
   const { book } = await import('./appointments');
   try {
-    const r = await book(orgId, slug, { start: str(input.start), name, email, mobile: clip(input?.mobile, 20), guests: clip(input?.guests, 500), party: Math.min(50, Math.max(1, Math.round(Number(input?.party) || 1))), timezone: clip(input?.timezone, 60), answers });
+    const r = await book(orgId, slug, { start: str(input.start), name, email, mobile: clip(input?.mobile, 20), guests, party: Math.min(50, Math.max(1, Math.round(Number(input?.party) || 1))), timezone: clip(input?.timezone, 60), answers });
     if (!r.ok) return r;
     return { ok: true, message: r.message, href: r.token ? `/book/manage/${r.token}?done=1` : undefined };
   } catch (e) {
@@ -55,6 +60,8 @@ export async function moveMyBooking(token: string, start: string): Promise<Publi
   const b = await booking(token);
   if (!b) return { ok: false, error: 'This link is no longer valid' };
   if (!/^\d{4}-\d{2}-\d{2}T/.test(str(start))) return { ok: false, error: 'Choose a time' };
+  const wait = await publicLimit('book', b.orgId);
+  if (wait) return { ok: false, error: wait };
   const { moveBooking } = await import('./appointments');
   const r = await moveBooking(b.orgId, b.rec.id, str(start));
   if (!r.ok) return r;
@@ -78,6 +85,8 @@ export async function submitRating(token: string, input: { rating?: string; comm
   const scale = SCALE[object];
   const rating = str(input?.rating);
   if (!scale.values.includes(rating)) return { ok: false, error: 'Choose a rating' };
+  const wait = await publicLimit('rate', hit.orgId);
+  if (wait) return { ok: false, error: wait };
   await patchData(hit.orgId, hit.rec.id, { [scale.field]: rating, ratingComment: clip(input?.comment, 500) || null });
   // A poor rating goes to whoever owns the record.
   if (/Poor/.test(rating) && hit.rec.ownerId) {
@@ -98,6 +107,8 @@ export async function portalNewTicket(token: string, input: { subject?: string; 
   if (!p) return { ok: false, error: 'This link is no longer valid' };
   const subject = clip(input?.subject, 200);
   if (!subject) return { ok: false, error: 'Say what it is about' };
+  const wait = await publicLimit('ticket', p.cu.org.id);
+  if (wait) return { ok: false, error: wait };
   const admin = (await adminContext(p.cu.org.id)) ?? p.cu;
   const teams = (await rawRecords(p.cu.org.id, 'HelpdeskTeam', undefined, 50)).filter((t) => t.data.isActive !== false && t.data.portalTickets !== false);
   if (!teams.length && (await rawRecords(p.cu.org.id, 'HelpdeskTeam', undefined, 1)).length) return { ok: false, error: 'Tickets can’t be opened here; please contact us' };
@@ -121,6 +132,8 @@ export async function portalTicketReply(token: string, ticketId: string, input: 
   if (!t || t.data.customer !== p.customerId) return { ok: false, error: 'Ticket not found' };
   const text = clip(input?.text, 5000);
   if (!text) return { ok: false, error: 'Write your message' };
+  const wait = await publicLimit('ticket-reply', p.cu.org.id, { perIp: 20 });
+  if (wait) return { ok: false, error: wait };
   const admin = (await adminContext(p.cu.org.id)) ?? p.cu;
   const { logOn } = await import('@/lib/sales/inbound');
   await logOn(admin, { object: 'Ticket', id: t.id }, { type: 'Email', subject: `Customer replied on the portal: ${t.name}`, notes: text });

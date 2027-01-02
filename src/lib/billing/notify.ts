@@ -35,7 +35,7 @@ export async function adminEmails(orgId: string): Promise<string[]> {
 
 const payLink = () => (appUrl() ? `${appUrl()}/profile/plan/checkout` : 'Profile → Subscription Plan');
 const send = (to: string[], subject: string, lines: string[], key: string) =>
-  sendEmail({ fromName: 'Vinnora', replyTo: CONTACT_EMAIL, to, subject, text: ['Hello,', '', ...lines, '', `Questions? Reply to this email.`].join('\n'), key }).catch((e) => ({ status: 'failed' as const, message: String(e) }));
+  sendEmail({ org: null, fromName: 'Vinnora', replyTo: CONTACT_EMAIL, to, subject, text: ['Hello,', '', ...lines, '', `Questions? Reply to this email.`].join('\n'), key }).catch((e) => ({ status: 'failed' as const, message: String(e) }));
 
 /** The reminder a subscription should get now, or null. Each stage is sent once for each end. */
 export function reminderFor(sub: Subscription | null, now = Date.now()): { end: string; stage: number; subject: string; lines: string[] } | null {

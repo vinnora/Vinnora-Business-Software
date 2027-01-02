@@ -28,6 +28,7 @@ import {
   type DeployedItem,
   type OrgSettings,
 } from '@/lib/db/schema';
+import { changeSettings } from '@/lib/settings-store';
 import { liveEmail, remapIds } from './clone';
 
 export type Kind = 'object' | 'field' | 'layout' | 'alert' | 'automation' | 'duplicateRule' | 'listView' | 'report' | 'navigation' | 'profile' | 'workspace';
@@ -298,11 +299,12 @@ export async function deployToLive(
           break;
         }
         case 'workspace': {
-          const [live] = await db.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, liveOrgId)).limit(1);
-          const next: OrgSettings = { ...live.settings, ...(d as OrgSettings) };
-          // Keep the live round-robin position.
-          if (next.leadRouting && live.settings.leadRouting) next.leadRouting = { ...next.leadRouting, next: live.settings.leadRouting.next };
-          await db.update(orgs).set({ settings: next }).where(eq(orgs.id, liveOrgId));
+          await changeSettings(liveOrgId, (live) => {
+            const next: OrgSettings = { ...live, ...(d as OrgSettings) };
+            // Keep the live round-robin position.
+            if (next.leadRouting && live.leadRouting) next.leadRouting = { ...next.leadRouting, next: live.leadRouting.next };
+            return next;
+          });
           break;
         }
       }

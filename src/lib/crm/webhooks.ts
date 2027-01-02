@@ -5,13 +5,15 @@
  *   X-Vinnora-Signature: sha256=<hex HMAC-SHA256 of the raw body>
  *
  * Deliveries go through the outbox (src/lib/automation/outbox.ts): only for what was really saved, after
- * the response, tried again when the address does not answer. X-Vinnora-Delivery is the same each time.
+ * the response, tried again for about a day when the address does not answer, then listed in Settings →
+ * API & Webhooks to send again. X-Vinnora-Delivery is the same each time.
  */
 import { createHmac, randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/lib/db';
 import { webhooks } from '@/lib/db/schema';
 import { queueMessage } from '@/lib/automation/outbox';
+import { safeFetch } from '@/lib/net/safe-fetch';
 import type { ObjectDef } from '@/lib/metadata/describe';
 
 export type WebhookEvent = 'created' | 'updated' | 'deleted';
@@ -21,7 +23,7 @@ const TIMEOUT_MS = 8000;
 export const newWebhookSecret = () => `whsec_${randomBytes(24).toString('hex')}`;
 export const sign = (secret: string, body: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
 
-/** Public https addresses only: no plain http, and nothing on this machine or a private network. */
+/** Public https addresses only: a first look at the text. Where the name leads is checked at each call (safeFetch). */
 export function webhookUrlProblem(raw: string): string | null {
   let u: URL;
   try {
@@ -60,12 +62,12 @@ export async function deliver(hook: { id: string; url: string; secret: string },
   const db = await getDb();
   let status: string;
   try {
-    const res = await fetch(hook.url, {
+    const res = await safeFetch(hook.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': 'Vinnora-Webhooks/1.0', 'X-Vinnora-Signature': sign(hook.secret, body), ...(delivery ? { 'X-Vinnora-Delivery': delivery } : {}) },
       body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      timeoutMs: TIMEOUT_MS,
+      maxBytes: 10_000,
     });
     status = res.ok ? `${res.status} OK` : `${res.status} ${res.statusText || 'error'}`.trim();
   } catch (e) {

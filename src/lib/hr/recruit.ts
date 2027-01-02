@@ -158,7 +158,7 @@ export async function inviteToBook(cu: CU, applicantId: string): Promise<Result>
   const job = await rawRecord(cu.org.id, 'JobOpening', app.data.jobOpening);
   if (!str(job?.data.interviewDays)) return { ok: false, error: 'Set the interview days and hours on the job first' };
   const link = await interviewLink(app.id);
-  const r = await sendEmail({ fromName: cu.org.name, replyTo: cu.user.email, to: [str(app.data.email)], subject: `Interview for ${job!.name}: choose a time`, text: `Hello ${app.name},\n\nThank you for applying for ${job!.name}. Please choose a time for your interview here:\n${link}\n\n${cu.org.name}` });
+  const r = await sendEmail({ org: cu.org.id, fromName: cu.org.name, replyTo: cu.user.email, to: [str(app.data.email)], subject: `Interview for ${job!.name}: choose a time`, text: `Hello ${app.name},\n\nThank you for applying for ${job!.name}. Please choose a time for your interview here:\n${link}\n\n${cu.org.name}` });
   return { ok: true, href: link, message: r.status === 'done' ? `Invitation sent to ${str(app.data.email)}` : `Email is not set up: send the candidate this link: ${link}` };
 }
 
@@ -217,7 +217,7 @@ export async function sendOffer(cu: CU, applicantId: string, input: { ctc: numbe
   const join = /^\d{4}-\d{2}-\d{2}$/.test(str(input.joiningDate)) ? str(input.joiningDate) : str(app.data.joiningDate) || addDays(isoDay(), 30);
   await hrSave(cu, 'Applicant', app.id, { offeredCtc: ctc, joiningDate: join, offerStatus: 'Sent', offerSentOn: isoDay(), offerExpiresOn: addDays(isoDay(), Math.max(1, Math.round(num(input.validDays) || 7))), stage: 'Offer Made', stageChangedOn: app.data.stage === 'Offer Made' ? undefined : isoDay() });
   const link = await offerLink(app.id);
-  const r = await sendEmail({ fromName: cu.org.name, replyTo: cu.user.email, to: [str(app.data.email)], subject: `Your offer from ${cu.org.name}`, text: `Hello ${app.name},\n\nWe are delighted to offer you the role of ${job?.name ?? 'our team member'}. Open your offer, choose your benefits and sign it here:\n${link}\n\n${cu.org.name}` });
+  const r = await sendEmail({ org: cu.org.id, fromName: cu.org.name, replyTo: cu.user.email, to: [str(app.data.email)], subject: `Your offer from ${cu.org.name}`, text: `Hello ${app.name},\n\nWe are delighted to offer you the role of ${job?.name ?? 'our team member'}. Open your offer, choose your benefits and sign it here:\n${link}\n\n${cu.org.name}` });
   return { ok: true, href: link, message: r.status === 'done' ? `Offer sent to ${str(app.data.email)}` : `Offer ready. Email is not set up: send the candidate this link: ${link}` };
 }
 
@@ -321,7 +321,7 @@ export async function sendWelcome(cu: CU, employeeId: string): Promise<{ ok: tru
   const emp = await rawRecord(cu.org.id, 'Employee', employeeId);
   const link = await welcomeLink(cu, employeeId);
   const to = str(emp?.data.personalEmail) || str(emp?.data.workEmail);
-  const r = to ? await sendEmail({ fromName: cu.org.name, replyTo: cu.user.email, to: [to], subject: `Welcome to ${cu.org.name}: your joining details`, text: `Hello ${emp?.name ?? ''},
+  const r = to ? await sendEmail({ org: cu.org.id, fromName: cu.org.name, replyTo: cu.user.email, to: [to], subject: `Welcome to ${cu.org.name}: your joining details`, text: `Hello ${emp?.name ?? ''},
 
 Welcome aboard! Before your first day, please fill in your personal, bank and ID details here:
 ${link}

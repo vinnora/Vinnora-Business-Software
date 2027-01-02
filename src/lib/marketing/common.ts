@@ -13,6 +13,7 @@ import { decryptValue, encryptValue } from '@/lib/data/crypto';
 import { isId, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { applyPersonName, PERSON_OBJECTS } from '@/lib/metadata/field-rules';
 import { appUrl } from '@/lib/env';
+import { changeSettings } from '@/lib/settings-store';
 import { publicData } from './privacy';
 
 export type Values = Record<string, unknown>;
@@ -29,12 +30,7 @@ export const canMarket = (cu: CU) => objectAccess(cu, 'EmailCampaign').edit || h
 /* ------------------------------------------------------------------ */
 
 export async function patchMarketing(orgId: string, patch: (m: MarketingSettings) => MarketingSettings) {
-  const db = await getDb();
-  await db.transaction(async (tx) => {
-    const [row] = await tx.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId)).for('update').limit(1);
-    const s = row?.settings ?? {};
-    await tx.update(orgs).set({ settings: { ...s, marketing: patch(mkt(s)) } }).where(eq(orgs.id, orgId));
-  });
+  await changeSettings(orgId, (s) => ({ ...s, marketing: patch(mkt(s)) }));
 }
 
 export const seal = (plain: string) => (plain ? encryptValue(plain) : '');

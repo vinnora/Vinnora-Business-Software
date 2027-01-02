@@ -2,10 +2,12 @@
  * The marketing runner: sends queued messages in batches, launches scheduled campaigns, picks A/B
  * winners, moves people through journeys, refreshes social streams and tells owners about messages
  * that failed. It runs at most once a minute per workspace, after a page of the app is served, and
- * from /api/cron/marketing for workspaces nobody has open. Server-only.
+ * from /api/cron/marketing for workspaces nobody has open. Suspended and unpaid workspaces and sandboxes
+ * are left alone. Server-only.
  */
 import { adminContext, str } from '@/lib/finance/system';
 import { reportError } from '@/lib/ops/report';
+import { runsByItself } from '@/lib/ops/usage';
 import { mkt, patchMarketing } from './common';
 
 const running = new Set<string>();
@@ -22,6 +24,7 @@ export async function runMarketingIfDue(orgId: string, origin: string, force = f
     const m = mkt(admin.org.settings);
     // Another server may have run it this minute.
     if (!force && m.lastRunAt && now - Date.parse(m.lastRunAt) < 55_000) return null;
+    if (!(await runsByItself(orgId))) return null;
     const base = process.env.APP_URL?.replace(/\/+$/, '') || origin || str(m.origin);
     await patchMarketing(orgId, (s) => ({ ...s, lastRunAt: new Date(now).toISOString(), ...(origin && /^https?:\/\//.test(origin) ? { origin } : {}) }));
     const log: string[] = [];

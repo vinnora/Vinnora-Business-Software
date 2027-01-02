@@ -23,6 +23,7 @@ import { billingPayments, billingRefunds, orgs, users, type PlatformEvent, type 
 import { formatDateIN } from '@/lib/india';
 import { appsLabel, isPlanKey, planOf, quote, subscribedApps, TERM_MONTHS, TERMS } from '@/lib/pricing';
 import { reportError } from '@/lib/ops/report';
+import { resumeEmail } from '@/lib/ops/usage';
 import { platformAdmin, vinnoraOrgId } from './access';
 
 export type Result = { ok: true; message: string } | { ok: false; error: string };
@@ -234,6 +235,21 @@ export async function resetSubscriberTwoStep(orgId: string, userId: string, reas
   await endSessions(userId);
   await clearLimit(limitKey('code', userId));
   await tellUser(who, 'Your two-step sign-in was reset', 'Vinnora removed the authenticator app from your user, as you asked, and signed you out. You can set up a new one the next time you sign in.');
+  return r;
+}
+
+/** Their email was paused for bounces or spam reports, and has been looked into. */
+export async function allowEmailAgain(orgId: string, reason: string): Promise<Result> {
+  const why = String(reason ?? '').trim().slice(0, 300);
+  const r = await change(orgId, (org, cu) => {
+    if (why.length < 3) throw new ConsoleError('Say what was done about it, so the next person knows.');
+    return {
+      set: { platform: { ...org.platform, log: logged(org.platform, cu, 'email', `Allowed again: ${why}`) } },
+      message: 'Their email goes out again.',
+      audit: { action: 'email.resumed', summary: 'Email allowed again', details: { reason: why } },
+    };
+  });
+  if (r.ok) await resumeEmail(orgId);
   return r;
 }
 

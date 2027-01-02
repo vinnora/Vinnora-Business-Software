@@ -6,7 +6,7 @@
  */
 import type { DashboardComponent } from '../dashboard/types';
 import { sql } from 'drizzle-orm';
-import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
   dataType: () => 'bytea',
@@ -996,7 +996,7 @@ export interface PlatformEvent {
   at: string;
   /** The staff member's name and email. */
   by: string;
-  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer' | 'two-step' | 'refund';
+  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer' | 'two-step' | 'refund' | 'email';
   detail: string;
 }
 
@@ -1448,6 +1448,27 @@ export const signInLimits = pgTable('sign_in_limits', {
   blockedUntil: timestamp('blocked_until', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Tries at public forms, by who tries (src/lib/ops/rate-limit.ts). A row counts until it expires. */
+export const rateLimits = pgTable('rate_limits', {
+  key: text('key').primaryKey(),
+  used: integer('used').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+
+/** What a live workspace used of Vinnora's own accounts in a day (2027-01-02) or month (2027-01), with its sandboxes (src/lib/ops/usage.ts). */
+export const usageCounters = pgTable(
+  'usage_counters',
+  {
+    orgId: orgId(),
+    kind: text('kind').$type<UsageKind>().notNull(),
+    period: text('period').notNull(),
+    used: bigint('used', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.kind, t.period] })],
+);
+/** bulk: campaigns, counted in email too. bounced, complained: emails that came back for good or were marked as spam. */
+export type UsageKind = 'email' | 'bulk' | 'bounced' | 'complained' | 'ai' | 'ai-in' | 'ai-out';
 
 /** Addresses the server no longer emails (src/lib/automation/blocked.ts). */
 export const emailBlocks = pgTable('email_blocks', {

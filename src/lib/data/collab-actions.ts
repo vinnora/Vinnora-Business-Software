@@ -66,6 +66,7 @@ export async function addComment(object: string, recordId: string, body: string,
       const recName = String(record.values.name || obj.label);
       after(async () => {
         await sendEmail({
+          org: cu.org.id,
           fromName: cu.user.name,
           replyTo: cu.user.email,
           to: notify.map((m) => m.email),

@@ -268,7 +268,7 @@ export async function requestSignature(cu: CU, employeeId: string, input: { titl
   });
   const signer = await hrSave(cu, 'Signer', null, { name: emp.name, signRequest: id, email: to, role: 'Signer', status: 'Pending' });
   const link = `${await siteOrigin()}/hr/sign/${hrToken('sign', signer.id)}`;
-  const r = await sendEmail({ fromName: cu.org.name, replyTo: cu.user.email, to: [to], subject: `Please sign: ${str(input.title) || 'document'}`, text: `Hello ${emp.name},\n\n${str(input.message) || 'Please review and sign this document.'}\n\nOpen and sign: ${link}\n\n${cu.org.name}` });
+  const r = await sendEmail({ org: cu.org.id, fromName: cu.org.name, replyTo: cu.user.email, to: [to], subject: `Please sign: ${str(input.title) || 'document'}`, text: `Hello ${emp.name},\n\n${str(input.message) || 'Please review and sign this document.'}\n\nOpen and sign: ${link}\n\n${cu.org.name}` });
   return { ok: true, id, href: link, message: r.status === 'done' ? `Sent to ${to}` : `Sign request created. Email is not set up, so share this link: ${link}` };
 }
 

@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import { and, desc, eq } from 'drizzle-orm';
 import { ApiKeysPanel, WebhooksPanel } from '@/components/setup/integrations';
 import { ServerServices } from '@/components/setup/server-services';
+import { failedDeliveries } from '@/lib/automation/outbox';
 import { hasSystemPermission, requireDeveloperSetup } from '@/lib/auth/current';
 import { siteOrigin } from '@/lib/crm/share-link';
 import { getDb } from '@/lib/db';
@@ -24,7 +25,7 @@ async function Integrations() {
   const cu = await requireDeveloperSetup();
   if (!hasSystemPermission(cu, 'customizeApplication')) redirect('/setup');
   const db = await getDb();
-  const [keys, hooks, objs] = await Promise.all([
+  const [keys, hooks, objs, failed] = await Promise.all([
     db
       .select({ id: apiKeys.id, name: apiKeys.name, prefix: apiKeys.prefix, lastUsedAt: apiKeys.lastUsedAt, revokedAt: apiKeys.revokedAt, createdAt: apiKeys.createdAt, user: users.name })
       .from(apiKeys)
@@ -33,6 +34,7 @@ async function Integrations() {
       .orderBy(desc(apiKeys.createdAt)),
     db.select().from(webhooks).where(eq(webhooks.orgId, cu.org.id)).orderBy(desc(webhooks.createdAt)),
     listObjects(cu.org.id),
+    failedDeliveries(cu.org.id),
   ]);
   const base = `${await siteOrigin()}/api/v1`;
 
@@ -58,6 +60,7 @@ async function Integrations() {
       <WebhooksPanel
         objects={objs.map((o) => ({ apiName: o.apiName, label: o.pluralLabel }))}
         hooks={hooks.map((w) => ({ id: w.id, name: w.name, url: w.url, objects: w.objects, events: w.events, isActive: w.isActive, lastStatus: w.lastStatus, lastDeliveredAt: w.lastDeliveredAt?.toISOString() ?? null }))}
+        failed={failed}
       />
     </div>
   );

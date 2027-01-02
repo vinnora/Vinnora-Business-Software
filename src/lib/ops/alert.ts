@@ -46,7 +46,7 @@ export async function sendAlert(title: string, text: string, o: { always?: boole
       }),
     to.length &&
       run('email', async () => {
-        const r = await sendEmail({ fromName: 'Vinnora service', to, subject: head, text, evenIfBlocked: true });
+        const r = await sendEmail({ org: null, fromName: 'Vinnora service', to, subject: head, text, evenIfBlocked: true });
         return r.status === 'done' ? null : r.message;
       }),
   ]);

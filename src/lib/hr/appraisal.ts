@@ -82,7 +82,7 @@ export async function askFeedback(cu: CU, appraisalId: string, input: { people: 
     const link = `${origin}/hr/feedback/${hrToken('feedback', id)}`;
     links.push(`${a.name}: ${link}`);
     if (a.email) {
-      const r = await sendEmail({ fromName: cu.org.name, replyTo: cu.user.email, to: [a.email], subject: `Feedback for ${emp?.name ?? 'a colleague'}`, text: `Hello ${a.name},\n\nYour feedback on ${emp?.name ?? 'a colleague'} would help their appraisal. It takes a few minutes:\n${link}\n\nThank you,\n${cu.org.name}` });
+      const r = await sendEmail({ org: cu.org.id, fromName: cu.org.name, replyTo: cu.user.email, to: [a.email], subject: `Feedback for ${emp?.name ?? 'a colleague'}`, text: `Hello ${a.name},\n\nYour feedback on ${emp?.name ?? 'a colleague'} would help their appraisal. It takes a few minutes:\n${link}\n\nThank you,\n${cu.org.name}` });
       if (r.status === 'done') sent++;
     }
   }

@@ -233,8 +233,8 @@ async function runStep(admin: CU, j: RawRecord, s: Step, p: RawRecord): Promise<
           j.ownerId,
         );
         const t = await rawRecord(orgId, 'MailingTrace', tid);
-        const r = t ? await sendTrace(orgId, await originFor(orgId), t, c) : { status: 'failed', message: 'Not saved' };
-        return { step: s.r.id, at, result: r.status === 'done' ? 'sent' : `failed: ${r.message}`.slice(0, 120), trace: tid };
+        const r = t ? await sendTrace(orgId, await originFor(orgId), t, c) : { status: 'failed' as const, message: 'Not saved' };
+        return { step: s.r.id, at, result: r.status === 'done' ? 'sent' : 'later' in r && (r.later || r.retry) ? 'being sent' : `failed: ${r.message}`.slice(0, 120), trace: tid };
       }
       case 'Send WhatsApp': {
         const { templatePayload } = await import('./whatsapp');
@@ -245,7 +245,7 @@ async function runStep(admin: CU, j: RawRecord, s: Step, p: RawRecord): Promise<
         const reach = await reachable(orgId, [person], 'WhatsApp');
         if (!reach.people.length) return { step: s.r.id, at, result: reach.optedOut ? 'skipped: opted out' : 'skipped: no mobile' };
         const account = await rawRecord(orgId, 'WhatsappAccount', tpl.data.account);
-        const r = await sendWa(account, reach.people[0].mobile, templatePayload(tpl, person));
+        const r = await sendWa(orgId, account, reach.people[0].mobile, templatePayload(tpl, person));
         const [tid] = await insertRows(
           orgId,
           'MailingTrace',

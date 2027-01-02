@@ -2,7 +2,7 @@
 
 import { describeObject } from '@/lib/metadata/describe';
 import { and, eq, inArray } from 'drizzle-orm';
-import { redirect } from 'next/navigation';
+import { redirect, RedirectType } from 'next/navigation';
 import { requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { validationRules } from '@/lib/db/schema';
@@ -88,9 +88,11 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
   }
   const what = (await describeObject(cu.org.id, object))?.label ?? 'Record';
   const returnTo = String(form.get('returnTo') || '');
-  if (form.get('saveAndNew')) redirect(withNotices(`/app/${app}/${object}/new${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`, saved.notices, what));
-  if (returnTo.startsWith(`/app/${app}/`)) redirect(withNotices(returnTo, saved.notices, what));
-  redirect(withNotices(`/app/${app}/${object}/${saved.id}`, saved.notices, what));
+  // In place of the form, so the browser's Back does not open it again.
+  const go = (to: string) => redirect(to, RedirectType.replace);
+  if (form.get('saveAndNew')) go(withNotices(`/app/${app}/${object}/new${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`, saved.notices, what));
+  if (returnTo.startsWith(`/app/${app}/`)) go(withNotices(returnTo, saved.notices, what));
+  return go(withNotices(`/app/${app}/${object}/${saved.id}`, saved.notices, what));
 }
 
 /** Success messages for the ids in ?notice=, limited to the user's workspace. */

@@ -14,7 +14,9 @@ import { listApps } from '@/lib/metadata/queries';
 import { workspaceSuspended } from '@/lib/platform/suspension';
 import { appSubscribed } from '@/lib/pricing';
 import { reportError } from './report';
+import { forgetOldLimits } from './rate-limit';
 import { Unfinished } from './tasks';
+import { forgetOldUsage } from './usage';
 import { istDay } from '@/lib/india';
 
 interface Job {
@@ -121,6 +123,8 @@ export async function runDailyJobs(): Promise<{ done: number; failed: number }> 
     const recent = addDays(istDay(), -CATCH_UP_DAYS - 2);
     await db.delete(jobRuns).where(lt(jobRuns.day, addDays(recent, -KEEP_DAYS)));
     await db.delete(signInLimits).where(lt(signInLimits.updatedAt, sql`now() - interval '1 day'`));
+    await forgetOldLimits();
+    await forgetOldUsage();
     await db.delete(userSessions).where(lt(userSessions.createdAt, sql`now() - interval '30 days'`));
     const lastDone = new Map<string, string>();
     for (const r of await db.select({ orgId: jobRuns.orgId, job: jobRuns.job, day: sql<string>`max(${jobRuns.day})` }).from(jobRuns).where(and(eq(jobRuns.status, 'done'), gte(jobRuns.day, recent))).groupBy(jobRuns.orgId, jobRuns.job)) lastDone.set(`${r.orgId} ${r.job}`, r.day);

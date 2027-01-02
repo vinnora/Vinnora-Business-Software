@@ -5,10 +5,11 @@
  */
 import { and, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/lib/db';
-import { objects, orgs, records, users, type OrgSettings, type ServiceSettings } from '@/lib/db/schema';
+import { objects, records, users, type OrgSettings, type ServiceSettings } from '@/lib/db/schema';
 import { isId, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { mToken, openMToken } from '@/lib/marketing/common';
 import { reportError } from '@/lib/ops/report';
+import { changeSettings } from '@/lib/settings-store';
 
 export type Values = Record<string, unknown>;
 export type Result = { ok: true; message: string; id?: string; href?: string } | { ok: false; error: string };
@@ -17,12 +18,7 @@ export const svc = (s: OrgSettings | null | undefined): ServiceSettings => s?.se
 export const tsSettings = (s: OrgSettings | null | undefined) => svc(s).timesheet ?? {};
 
 export async function patchService(orgId: string, patch: (m: ServiceSettings) => ServiceSettings) {
-  const db = await getDb();
-  await db.transaction(async (tx) => {
-    const [row] = await tx.select({ settings: orgs.settings }).from(orgs).where(eq(orgs.id, orgId)).for('update').limit(1);
-    const s = row?.settings ?? {};
-    await tx.update(orgs).set({ settings: { ...s, service: patch(svc(s)) } }).where(eq(orgs.id, orgId));
-  });
+  await changeSettings(orgId, (s) => ({ ...s, service: patch(svc(s)) }));
 }
 
 /* ------------------------------------------------------------------ */
