@@ -105,9 +105,11 @@ export function applyOrder(sub: Subscription, order: SubscriptionOrder, paymentI
     paidAt: now.toISOString(),
     periodEnd: periodEnd.toISOString(),
   };
-  const { order: _paid, trialEnds: _trial, ...rest } = sub;
+  const { order: _paid, trialEnds: _trial, cancelled: _cancelled, reminded: _reminded, ...rest } = sub;
   void _paid;
   void _trial;
+  void _cancelled;
+  void _reminded;
   return { ...rest, ...(offerState ? { offer: offerState } : {}), plan, apps: q.apps, users: q.users, months: q.months, pricePerMonth: q.perMonth, status: 'active', startedAt: now.toISOString(), paidUntil: periodEnd.toISOString(), payments: [...(sub.payments ?? []), payment].slice(-24) };
 }
 

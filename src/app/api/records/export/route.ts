@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { audit } from '@/lib/audit/log';
-import { getCurrentUser } from '@/lib/auth/current';
+import { getCurrentUser, hasSystemPermission } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { columnFields } from '@/lib/data/layout-view';
-import { listAllRecords, RecordError, type RecordView } from '@/lib/data/records';
+import { canQueryField, listAllRecords, RecordError, type RecordView } from '@/lib/data/records';
 import { toCsv } from '@/lib/import/csv';
 import { writeXlsx, type XCell } from '@/lib/import/xlsx';
 import { describeObject, getListViews, type FieldDef } from '@/lib/metadata/describe';
@@ -70,6 +70,7 @@ export async function GET(req: NextRequest) {
   if (!cu) return NextResponse.json({ error: 'Please sign in' }, { status: 401 });
   const sp = req.nextUrl.searchParams;
   const one = (k: string) => sp.get(k) || undefined;
+  if (!hasSystemPermission(cu, 'exportReports')) return NextResponse.json({ error: "You don't have permission to export data" }, { status: 403 });
   const object = sp.get('object') || '';
   if (!SAFE.test(object)) return NextResponse.json({ error: 'object required' }, { status: 400 });
   const obj = await describeObject(cu.org.id, object);
@@ -100,9 +101,10 @@ export async function GET(req: NextRequest) {
       obj.apiName,
       {
         scope: (view?.scope as 'all' | 'mine' | 'recent') || 'all',
-        filters: view?.filters || [],
+        filters: (view?.filters || []).filter((f) => canQueryField(cu, obj, f.field)),
         search: (one('q') || '').slice(0, 200),
-        sortField: one('sort') || view?.sortField || 'updatedAt',
+        // Asked for by name, a hidden field is refused; one in a shared list view is left out.
+        sortField: one('sort') || (view?.sortField && canQueryField(cu, obj, view.sortField) ? view.sortField : 'updatedAt'),
         sortDir: dir === 'asc' || dir === 'desc' ? dir : (view?.sortDir as 'asc' | 'desc') || 'desc',
         parentField: pf && obj.byApi[pf] ? pf : undefined,
         parentId: one('pid'),

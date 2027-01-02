@@ -2,23 +2,40 @@
 import { and, eq, or, sql } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
 import { fieldAccess, objectAccess } from '@/lib/data/access';
-import { RecordError, saveRecord } from '@/lib/data/records';
+import { canQueryField, RecordError, saveRecord } from '@/lib/data/records';
 import { getDb } from '@/lib/db';
 import { records, users } from '@/lib/db/schema';
 import { describeObject, getRecordTypes, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
+import { bringForward, BRINGS_FORWARD } from '@/lib/finance/opening';
+import { POSTED_DOCS } from '@/lib/finance/issued';
 import { isComputed } from '@/lib/metadata/field-types';
 import { reportError } from '@/lib/ops/report';
-import { RECORD_ID, RECORD_TYPE, type ImportField, type ImportOptions, type ImportRowResult } from './types';
+import { OWED, RECORD_ID, RECORD_TYPE, type HistoryKind, type ImportField, type ImportOptions, type ImportRowResult } from './types';
 import { parseBoolean, parseDate, parseDateTime, parseNumber, parseTime, splitList } from './values';
 
 type CU = NonNullable<CurrentUser>;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Fields a user may fill from a file: editable, not calculated; plus the record name and owner. */
-export function importableFields(cu: CU, obj: ObjectDef): FieldDef[] {
+/** In the opening balances already: bringing these over would count them twice. */
+const IN_OPENING = new Set([...POSTED_DOCS.filter((o) => !BRINGS_FORWARD.includes(o)), 'InvoiceLine', 'JournalEntry', 'JournalLine', 'PayrollRun', 'Payslip', 'StockMove']);
+export const historyKind = (object: string): HistoryKind => (BRINGS_FORWARD.includes(object) ? 'owed' : IN_OPENING.has(object) ? null : 'plain');
+
+const OWED_FIELD = { apiName: OWED, label: 'Amount Outstanding', type: 'currency', required: true, unique: false, isSystem: false, settings: {} } as unknown as FieldDef;
+
+/**
+ * Fields a user may fill from a file: editable, not calculated; plus the record name and owner. From
+ * earlier software, also the numbers Vinnora would otherwise give, and what is still owed.
+ */
+export function importableFields(cu: CU, obj: ObjectDef, history = false): FieldDef[] {
+  const kind = history ? historyKind(obj.apiName) : null;
+  const list = importable(cu, obj, Boolean(kind));
+  return kind === 'owed' ? [...list.map((f) => (f.apiName === 'name' ? { ...f, required: true } : f)), OWED_FIELD] : list;
+}
+
+function importable(cu: CU, obj: ObjectDef, history: boolean): FieldDef[] {
   return obj.fields.filter((f) => {
-    if (f.apiName === 'name') return obj.nameFieldType !== 'autonumber';
+    if (f.apiName === 'name') return history || obj.nameFieldType !== 'autonumber';
     if (f.isSystem) return f.apiName === 'ownerId';
     return !isComputed(f.type) && fieldAccess(cu, obj.apiName, f.apiName).edit;
   });
@@ -196,8 +213,11 @@ export async function importBatch(cu: CU, apiName: string, mapping: string[], ro
   if (opts.mode === 'update' && !access.edit) throw new ImportError(`You can't edit ${obj.pluralLabel.toLowerCase()}`);
   if (opts.mode === 'upsert' && !access.create && !access.edit) throw new ImportError(`You can't create or edit ${obj.pluralLabel.toLowerCase()}`);
 
-  const allowed = new Map(importableFields(cu, obj).map((f) => [f.apiName, f]));
-  const matchBy = opts.matchBy === RECORD_ID || opts.matchBy === 'name' || obj.byApi[opts.matchBy]?.unique ? opts.matchBy : RECORD_ID;
+  const kind = opts.history ? historyKind(apiName) : null;
+  if (opts.history && !kind) throw new ImportError(`${obj.pluralLabel} of your earlier software are already counted in the opening balances, so they can't be brought over.`);
+  if (opts.history && opts.mode !== 'create') throw new ImportError('Records from earlier software can only be added as new ones');
+  const allowed = new Map(importableFields(cu, obj, opts.history).map((f) => [f.apiName, f]));
+  const matchBy = opts.matchBy === RECORD_ID || opts.matchBy === 'name' || (obj.byApi[opts.matchBy]?.unique && canQueryField(cu, obj, opts.matchBy)) ? opts.matchBy : RECORD_ID;
   const matchCol = mapping.indexOf(matchBy);
   if (opts.mode !== 'create' && matchCol < 0) throw new ImportError('Choose the column that identifies existing records');
   const matchLabel = matchBy === RECORD_ID ? 'Record ID' : (obj.byApi[matchBy]?.label ?? matchBy);
@@ -251,7 +271,8 @@ export async function importBatch(cu: CU, apiName: string, mapping: string[], ro
       continue;
     }
     try {
-      const saved = await saveRecord(cu, apiName, id, input, { allowDuplicates: opts.allowDuplicates });
+      const { [OWED]: owed, ...fields } = input;
+      const saved = kind === 'owed' ? await bringForward(cu, apiName, fields, Number(owed) || 0) : await saveRecord(cu, apiName, id, fields, { allowDuplicates: opts.allowDuplicates, ...(kind ? { quiet: true, history: true } : {}) });
       out.push({ row: rowNo, status: id ? 'updated' : 'created', id: saved.id });
     } catch (e) {
       if (e instanceof RecordError) out.push({ row: rowNo, status: 'failed', error: saveError(e) });

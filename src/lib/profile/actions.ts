@@ -3,13 +3,14 @@
 import bcrypt from 'bcryptjs';
 import { subscribedApps } from '@/lib/pricing';
 import { objectInApp, PAGE_LABELS, pageInApp } from '@/lib/app-scope';
+import { sendConfirmLink } from '@/lib/auth/email-confirm';
 import { ACCOUNT_TRIES, clearLimit, limitKey, take, waitText } from '@/lib/auth/limits';
 import { endSessions, readSession } from '@/lib/auth/session';
 import { passwordProblem } from '@/lib/auth/sharing';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { audit, changes } from '@/lib/audit/log';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, managesPlan, requireUser } from '@/lib/auth/current';
 import { getDb } from '@/lib/db';
 import { apps, objects, orgs, users } from '@/lib/db/schema';
 import { isValidGSTIN, isValidIndianMobile, isValidPAN, isValidPIN, stateCodeOf } from '@/lib/india';
@@ -38,10 +39,24 @@ export interface MyProfileInput {
   email: string;
   phone: string;
   title: string;
+  /** Needed to change the email. */
+  password?: string;
 }
 
+/** Checks the signed-in user's own password. Returns what is wrong, or their row. */
+async function ownPassword(userId: string, password: unknown) {
+  const key = limitKey('password', userId);
+  const wait = await take(key, ACCOUNT_TRIES);
+  if (wait) return `Too many wrong passwords. Wait ${waitText(wait)} and try again.`;
+  const [u] = await (await getDb()).select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!u || !(await bcrypt.compare(String(password ?? ''), u.passwordHash))) return 'Your current password is incorrect';
+  await clearLimit(key);
+  return u;
+}
+
+/** Saves your details. A new email is used only once the link sent to it has been opened. */
 export async function updateMyProfile(input: MyProfileInput): Promise<Result> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   const name = clean(input.name, 80);
   const email = clean(input.email, 254).toLowerCase();
   const phone = clean(input.phone, 20);
@@ -56,27 +71,28 @@ export async function updateMyProfile(input: MyProfileInput): Promise<Result> {
     .where(and(eq(sql`lower(${users.email})`, email), ne(users.id, cu.user.id)))
     .limit(1);
   if (dup) return fail('Another account already uses this email');
-  await db.update(users).set({ name, email, phone: phone || null, title: title || null }).where(eq(users.id, cu.user.id));
-  const moved = email !== cu.user.email.toLowerCase();
-  if (moved) await endSessions(cu.user.id, (await readSession())?.id);
-  await audit(cu, { category: 'users', action: 'user.own-profile-updated', summary: `${name} updated their own details`, href: '/profile', details: changes(cu.user, { name, email, phone: phone || null, title: title || null }) });
+  const moving = email !== cu.user.email.toLowerCase();
+  const me = moving ? await ownPassword(cu.user.id, input.password) : null;
+  if (typeof me === 'string') return fail(me);
+  await db.update(users).set({ name, phone: phone || null, title: title || null }).where(eq(users.id, cu.user.id));
+  await audit(cu, { category: 'users', action: 'user.own-profile-updated', summary: `${name} updated their own details`, href: '/profile', details: changes(cu.user, { name, phone: phone || null, title: title || null }) });
   revalidatePath('/', 'layout');
-  return { ok: true, message: moved ? 'Your details are saved. Your other devices were signed out.' : 'Your details are saved.' };
+  if (!me) return { ok: true, message: 'Your details are saved.' };
+  const problem = await sendConfirmLink(me, email);
+  if (problem) return fail(`Your email has not changed. ${problem}`);
+  await audit(cu, { category: 'users', action: 'user.email-change-asked', summary: `${name} asked to change their email to ${email}`, href: '/profile', details: { to: email } });
+  return { ok: true, message: `Saved. We sent a link to ${email}: open it to start using that address. Until then you sign in with ${cu.user.email}.` };
 }
 
 export async function changePassword(current: string, next: string): Promise<Result> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   if (typeof next !== 'string') return fail('Enter a new password');
   const problem = passwordProblem(next, cu.org.settings?.security);
   if (problem) return fail(problem);
-  const key = limitKey('password', cu.user.id);
-  const wait = await take(key, ACCOUNT_TRIES);
-  if (wait) return fail(`Too many wrong passwords. Wait ${waitText(wait)} and try again.`);
+  const u = await ownPassword(cu.user.id, current);
+  if (typeof u === 'string') return fail(u);
   const db = await getDb();
-  const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, cu.user.id)).limit(1);
-  if (!u || !(await bcrypt.compare(String(current ?? ''), u.hash))) return fail('Your current password is incorrect');
-  await clearLimit(key);
-  if (await bcrypt.compare(next, u.hash)) return fail('Choose a password different from the current one');
+  if (await bcrypt.compare(next, u.passwordHash)) return fail('Choose a password different from the current one');
   await db.update(users).set({ passwordHash: await bcrypt.hash(next, 12) }).where(eq(users.id, cu.user.id));
   await endSessions(cu.user.id, (await readSession())?.id);
   await audit(cu, { category: 'security', action: 'password.changed', summary: `${cu.user.name} changed their password`, href: '/profile' });
@@ -108,12 +124,9 @@ const LOGO_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
 const LOGO_MAX = 270_000;
 
 export async function updateCompany(input: CompanyInput): Promise<Result> {
-  let cu;
-  try {
-    cu = await requireAdmin();
-  } catch {
-    return fail('Only administrators can change company details');
-  }
+  // Also while the plan is not paid: the next tax invoice is made out to these details.
+  const cu = await requireUser({ whileLocked: true });
+  if (!managesPlan(cu)) return fail('Only administrators can change company details');
   const name = clean(input.name, 120);
   const gstin = clean(input.gstin, 15).toUpperCase().replace(/\s/g, '');
   let pan = clean(input.pan, 10).toUpperCase().replace(/\s/g, '');

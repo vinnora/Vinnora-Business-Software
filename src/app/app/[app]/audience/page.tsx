@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { Star } from 'lucide-react';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { isId, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
 import { describeObject } from '@/lib/metadata/describe';
@@ -47,14 +47,14 @@ async function Audience({ params, searchParams }: PageProps<'/app/[app]/audience
     <div className="space-y-5">
       <Head title="Audience" text="Who campaigns go to: mailing lists, saved filters on any people (contacts, enquiries, customers, employees, applicants, course attendees…), and those who opted out." />
       <Tabs base={base} views={VIEWS} current={view} label="Audience views" />
-      {view === 'lists' && <Lists orgId={cu.org.id} appHref={appHref} base={base} listId={one(sp.list)} edit={edit} />}
+      {view === 'lists' && <Lists cu={cu} orgId={cu.org.id} appHref={appHref} base={base} listId={one(sp.list)} edit={edit} />}
       {view === 'filters' && <Filters cu={cu} orgId={cu.org.id} base={base} filterId={one(sp.filter)} edit={edit} readable={(api) => objectAccess(cu, api).read} />}
       {view === 'optouts' && <OptOuts orgId={cu.org.id} edit={edit && objectAccess(cu, 'MarketingOptOut').edit} />}
     </div>
   );
 }
 
-async function Lists({ orgId, appHref, base, listId, edit }: { orgId: string; appHref: string; base: string; listId: string; edit: boolean }) {
+async function Lists({ cu, orgId, appHref, base, listId, edit }: { cu: CU; orgId: string; appHref: string; base: string; listId: string; edit: boolean }) {
   const lists = await rawRecords(orgId, 'MailingList', undefined, 500);
   const members = await rawRecords(orgId, 'MailingContact', undefined, 200000);
   const count = new Map<string, { n: number; out: number }>();
@@ -65,6 +65,8 @@ async function Lists({ orgId, appHref, base, listId, edit }: { orgId: string; ap
     count.set(str(m.data.mailingList), c);
   }
   const list = isId(listId) ? lists.find((l) => l.id === listId) : undefined;
+  // The Import / Export page is in Settings.
+  const setup = hasSystemPermission(cu, 'viewSetup') || hasSystemPermission(cu, 'customizeApplication');
   const mine = list ? members.filter((m) => m.data.mailingList === list.id) : [];
   return (
     <div className="space-y-4">
@@ -107,19 +109,23 @@ async function Lists({ orgId, appHref, base, listId, edit }: { orgId: string; ap
           hint={`${mine.length} people. Duplicates (same email or mobile) are skipped when adding.`}
           action={
             <div className="flex flex-wrap gap-2">
-              <Link href={`/setup/import-export?tab=import&object=MailingContact`} className="btn-secondary">
-                Import CSV / Excel
-              </Link>
-              <Link href={`/setup/import-export?tab=export&object=MailingContact`} className="btn-secondary">
-                Export
-              </Link>
+              {setup && hasSystemPermission(cu, 'importData') && (
+                <Link href={`/setup/import-export?tab=import&object=MailingContact`} className="btn-secondary">
+                  Import CSV / Excel
+                </Link>
+              )}
+              {setup && hasSystemPermission(cu, 'exportReports') && (
+                <Link href={`/setup/import-export?tab=export&object=MailingContact`} className="btn-secondary">
+                  Export
+                </Link>
+              )}
               <Link href={`${appHref}/MailingList/${list.id}`} className="btn-secondary">
                 Open list
               </Link>
             </div>
           }
         >
-          {edit && <PasteBox send={pasteSubscribers.bind(null, list.id)} label="Add to the list" placeholder={'Paste one person per line: name, email, mobile, company, city\nAsha Rao, asha@example.com, 98450 12345, Rao Traders, Pune'} />}
+          {edit && hasSystemPermission(cu, 'importData') && <PasteBox send={pasteSubscribers.bind(null, list.id)} label="Add to the list" placeholder={'Paste one person per line: name, email, mobile, company, city\nAsha Rao, asha@example.com, 98450 12345, Rao Traders, Pune'} />}
           {mine.length ? (
             <table className="w-full text-sm">
               <thead className="bg-gray-50">

@@ -8,8 +8,10 @@ import { hasSystemPermission } from '@/lib/auth/current';
 import { records } from '@/lib/db/schema';
 import { formatINR, STATES } from '@/lib/india';
 import type { ObjectDef } from '@/lib/metadata/describe';
+import { engineContext } from '@/lib/inventory/stock';
+import { inBooks, isSample } from './issued';
 import { financeOf } from './settings';
-import { isId, isoDay, num, rawRecord, rawRecords, round2, str, type CU } from './system';
+import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU } from './system';
 
 const where = (field: string, value: string) => sql`${records.data}->>${field} = ${value}`;
 
@@ -85,13 +87,41 @@ async function fiscalPositionDefault(cu: CU, next: Record<string, unknown>, befo
   if (fp?.data.applies === 'Export' && (!before || !str(next.invoiceType) || next.invoiceType === 'Tax Invoice')) next.invoiceType = 'Export Invoice';
 }
 
-/** Exports under LUT are zero rated: invoice lines take 0% GST when the invoice's position says so. */
+/**
+ * Supplies to a SEZ and exports are inter-state by law, so they carry IGST even within our own state.
+ * Called for quotations and orders by the save itself, and for invoices once their position is known.
+ */
+export async function igstRule(cu: CU, obj: ObjectDef, next: Record<string, unknown>) {
+  if (!obj.byApi.igstOnly) return;
+  const customer = await rawRecord(cu.org.id, 'Customer', next.customer);
+  const fp = await rawRecord(cu.org.id, 'FiscalPosition', isId(next.fiscalPosition) ? next.fiscalPosition : customer?.data.fiscalPosition);
+  next.igstOnly = ['SEZ', 'Overseas'].includes(str(customer?.data.gstRegistration)) || ['SEZ', 'Export'].includes(str(fp?.data.applies)) || next.invoiceType === 'Export Invoice';
+}
+
+/** Exports and SEZ supplies under a LUT are zero rated. */
+async function zeroRated(cu: CU, position: unknown) {
+  const fp = await rawRecord(cu.org.id, 'FiscalPosition', position);
+  return ['Export', 'SEZ'].includes(str(fp?.data.applies)) && /zero rated|LUT/i.test(str(fp?.data.taxMapping));
+}
+
+/** Invoice lines take 0% GST when the invoice's position says so. */
 async function lineTaxMapping(cu: CU, next: Record<string, unknown>) {
-  if (!isId(next.invoice)) return;
   const inv = await rawRecord(cu.org.id, 'Invoice', next.invoice);
-  if (!isId(inv?.data.fiscalPosition)) return;
-  const fp = await rawRecord(cu.org.id, 'FiscalPosition', inv.data.fiscalPosition);
-  if (fp?.data.applies === 'Export' && /zero rated|LUT/i.test(str(fp.data.taxMapping))) next.gstRate = '0';
+  if (isId(inv?.data.fiscalPosition) && (await zeroRated(cu, inv.data.fiscalPosition))) next.gstRate = '0';
+}
+
+/** A draft whose position changes after its lines were added: the lines follow. */
+async function remapLines(cu: CU, id: string, next: Record<string, unknown>, before: Record<string, unknown>) {
+  if (before.fiscalPosition === next.fiscalPosition || inBooks('Invoice', before)) return;
+  const [was, now] = [await zeroRated(cu, before.fiscalPosition), await zeroRated(cu, next.fiscalPosition)];
+  if (was === now) return;
+  for (const l of await rawRecords(cu.org.id, 'InvoiceLine', where('invoice', id))) {
+    if (now) await patchData(cu.org.id, l.id, { gstRate: '0' });
+    else if (str(l.data.gstRate) === '0') {
+      const product = await rawRecord(cu.org.id, 'Product', l.data.product);
+      if (str(product?.data.gstRate)) await patchData(cu.org.id, l.id, { gstRate: str(product!.data.gstRate) });
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -230,11 +260,18 @@ export async function documentRules(cu: CU, obj: ObjectDef, id: string | null, n
       if (isNew && next.roundToRupee !== true && obj.byApi.roundToRupee && financeOf(cu.org.settings).roundTotals) next.roundToRupee = true;
       await paymentTermDefaults(cu, obj, next, before);
       if (obj.byApi.fiscalPosition) await fiscalPositionDefault(cu, next, before);
+      await igstRule(cu, obj, next);
+      if (id && before) await remapLines(cu, id, next, before);
+      // Without it the tax can't be split between CGST + SGST and IGST.
+      if (cu.org.stateCode && inBooks('Invoice', next) && !inBooks('Invoice', before) && !str(next.placeOfSupply) && next.igstOnly !== true && !engineContext().sample && !isSample(cu, id))
+        errors.placeOfSupply ||= 'Choose the place of supply: it decides between CGST + SGST and IGST.';
       return;
     case 'InvoiceLine':
       return await lineTaxMapping(cu, next);
     case 'VendorBill':
       await paymentTermDefaults(cu, obj, next, before);
+      // Money typed in here would clear the bill with nothing in the ledgers.
+      if (num(next.amountPaid) > num(before?.amountPaid) && !engineContext().sample) errors.amountPaid ||= 'Record a vendor payment for this bill instead: it posts to the ledgers and reduces the balance.';
       if (next.reverseCharge === true && PAYABLE.includes(str(next.status)) && !PAYABLE.includes(str(before?.status)) && !(num(next.gstAmount) > 0))
         errors.gstAmount ||= 'Enter the GST you must pay under reverse charge. It is not added to what the vendor is owed.';
       return await vendorBillMatch(cu, id, next, before, errors);

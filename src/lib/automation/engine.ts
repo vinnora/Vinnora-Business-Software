@@ -13,7 +13,8 @@ import type { CurrentUser } from '@/lib/auth/current';
 import { attempt, getDb, inTransaction } from '@/lib/db';
 import { automationRuns, automations, records, users, type AutomationAction, type AutomationStepResult, type FilterCondition, type OutboxMessage } from '@/lib/db/schema';
 import { matchCondition } from '@/lib/data/conditions';
-import { calculatedValues, recordGetter } from '@/lib/data/records';
+import { recordAccess } from '@/lib/data/access';
+import { calculatedValues, canQueryField, recordGetter } from '@/lib/data/records';
 import { coerceValue, FieldValueError, isBlank } from '@/lib/data/values';
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isRelationship } from '@/lib/metadata/field-types';
@@ -38,6 +39,8 @@ const MAX_RECIPIENTS = 20;
 interface Linked {
   obj: ObjectDef | null;
   values: Record<string, unknown>;
+  /** Only its name may be used: the record isn't shared with the person writing the message. */
+  nameOnly?: boolean;
 }
 
 const USER_FIELDS: Record<string, string> = { name: 'text', email: 'email', phone: 'phone', title: 'text' };
@@ -50,7 +53,13 @@ class RecordContext {
     readonly obj: ObjectDef,
     readonly recordId: string,
     readonly values: Record<string, unknown>,
+    /** The message is a person's own: it may only say what they can see. Automations an administrator set up see everything. */
+    readonly asPerson = false,
   ) {}
+
+  private canSee(obj: ObjectDef | null, field: string): boolean {
+    return !this.asPerson || !obj || canQueryField(this.cu, obj, field);
+  }
 
   /** The record a Link field points at (a user for Owner and other user links). */
   linkedRecord(linkApi: string): Promise<Linked | null> {
@@ -80,7 +89,9 @@ class RecordContext {
       .where(and(eq(records.id, id), eq(records.orgId, orgId), eq(records.objectId, target.id), eq(records.isDeleted, false)))
       .limit(1);
     // Totals and formulas too, so messages can quote e.g. {{account.currentBalance}} or {{invoice.balanceDue}}.
-    return row ? { obj: target, values: await calculatedValues(this.cu, target, row.id, { ...row.data, name: row.name, ownerId: row.ownerId }) } : null;
+    if (!row) return null;
+    const nameOnly = this.asPerson && !recordAccess(this.cu, target, row).read;
+    return { obj: target, nameOnly, values: nameOnly ? { name: row.name } : await calculatedValues(this.cu, target, row.id, { ...row.data, name: row.name, ownerId: row.ownerId }) };
   }
 
   private calc: Promise<Record<string, unknown>> | null = null;
@@ -100,6 +111,7 @@ class RecordContext {
   /** Raw value at a path ("status", "customer.email", "ownerId.email") with its field and Link display name. */
   async raw(path: string): Promise<{ value: unknown; field: Pick<FieldDef, 'type' | 'settings'> | null; refName?: string }> {
     const [head, sub] = path.split('.', 2);
+    if (!this.canSee(this.obj, head)) return { value: null, field: null };
     if (!sub) {
       const field = this.obj.byApi[head] ?? null;
       const value =
@@ -108,7 +120,7 @@ class RecordContext {
       return { value, field, refName };
     }
     const rec = await this.linkedRecord(head);
-    if (!rec) return { value: null, field: null };
+    if (!rec || (rec.nameOnly && sub !== 'name') || !this.canSee(rec.obj, sub)) return { value: null, field: null };
     const field = rec.obj ? (rec.obj.byApi[sub] ?? null) : USER_FIELDS[sub] ? { type: USER_FIELDS[sub], settings: {} } : null;
     return { value: rec.values[sub] ?? null, field };
   }
@@ -350,7 +362,10 @@ export async function runAutomations(cu: CU, obj: ObjectDef, recordId: string, v
   });
 }
 
-/** Fills {{path}} merge fields from a record, as automation messages do (email templates use it). */
-export async function renderTemplate(cu: CU, obj: ObjectDef, recordId: string, values: Record<string, unknown>, template: string): Promise<string> {
-  return new RecordContext(cu, obj, recordId, { ...values }).render(template);
+/**
+ * Fills {{path}} merge fields from a record, as automation messages do (email templates use it). Written
+ * by a person, it says only what they can see; `system` is for messages the workspace itself sends.
+ */
+export async function renderTemplate(cu: CU, obj: ObjectDef, recordId: string, values: Record<string, unknown>, template: string, system = false): Promise<string> {
+  return new RecordContext(cu, obj, recordId, { ...values }, !system).render(template);
 }

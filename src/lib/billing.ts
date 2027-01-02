@@ -5,12 +5,16 @@
  * reminder; after that the apps lock until the plan is renewed. Changing plan starts a new term today,
  * less a credit for the unused part of the current one. A paid plan chosen at sign-up is free for
  * TRIAL_DAYS first. Workspaces from before online payment (no paidUntil) and the free plan never lock.
+ * A plan that was cancelled stays open to the end of its term and locks then, without the grace days.
+ * For READ_DAYS after locking, people can still open and export their data, but change nothing.
  */
 import type { AppKey } from '@/lib/app-catalog';
 import type { Subscription } from '@/lib/db/schema';
 import { GST_RATE, isOfferKind, PRICING_FROM, quote, subscribedApps, type OfferKind, type PlanKey, type Quote, type Selection } from '@/lib/pricing';
 
 export const GRACE_DAYS = 7;
+/** How long a locked workspace can still be read and exported. */
+export const READ_DAYS = 90;
 const DAY = 86400_000;
 
 export type BillingState =
@@ -22,8 +26,8 @@ export type BillingState =
   | { kind: 'active'; paidUntil: Date }
   /** The term ended; still open until lockOn. */
   | { kind: 'due'; paidUntil: Date; lockOn: Date }
-  /** Locked: a new sign-up that hasn't paid, a trial that ended, or a term that ended more than GRACE_DAYS ago. */
-  | { kind: 'unpaid'; reason: 'new' | 'trial-ended' | 'expired'; paidUntil?: Date };
+  /** Locked: a new sign-up that hasn't paid, a trial that ended, a term that ended more than GRACE_DAYS ago, or one that was cancelled and has ended. */
+  | { kind: 'unpaid'; reason: 'new' | 'trial-ended' | 'expired' | 'cancelled'; paidUntil?: Date; readUntil?: Date };
 
 /**
  * The selection a subscription is on (plan, apps, term, logins), priced now. Team-size plans from
@@ -48,7 +52,7 @@ export function billingState(sub: Subscription | null | undefined, now = Date.no
   if (!sub) return { kind: 'legacy' };
   if (sub.status === 'trial') {
     const ends = new Date(sub.trialEnds ?? 0);
-    return now < ends.getTime() ? { kind: 'trial', trialEnds: ends } : { kind: 'unpaid', reason: 'trial-ended' };
+    return now < ends.getTime() ? { kind: 'trial', trialEnds: ends } : { kind: 'unpaid', reason: sub.cancelled ? 'cancelled' : 'trial-ended', readUntil: readableUntil(ends) };
   }
   if (sub.status !== 'pending' && quote(selectionOf(sub, now)).list === 0) return { kind: 'free' };
   if (sub.status === 'pending') return { kind: 'unpaid', reason: 'new' };
@@ -56,16 +60,25 @@ export function billingState(sub: Subscription | null | undefined, now = Date.no
   const paidUntil = new Date(sub.paidUntil);
   if (Number.isNaN(paidUntil.getTime())) return { kind: 'legacy' };
   if (now < paidUntil.getTime()) return { kind: 'active', paidUntil };
+  if (sub.cancelled) return { kind: 'unpaid', reason: 'cancelled', paidUntil, readUntil: readableUntil(paidUntil) };
   const lockOn = new Date(paidUntil.getTime() + GRACE_DAYS * DAY);
   if (now < lockOn.getTime()) return { kind: 'due', paidUntil, lockOn };
-  return { kind: 'unpaid', reason: 'expired', paidUntil };
+  return { kind: 'unpaid', reason: 'expired', paidUntil, readUntil: readableUntil(lockOn) };
 }
+
+const readableUntil = (locked: Date) => new Date(locked.getTime() + READ_DAYS * DAY);
 
 /** Whether a date is less than `days` days away. */
 export const withinDays = (d: Date, days: number, now = Date.now()) => d.getTime() - now < days * DAY;
 
-/** Apps locked until payment. */
+/** Nothing can be changed until payment. */
 export const billingBlocked = (sub: Subscription | null | undefined, now = Date.now()) => billingState(sub, now).kind === 'unpaid';
+
+/** Locked, and the days to read and export the data are over too. */
+export function billingClosed(sub: Subscription | null | undefined, now = Date.now()): boolean {
+  const s = billingState(sub, now);
+  return s.kind === 'unpaid' && !(s.readUntil && now < s.readUntil.getTime());
+}
 
 export interface CheckoutQuote {
   quote: Quote;

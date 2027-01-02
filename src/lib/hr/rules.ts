@@ -24,8 +24,12 @@ export const HR_RULES = new Set([
   'PayslipInput',
   'TaxDeclaration',
   'Payslip',
+  'PayrollRun',
   'Employee',
 ]);
+
+/** What an approved payslip posted to the ledgers: fixed until its run is reopened. */
+const SLIP_FIXED = ['employee', 'payrollRun', 'basic', 'hra', 'specialAllowance', 'otherEarnings', 'professionalTax', 'tds', 'otherDeductions', 'reimbursements', 'perquisites', 'workingDays', 'paidDays', 'noPf', 'noEsi'];
 
 export async function hrBeforeSave(cu: CU, obj: ObjectDef, id: string | null, next: Values, isNew: boolean, errors: Record<string, string>, before: Values | null) {
   if (engineContext().hr) return;
@@ -75,9 +79,27 @@ export async function hrBeforeSave(cu: CU, obj: ObjectDef, id: string | null, ne
       return;
     }
     case 'Payslip':
-      if (before && ['Approved', 'Paid'].includes(str(before.status)) && next.status === before.status) {
-        for (const k of ['basic', 'hra', 'specialAllowance', 'otherEarnings', 'professionalTax', 'tds', 'otherDeductions', 'paidDays'])
-          if (String(next[k] ?? '') !== String(before[k] ?? '')) errors[k] ||= 'The payslip is approved: put it back to Draft from its payroll run to change it';
+      if (before && ['Approved', 'Paid', 'On Hold'].includes(str(before.status)) && next.status === before.status) {
+        for (const k of SLIP_FIXED)
+          if (obj.byApi[k] && String(next[k] || '') !== String(before[k] || '')) errors[k] ||= 'The payslip is approved: use “Reopen to correct” on its payroll run to change it';
+      }
+      if (isId(next.employee) && isId(next.payrollRun) && (!before || before.employee !== next.employee || before.payrollRun !== next.payrollRun)) {
+        const run = await rawRecord(orgId, 'PayrollRun', next.payrollRun);
+        if (['Approved', 'Paid'].includes(str(run?.data.status))) errors.payrollRun ||= `${run!.name} is ${str(run!.data.status).toLowerCase()}: add the payslip to another run`;
+        else if (run) {
+          const other = await (await import('./payroll')).regularSlip(orgId, str(next.employee), run, id);
+          if (other) errors.employee ||= `Already paid for this period on ${other.slip.name} (${other.run.name}). Use an off-cycle run for a bonus, arrears or a correction`;
+        }
+      }
+      return;
+    case 'PayrollRun':
+      if (before && ['Approved', 'Paid'].includes(str(before.status))) {
+        for (const k of ['periodStart', 'periodEnd', 'runType', 'department', 'jobPosition', 'structureType'])
+          if (obj.byApi[k] && String(next[k] || '') !== String(before[k] || '')) errors[k] ||= `The run is ${str(before.status).toLowerCase()}: this can’t change any more`;
+      } else if (before && id && ['periodStart', 'periodEnd', 'runType'].some((k) => String(next[k] || '') !== String(before[k] || ''))) {
+        const { rawRecords } = await import('@/lib/finance/system');
+        const { eqData } = await import('@/lib/inventory/stock');
+        if ((await rawRecords(orgId, 'Payslip', eqData('payrollRun', id), 1)).length) errors.periodStart ||= 'The run already has payslips: delete them, or make a new run for another period or type';
       }
       return;
     case 'Timesheet': {

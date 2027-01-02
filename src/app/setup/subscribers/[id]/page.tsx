@@ -2,11 +2,12 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ChevronLeft } from 'lucide-react';
-import { NotesForm, PlanForm, SuspendCard, TwoStepCard } from '@/components/platform/subscriber-actions';
+import { NotesForm, PlanForm, RefundCard, SuspendCard, TwoStepCard } from '@/components/platform/subscriber-actions';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { APP_CATALOG } from '@/lib/app-catalog';
 import { GRACE_DAYS, offerOf, selectionOf } from '@/lib/billing';
-import { invoicesOf } from '@/lib/billing/invoices';
+import { invoicesOf, refundsOf } from '@/lib/billing/invoices';
+import { razorpayConfigured } from '@/lib/billing/razorpay';
 import { formatDateIN, formatDateTimeIN, formatINR } from '@/lib/india';
 import { industryOf } from '@/lib/industries';
 import { requirePlatformAdmin, vinnoraOrgId } from '@/lib/platform/access';
@@ -40,7 +41,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-const ACTION_LABEL: Record<string, string> = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes', 'founding-offer': 'Founding offer', 'two-step': 'Two-step sign-in reset' };
+const ACTION_LABEL: Record<string, string> = { suspended: 'Suspended', reactivated: 'Reactivated', plan: 'Plan set by hand', notes: 'Notes', 'founding-offer': 'Founding offer', 'two-step': 'Two-step sign-in reset', refund: 'Refund' };
 
 async function Subscriber({ params }: Props) {
   const { id } = await params;
@@ -53,7 +54,8 @@ async function Subscriber({ params }: Props) {
   const term = TERMS.find((t) => t.months === sub?.months)?.label ?? (sub ? `${sub.months} months` : '—');
   const paidUntil = sub?.paidUntil ? new Date(sub.paidUntil) : null;
   const payments = [...(sub?.payments ?? [])].reverse();
-  const invoices = await invoicesOf(org.id);
+  const [invoices, refunds] = await Promise.all([invoicesOf(org.id), refundsOf(org.id)]);
+  const refundable = payments.map((p) => ({ id: p.paymentId, label: `${formatDateIN(p.paidAt, IST)}, ${rupees(p.amount)}`, amount: p.amount, refunded: (refunds.get(p.paymentId) ?? 0) / 100 })).filter((p) => p.id.startsWith('pay_') && p.refunded < p.amount);
   const log = [...(org.platform?.log ?? [])].reverse();
   const lastLogin = s.people.reduce<Date | null>((m, p) => (p.lastLoginAt && (!m || p.lastLoginAt > m) ? p.lastLoginAt : m), null);
   const overUsers = plan.limits.users !== null && usage.activeUsers > plan.limits.users;
@@ -107,6 +109,12 @@ async function Subscriber({ params }: Props) {
               )}
             </Fact>
           </dl>
+          {sub?.cancelled && (
+            <p className="mt-4 rounded-md border border-line bg-gray-50 px-3 py-2 text-sm">
+              Cancelled on {formatDateIN(sub.cancelled.at, IST)} by {sub.cancelled.by}
+              {sub.cancelled.reason ? `: ${sub.cancelled.reason}` : '. No reason given.'}
+            </p>
+          )}
           {sub?.order && (
             <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               Open checkout since {formatDateTimeIN(sub.order.createdAt, IST)}: {sub.order.apps.map((a) => APP_CATALOG[a as keyof typeof APP_CATALOG]?.name ?? a).join(" + ")}{sub.order.users ? `, ${sub.order.users} logins` : ""}, {sub.order.months === 12 ? 'yearly' : 'monthly'}, {rupees(sub.order.amount)} with GST. Not paid yet.
@@ -192,7 +200,10 @@ async function Subscriber({ params }: Props) {
                     {p.apps.map((a) => APP_CATALOG[a as keyof typeof APP_CATALOG]?.name ?? a).join(' + ')}
                     {p.users ? ` · ${p.users} login${p.users > 1 ? 's' : ''}` : ''} · {p.months === 12 ? 'Yearly' : p.months === 1 ? 'Monthly' : `${p.months} months`}
                   </td>
-                  <td className="px-4 py-2 text-right tabular-nums">{rupees(p.amount)}</td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {rupees(p.amount)}
+                    {refunds.has(p.paymentId) && <span className="block text-xs text-muted">{formatINR(refunds.get(p.paymentId)! / 100)} refunded</span>}
+                  </td>
                   <td className="px-4 py-2">{formatDateIN(p.periodEnd, IST)}</td>
                   <td className="px-4 py-2 font-mono text-xs">{p.paymentId}</td>
                 </tr>
@@ -203,6 +214,8 @@ async function Subscriber({ params }: Props) {
           <p className="px-5 pb-5 pt-2 text-sm text-muted">No online payments yet.</p>
         )}
       </section>
+
+      {refundable.length > 0 && razorpayConfigured() && <RefundCard key={refundable.map((p) => `${p.id}-${p.refunded}`).join()} orgId={org.id} name={org.name} payments={refundable} lastId={payments[0]?.paymentId ?? ''} />}
 
       {invoices.length > 0 && (
         <section className="card p-5">

@@ -7,7 +7,7 @@
  * SMS length. Server components.
  */
 import Link from 'next/link';
-import type { CurrentUser } from '@/lib/auth/current';
+import { hasSystemPermission, type CurrentUser } from '@/lib/auth/current';
 import { isPrintable } from '@/lib/crm/documents';
 import { objectAccess } from '@/lib/data/access';
 import type { RecordView } from '@/lib/data/records';
@@ -69,6 +69,7 @@ export async function MarketingButtons({ cu, object, record, appHref }: { cu: CU
   const id = record.id;
   const orgId = cu.org.id;
   const edit = canMarket(cu) && objectAccess(cu, object).edit;
+  const send = edit && hasSystemPermission(cu, 'sendBulkEmail');
 
   if (CAMPAIGNS.includes(object as CampaignObject)) {
     const status = str(v.status) || 'Draft';
@@ -83,12 +84,12 @@ export async function MarketingButtons({ cu, object, record, appHref }: { cu: CU
           </Link>
         )}
         {edit && open && <MiniForm action={testFrom.bind(null, object, id) as never} label="Send test" submit="Send" busy="Sending…" fields={[{ name: 'to', label: object === 'EmailCampaign' ? 'Emails (commas)' : 'Mobile numbers (commas)', defaultValue: test, required: true }]} />}
-        {edit && open && !version && <ConfirmActionButton primary action={launchCampaign.bind(null, object, id)} label={status === 'Scheduled' ? 'Send now' : 'Send'} busy="Queuing…" confirm="Send this campaign to everyone in its audience now? This can't be undone." />}
-        {edit && status === 'Draft' && !version && <MiniForm action={scheduleFrom.bind(null, object, id) as never} label="Schedule" submit="Schedule" busy="Scheduling…" fields={[{ name: 'at', label: 'Send at (India time, YYYY-MM-DDTHH:MM)', placeholder: '2026-12-20T10:00', required: true }]} />}
+        {send && open && !version && <ConfirmActionButton primary action={launchCampaign.bind(null, object, id)} label={status === 'Scheduled' ? 'Send now' : 'Send'} busy="Queuing…" confirm="Send this campaign to everyone in its audience now? This can't be undone." />}
+        {send && status === 'Draft' && !version && <MiniForm action={scheduleFrom.bind(null, object, id) as never} label="Schedule" submit="Schedule" busy="Scheduling…" fields={[{ name: 'at', label: 'Send at (India time, YYYY-MM-DDTHH:MM)', placeholder: '2026-12-20T10:00', required: true }]} />}
         {edit && status === 'Scheduled' && !version && <ActionButton action={cancelCampaign.bind(null, object, id)} label="Unschedule" busy="Unscheduling…" />}
         {edit && status === 'Sending' && !version && <ConfirmActionButton action={cancelCampaign.bind(null, object, id)} label="Stop sending" busy="Stopping…" confirm="Stop sending this campaign? People who haven't got it yet won't get it." />}
         {edit && open && object !== 'WhatsappCampaign' && <ActionButton action={addCampaignVersion.bind(null, object, version ? str(v.abVariantOf) : id)} label="Add A/B version" busy="Copying…" title="A copy to change (subject, design or message); each version goes to a share of the people first" />}
-        {edit && status === 'Sending' && v.abTest === true && !version && <ConfirmActionButton action={pickWinner.bind(null, object, id, undefined)} label="Pick winner now" busy="Picking…" confirm="Pick the winning version now and send it to everyone left in the audience?" />}
+        {send && status === 'Sending' && v.abTest === true && !version && <ConfirmActionButton action={pickWinner.bind(null, object, id, undefined)} label="Pick winner now" busy="Picking…" confirm="Pick the winning version now and send it to everyone left in the audience?" />}
         {edit && <ActionButton action={copyCampaign.bind(null, object, id)} label="Copy" busy="Copying…" />}
         {edit && object === 'EmailCampaign' && <ActionButton action={setCampaignFlag.bind(null, object, id, 'isTemplate', v.isTemplate !== true)} label={v.isTemplate === true ? 'Not a template' : 'Save as template'} busy="Saving…" />}
         {edit && object === 'EmailCampaign' && !open && <ActionButton action={setCampaignFlag.bind(null, object, id, 'archived', v.archived !== true)} label={v.archived === true ? 'Unarchive' : 'Archive'} busy="Saving…" />}

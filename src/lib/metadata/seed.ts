@@ -41,12 +41,10 @@ export const SYSTEM_PERMISSIONS: { key: string; label: string; description: stri
   { key: 'manageProfiles', label: 'Manage Profiles & Permission Sets', description: 'Change what each profile and permission set allows.' },
   { key: 'viewAllData', label: 'View All Data', description: 'Read every record, ignoring sharing.' },
   { key: 'modifyAllData', label: 'Modify All Data', description: 'Edit and delete every record, ignoring sharing.' },
-  { key: 'manageReports', label: 'Manage Public Reports', description: 'Create and edit shared reports.' },
-  { key: 'exportReports', label: 'Export Reports', description: 'Download report data as Excel/CSV.' },
+  { key: 'exportReports', label: 'Export Data', description: 'Download records, registers and results as Excel/CSV.' },
   { key: 'importData', label: 'Import Data', description: 'Bulk import records from Excel/CSV.' },
   { key: 'manageEmailTemplates', label: 'Manage Email Templates', description: 'Create and edit shared email templates.' },
-  { key: 'sendBulkEmail', label: 'Send Bulk Email', description: 'Send email blasts to segments.' },
-  { key: 'approveDiscounts', label: 'Approve Discounts', description: 'Approve quotations above the discount limit.' },
+  { key: 'sendBulkEmail', label: 'Send Bulk Email', description: 'Send or schedule email, SMS and WhatsApp campaigns, and start journeys.' },
   { key: 'manageAccounting', label: 'Manage Accounting', description: "Change Finance settings and lock dates, post in locked periods and approve sales over a customer's credit limit." },
   { key: 'viewEncryptedData', label: 'View Encrypted Data', description: 'See Encrypted Text fields in full instead of masked.' },
   { key: 'viewAuditTrail', label: 'View Audit Trail', description: 'See the audit trail: who changed Settings, users, security and data, and who signed in.' },
@@ -123,7 +121,7 @@ function standardProfiles(): StdProfile[] {
       description: 'Finance: invoices, payments, vendor bills, journals, expense approvals, budgets and ESG.',
       objectPermissions: access(['Invoice', 'InvoiceLine', 'Payment', 'Customer', 'Vendor'], FINANCE_OBJECT_NAMES),
       fieldPermissions: HIDE_EMPLOYEE_PRIVATE,
-      systemPermissions: { exportReports: true, importData: true, manageReports: true, manageAccounting: true },
+      systemPermissions: { exportReports: true, importData: true, manageAccounting: true },
       appAccess: ALL_APPS,
     },
     {
@@ -177,13 +175,15 @@ function laterPermission(profileName: string, objectApi: string): ObjectPermissi
   return HR_PRIVATE_OBJECTS.includes(objectApi) ? null : READ;
 }
 
+const TOTAL_FIELDS = ['placeOfSupply', 'subtotal', 'totalTax', 'cgst', 'sgst', 'igst', 'shippingCharges', 'freightTaxed', 'freightTax', 'roundOff', 'grandTotal', 'lineCount', 'amountReceived', 'tdsDeducted', 'creditNotes', 'balanceDue', 'paymentStatus'];
+
 /** Default page layout: the key fields in a details section of two columns, a notes section, the system section. */
 export function defaultLayout(std: Pick<StdObject, 'apiName' | 'fields' | 'highlights'>, children: { object: string; field: string }[]): LayoutDefinition {
   const obj = { ...std, fields: keyFields(std.apiName, std.fields) };
   const longText = (f: StdField) => f.type === 'longtext' || f.type === 'richtext' || f.type === 'textarea';
   // "Shipping same as Billing" sits at the top of the shipping address.
   const isAddress = (f: StdField) => /^(billing|shipping|mailing|address)(Street|Locality|City|State|Pincode|Country|SameAsBilling)$/.test(f.apiName);
-  const isTotal = (f: StdField) => ['placeOfSupply', 'subtotal', 'totalTax', 'cgst', 'sgst', 'igst', 'shippingCharges', 'roundOff', 'grandTotal', 'lineCount', 'amountReceived', 'tdsDeducted', 'creditNotes', 'balanceDue', 'paymentStatus'].includes(f.apiName);
+  const isTotal = (f: StdField) => TOTAL_FIELDS.includes(f.apiName);
 
   const main = ['name', ...obj.fields.filter((f) => !longText(f) && !isAddress(f) && !isTotal(f)).map((f) => f.apiName), 'ownerId'];
   const half = Math.ceil(main.length / 2);
@@ -484,16 +484,20 @@ export async function installStandardApps(db: DB, orgId: string, from = 0): Prom
         sortOrder: Number(max) + i + 1,
       })),
     );
-    // On the layout, when they are key fields: at the end of the first section.
+    // On the layout, when they are key fields: at the end of the first section, or of the totals.
     const key = new Set(keyFields(api, add).map((f) => f.apiName));
     for (const l of await db.select().from(pageLayouts).where(and(eq(pageLayouts.objectId, id), eq(pageLayouts.isDefault, true)))) {
-      const [first, ...rest] = l.layout.sections;
-      if (!first?.fields.length) continue;
+      if (!l.layout.sections[0]?.fields.length) continue;
       const placed = new Set(l.layout.sections.flatMap((sec) => sec.fields.flat()));
       const names = add.map((f) => f.apiName).filter((n) => key.has(n) && !placed.has(n));
       if (!names.length) continue;
-      const cols = first.fields.map((c, i) => (i === first.fields.length - 1 ? [...c, ...names] : c));
-      await db.update(pageLayouts).set({ layout: { ...l.layout, sections: [{ ...first, fields: cols }, ...rest] } }).where(eq(pageLayouts.id, l.id));
+      const totals = l.layout.sections.findIndex((sec) => sec.id === 'totals' && sec.fields.length);
+      const home = (n: string) => (totals > 0 && TOTAL_FIELDS.includes(n) ? totals : 0);
+      const sections = l.layout.sections.map((sec, at) => {
+        const here = names.filter((n) => home(n) === at);
+        return here.length ? { ...sec, fields: sec.fields.map((c, i) => (i === sec.fields.length - 1 ? [...c, ...here] : c)) } : sec;
+      });
+      await db.update(pageLayouts).set({ layout: { ...l.layout, sections } }).where(eq(pageLayouts.id, l.id));
     }
   }
 

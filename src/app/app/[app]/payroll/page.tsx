@@ -61,7 +61,7 @@ async function Payroll({ params, searchParams }: PageProps<'/app/[app]/payroll'>
     const inputs = (await rawRecords(orgId, 'PayslipInput', undefined, 10000)).filter((i) => i.data.status === 'Pending');
     const leave = await pendingLeaveIn(orgId, `${month}-01`, monthEnd(today));
     const claims = (await rawRecords(orgId, 'ExpenseClaim', undefined, 10000)).filter((c) => c.data.status === 'Approved' && c.data.reimburseVia === 'Next Payslip' && !isId(c.data.payslip));
-    const thisRun = runs.find((r) => str(r.data.periodStart).slice(0, 7) === month);
+    const thisRun = runs.find((r) => str(r.data.periodStart).slice(0, 7) === month && r.data.runType !== 'Off-cycle');
     const drafts = runs.filter((r) => r.data.status === 'Draft');
     const outdated = drafts.length ? (await rawRecords(orgId, 'Payslip', undefined, 20000)).filter((p) => p.data.outdated === true && p.data.status === 'Draft') : [];
     const payDay = num(cu.org.settings?.hr?.payDay);

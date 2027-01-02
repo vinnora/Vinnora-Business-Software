@@ -9,8 +9,9 @@ import { revalidatePath } from 'next/cache';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { act } from '@/lib/data/once';
+import { recordFor } from '@/lib/data/record-guard';
 import { getRecord, RecordError, saveRecord } from '@/lib/data/records';
-import { isId, isoDay, num, rawRecord, str } from '@/lib/finance/system';
+import { isId, isoDay, num, str } from '@/lib/finance/system';
 import type { ActionResult } from '@/lib/sales/actions';
 import { enterCounts, makePickBatches, returnCreditNote, splitPackage, startCount, validateBatch } from './operations';
 import { receivePurchaseOrder } from './receipts';
@@ -195,7 +196,7 @@ export async function quickMove(
   if (!QUICK_TYPES.includes(input.moveType)) return { ok: false, error: 'Choose what happened' };
   if (!(num(input.quantity) > 0)) return { ok: false, error: 'Enter a quantity above zero' };
   return act<ActionResult>(cu, requestKey, 'quick move', input, async () => {
-    const product = await rawRecord(cu.org.id, 'Product', input.product);
+    const product = await recordFor(cu, 'Product', input.product);
     await saveRecord(
       cu,
       'StockMove',

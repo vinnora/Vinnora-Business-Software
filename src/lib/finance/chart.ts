@@ -8,6 +8,7 @@ import { saveRecord } from '@/lib/data/records';
 import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
 import { adminContext, rawRecords, type CU } from './system';
+import { istDay } from '@/lib/india';
 
 /** Ledger codes the automatic postings use. */
 export const ACCOUNT = {
@@ -106,6 +107,8 @@ const POSITIONS = [
   { name: 'Inter-state (IGST)', applies: 'Other State', taxMapping: 'GST n% → IGST n%' },
   { name: 'Export under LUT', applies: 'Export', taxMapping: 'GST n% → Export (LUT, zero rated)\nIGST n% → Export (LUT, zero rated)', accountMapping: 'Sales → Sales (Export)' },
   { name: 'SEZ supply', applies: 'SEZ', taxMapping: 'GST n% → IGST n%' },
+  // Chosen on the customer or the invoice by a business that has filed a LUT.
+  { name: 'SEZ under LUT', applies: 'SEZ', taxMapping: 'GST n% → SEZ (LUT, zero rated)\nIGST n% → SEZ (LUT, zero rated)', autoApply: false },
 ];
 
 const JOURNALS = [
@@ -198,9 +201,9 @@ async function loadSetup(cu: CU, chartOnly: boolean): Promise<number> {
     seq++;
   }
   const positions = await byField(orgId, 'FiscalPosition', 'name');
-  for (const p of POSITIONS) if (!positions.has(p.name)) await make('FiscalPosition', { ...p, autoApply: true, isActive: true });
+  for (const p of POSITIONS) if (!positions.has(p.name)) await make('FiscalPosition', { autoApply: true, ...p, isActive: true });
   const currencies = await byField(orgId, 'Currency', 'code');
-  for (const c of CURRENCIES) if (!currencies.has(c.code)) await make('Currency', { ...c, rateDate: new Date().toISOString().slice(0, 10), isActive: true });
+  for (const c of CURRENCIES) if (!currencies.has(c.code)) await make('Currency', { ...c, rateDate: istDay(), isActive: true });
   const levels = await byField(orgId, 'DunningLevel', 'name');
   for (const d of DUNNING) if (!levels.has(d.name)) await make('DunningLevel', { ...d, notifyOwner: true, isActive: true });
   const terms = await byField(orgId, 'PaymentTerm', 'name');

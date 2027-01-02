@@ -18,7 +18,7 @@ export const RESET_TRIES = 5;
 const MAX_WAIT_MINUTES = 60;
 
 /** Emails and addresses are kept as fingerprints only. */
-export const limitKey = (kind: 'account' | 'device' | 'ip' | 'code' | 'password' | 'reset', who: string) => `${kind}:${createHash('sha256').update(who).digest('base64url').slice(0, 32)}`;
+export const limitKey = (kind: 'account' | 'device' | 'ip' | 'code' | 'password' | 'reset' | 'reset-code' | 'confirm', who: string) => `${kind}:${createHash('sha256').update(who).digest('base64url').slice(0, 32)}`;
 
 /** Counts a try. Returns the seconds to wait when it isn't allowed now, else 0. */
 export async function take(key: string, tries: number): Promise<number> {

@@ -3,7 +3,7 @@
  *
  * RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (Dashboard → Account & Settings → API keys; test keys start
  * rzp_test_). RAZORPAY_WEBHOOK_SECRET is the secret given to the webhook at /api/billing/razorpay
- * (events: payment.captured, order.paid, refund.processed), which activates a plan even if the browser closed after paying.
+ * (events: payment.captured, order.paid, refund.processed, payment.failed), which activates a plan even if the browser closed after paying.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -38,6 +38,8 @@ export interface RazorpayPayment {
   amount: number;
   currency: string;
   status: 'created' | 'authorized' | 'captured' | 'refunded' | 'failed';
+  /** Paise given back so far. */
+  amount_refunded?: number;
 }
 export interface RazorpayRefund {
   id: string;
@@ -67,6 +69,9 @@ export const listPayments = (from: Date) => listSince<RazorpayPayment>('payments
 export const listRefunds = (from: Date) => listSince<RazorpayRefund>('refunds', from);
 
 export const capturePayment = (id: string, amount: number) => call<RazorpayPayment>(`/payments/${encodeURIComponent(id)}/capture`, { amount, currency: 'INR' });
+
+/** Gives back `amount` paise of a captured payment, to the account it came from. */
+export const createRefund = (paymentId: string, amount: number, notes: Record<string, string>) => call<RazorpayRefund>(`/payments/${encodeURIComponent(paymentId)}/refund`, { amount, speed: 'normal', notes });
 
 function sameHex(expected: string, given: string) {
   const a = Buffer.from(expected, 'utf8');

@@ -359,7 +359,7 @@ export async function financeHome(cu: CU, base: string): Promise<AppHomeData> {
   if (invoices) {
     const rcm = (r: RecordView) => r.values.reverseCharge === true && r.values.taxInTotal !== true;
     // Sales under reverse charge collect no tax; purchases under it are paid here and usually claimed back.
-    const gstOut = invMonth.reduce((a, i) => a + (rcm(i) ? 0 : num(i.values.totalTax)), 0);
+    const gstOut = invMonth.reduce((a, i) => a + (rcm(i) ? 0 : num(i.values.totalTax) + num(i.values.freightTax)), 0);
     const gstRcm = billsMonth.filter(rcm).reduce((a, b) => a + num(b.values.gstAmount), 0);
     const gstIn = billsMonth.filter((b) => b.values.itcEligible !== false).reduce((a, b) => a + num(b.values.gstAmount), 0) + expMonth.reduce((a, e) => a + (e.values.vendorGstin ? num(e.values.gstAmount) : 0), 0);
     const net = gstOut + gstRcm - gstIn;

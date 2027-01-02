@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { withApi } from '@/lib/crm/api';
-import { objectAccess } from '@/lib/data/access';
+import { fieldAccess, objectAccess } from '@/lib/data/access';
 import { describeObject } from '@/lib/metadata/describe';
 import { listObjects } from '@/lib/metadata/queries';
 
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
         label: d.label,
         pluralLabel: d.pluralLabel,
         access: { read: a.read, create: a.create, edit: a.edit, delete: a.delete },
-        fields: d.fields.map((f) => ({ apiName: f.apiName, label: f.label, type: f.type, required: f.required, ...(f.settings.referenceTo ? { referenceTo: f.settings.referenceTo } : {}), ...(f.settings.values?.length ? { values: f.settings.values.filter((v) => v.isActive !== false).map((v) => v.value) } : {}) })),
+        fields: d.fields.filter((f) => f.isSystem || fieldAccess(cu, d.apiName, f.apiName).read).map((f) => ({ apiName: f.apiName, label: f.label, type: f.type, required: f.required, ...(f.settings.referenceTo ? { referenceTo: f.settings.referenceTo } : {}), ...(f.settings.values?.length ? { values: f.settings.values.filter((v) => v.isActive !== false).map((v) => v.value) } : {}) })),
       });
     }
     return NextResponse.json({ objects: out });

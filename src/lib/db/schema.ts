@@ -135,6 +135,10 @@ export const users = pgTable(
     name: text('name').notNull(),
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
+    /** Signed up and hasn't opened the link in the confirmation email yet: no sign-in until then. */
+    emailUnconfirmed: boolean('email_unconfirmed').notNull().default(false),
+    /** The Google account they sign in with (Google's own id: an email can change hands). */
+    googleSub: text('google_sub'),
     phone: text('phone'),
     title: text('title'),
     profileId: uuid('profile_id').references(() => profiles.id),
@@ -147,7 +151,7 @@ export const users = pgTable(
     preferences: jsonb('preferences').$type<UserPreferences>().notNull().default({}),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('users_email').on(t.email), index('users_org').on(t.orgId)],
+  (t) => [uniqueIndex('users_email').on(t.email), uniqueIndex('users_google_sub').on(t.googleSub), index('users_org').on(t.orgId)],
 );
 
 /* ------------------------------------------------------------------ */
@@ -266,6 +270,39 @@ export const objects = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('objects_org_api').on(t.orgId, t.apiName)],
+);
+
+/** The next number of each financial-year series of an auto-numbered object, e.g. "INV-2627-{00000}". */
+export const numberSeries = pgTable(
+  'number_series',
+  {
+    objectId: uuid('object_id')
+      .notNull()
+      .references(() => objects.id, { onDelete: 'cascade' }),
+    series: text('series').notNull(),
+    next: integer('next').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.objectId, t.series] })],
+);
+
+/** Each file brought in from Settings → Import / Export, with the records it created, so that it can be taken back. */
+export const dataImports = pgTable(
+  'data_imports',
+  {
+    id: id(),
+    orgId: orgId(),
+    object: text('object').notNull(),
+    /** No foreign key: the import stays when its user is removed. */
+    createdById: uuid('created_by_id'),
+    createdByName: text('created_by_name').notNull(),
+    fileName: text('file_name').notNull().default(''),
+    created: integer('created').notNull(),
+    /** Records still there; emptied as they are taken back. */
+    recordIds: jsonb('record_ids').$type<string[]>().notNull().default([]),
+    createdAt: createdAt(),
+    undoneAt: timestamp('undone_at', { withTimezone: true }),
+  },
+  (t) => [index('data_imports_org').on(t.orgId, t.createdAt)],
 );
 
 export const fields = pgTable(
@@ -774,6 +811,8 @@ export interface HrSettings {
   employeeEditing?: boolean;
   /** State whose professional-tax slab payslips use; none when blank. */
   ptState?: string;
+  /** States marked as having no professional tax. */
+  ptNone?: string[];
   /** Day of the month salaries are paid, for the payroll to-do list. */
   payDay?: number;
   /** The attendance kiosk is open (its link works). */
@@ -957,7 +996,7 @@ export interface PlatformEvent {
   at: string;
   /** The staff member's name and email. */
   by: string;
-  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer' | 'two-step';
+  action: 'suspended' | 'reactivated' | 'plan' | 'notes' | 'founding-offer' | 'two-step' | 'refund';
   detail: string;
 }
 
@@ -985,6 +1024,10 @@ export interface Subscription {
   offer?: { kind: 'founding' | 'existing'; until?: string };
   /** End of the paid period (ISO). Missing on workspaces from before online payment: no expiry. */
   paidUntil?: string;
+  /** Cancelled: it stays open until the end of what is paid (or of the trial), then locks without grace days. Paying again clears it. */
+  cancelled?: { at: string; by: string; reason?: string };
+  /** The last email sent about the end of the term or trial: which end, and how many days before it (0: after it). */
+  reminded?: { end: string; stage: number };
   /** A checkout that was started and not paid yet. Paying it replaces plan, apps and term. */
   order?: SubscriptionOrder;
   /** Payments received, newest last (the last 24). */

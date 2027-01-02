@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { rawRecord, rawRecords, str } from '@/lib/finance/system';
 import { STEP_TRIGGERS } from '@/lib/metadata/marketing-objects';
@@ -136,7 +136,7 @@ async function Journey({ params, searchParams }: PageProps<'/app/[app]/journeys/
         </div>
         {edit && (
           <div className="flex flex-wrap gap-2">
-            {status !== 'Active' && status !== 'Ended' && <ActionButton primary action={journeyStatus.bind(null, j.id, 'Active')} label={status === 'Paused' ? 'Resume' : 'Start'} busy="Starting…" />}
+            {hasSystemPermission(cu, 'sendBulkEmail') && status !== 'Active' && status !== 'Ended' && <ActionButton primary action={journeyStatus.bind(null, j.id, 'Active')} label={status === 'Paused' ? 'Resume' : 'Start'} busy="Starting…" />}
             {status === 'Active' && <ActionButton action={journeyStatus.bind(null, j.id, 'Paused')} label="Pause" busy="Pausing…" />}
             {status !== 'Ended' && status !== 'Draft' && <ConfirmActionButton action={journeyStatus.bind(null, j.id, 'Ended')} label="End" busy="Ending…" confirm="End this journey? People in it stop getting its steps, and it can't be restarted." />}
           </div>

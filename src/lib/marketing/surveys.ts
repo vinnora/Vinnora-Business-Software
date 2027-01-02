@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { records } from '@/lib/db/schema';
 import { adminContext, isId, num, patchData, rawRecord, rawRecords, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { istMinute } from '@/lib/india';
 import { eqData } from '@/lib/inventory/stock';
 import { EMAIL_RE, insertRows, type Result, type Values } from './common';
 
@@ -460,7 +461,7 @@ export async function replyToRespondent(cu: CU, responseId: string, text: string
     text,
   });
   if (sent.status !== 'done') return { ok: false, error: sent.message };
-  const note = `${new Date().toISOString().slice(0, 16).replace('T', ' ')} ${cu.user.name ?? ''} replied: ${text}`;
+  const note = `${istMinute()} ${cu.user.name ?? ''} replied: ${text}`;
   await patchData(cu.org.id, r.id, { reviewNotes: [str(r.data.reviewNotes), note].filter(Boolean).join('\n\n').slice(-4000), needsFollowUp: false });
   return { ok: true, message: `Reply sent to ${to}` };
 }

@@ -5,8 +5,8 @@ import { Suspense } from 'react';
 import { openPortalToken, sharePath } from '@/lib/crm/share-link';
 import { listAllRecords, RecordError, type RecordView } from '@/lib/data/records';
 import { financeOf } from '@/lib/finance/settings';
-import { adminContext, num, str } from '@/lib/finance/system';
-import { formatDateIN, formatINR } from '@/lib/india';
+import { adminContext, num, rawRecords, str } from '@/lib/finance/system';
+import { formatDateIN, formatINR, formatMoney } from '@/lib/india';
 import { RETURNABLE_STATUSES } from '@/lib/inventory/portal-returns';
 import { portalNewTicket, portalTicketReply } from '@/lib/service/public-actions';
 import { PortalWork } from '@/components/service/portal-work';
@@ -43,7 +43,9 @@ async function Portal({ params }: PageProps<'/portal/[token]'>) {
   const notDraft = [{ field: 'status', operator: 'notEquals' as const, value: 'Draft' }];
   const [invoices, orders, quotes, credits, signs, returns] = await Promise.all([of('Invoice', notDraft), of('SalesOrder', notDraft), of('Quotation', notDraft), of('CreditNote', notDraft), of('SignRequest', notDraft), of('ReturnOrder', [{ field: 'status', operator: 'notEquals' as const, value: 'Cancelled' }])]);
   const open = invoices.filter(OPEN_INVOICE);
-  const outstanding = open.reduce((s, r) => s + Math.max(0, num(r.values.balanceDue)), 0);
+  const outstanding = open.reduce((s, r) => s + Math.max(0, num(r.values.balanceDue)) * (num(r.values.exchangeRate) || 1), 0);
+  const codes = new Map((await rawRecords(org.id, 'Currency')).map((c) => [c.id, str(c.data.code)]));
+  const money = (r: RecordView, n: unknown) => formatMoney(n, codes.get(str(r.values.currency)) || 'INR');
 
   return (
     <main className="min-h-screen bg-gray-50 px-4 py-8">
@@ -65,8 +67,8 @@ async function Portal({ params }: PageProps<'/portal/[token]'>) {
                 href={sharePath('Invoice', r.id)}
                 name={str(r.values.name)}
                 date={r.values.invoiceDate}
-                amount={r.values.grandTotal}
-                status={due > 0 ? `${formatINR(due)} due${r.values.dueDate ? ` by ${formatDateIN(r.values.dueDate)}` : ''}` : 'Paid'}
+                amount={money(r, r.values.grandTotal)}
+                status={due > 0 ? `${money(r, due)} due${r.values.dueDate ? ` by ${formatDateIN(r.values.dueDate)}` : ''}` : 'Paid'}
                 action={due > 0 ? { href: `${sharePath('Invoice', r.id)}/pay`, label: 'Pay now' } : undefined}
               />
             );
@@ -79,7 +81,7 @@ async function Portal({ params }: PageProps<'/portal/[token]'>) {
               href={sharePath('SalesOrder', r.id)}
               name={str(r.values.name)}
               date={r.values.orderDate}
-              amount={r.values.grandTotal}
+              amount={money(r, r.values.grandTotal)}
               status={str(r.values.status)}
               action={/^https:\/\//.test(str(r.values.trackingLink)) ? { href: str(r.values.trackingLink), label: 'Track' } : undefined}
               extra={RETURNABLE_STATUSES.includes(str(r.values.status)) ? { href: `/portal/${token}/return/${r.id}`, label: 'Return items' } : undefined}
@@ -93,7 +95,7 @@ async function Portal({ params }: PageProps<'/portal/[token]'>) {
               href={sharePath('Quotation', r.id)}
               name={str(r.values.name)}
               date={r.values.quoteDate}
-              amount={r.values.grandTotal}
+              amount={money(r, r.values.grandTotal)}
               status={str(r.values.status)}
               action={r.values.status === 'Sent' ? { href: sharePath('Quotation', r.id), label: 'Review & accept' } : undefined}
             />
@@ -110,7 +112,7 @@ async function Portal({ params }: PageProps<'/portal/[token]'>) {
         {credits.length > 0 && (
           <Section title="Credit notes" empty="">
             {credits.map((r) => (
-              <Row key={r.id} name={str(r.values.name)} date={r.values.noteDate} amount={r.values.total} status={`${str(r.values.reason)} · ${str(r.values.status)}`} />
+              <Row key={r.id} name={str(r.values.name)} date={r.values.noteDate} amount={money(r, r.values.total)} status={`${str(r.values.reason)} · ${str(r.values.status)}`} />
             ))}
           </Section>
         )}
@@ -142,7 +144,7 @@ function Section({ title, empty, children }: { title: string; empty: string; chi
   );
 }
 
-function Row({ href, name, date, amount, status, action, extra }: { href?: string; name: string; date?: unknown; amount?: unknown; status: string; action?: { href: string; label: string }; extra?: { href: string; label: string } }) {
+function Row({ href, name, date, amount, status, action, extra }: { href?: string; name: string; date?: unknown; amount?: string; status: string; action?: { href: string; label: string }; extra?: { href: string; label: string } }) {
   return (
     <li className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
       <div className="min-w-0 flex-1">
@@ -155,7 +157,7 @@ function Row({ href, name, date, amount, status, action, extra }: { href?: strin
         )}
         <p className="text-xs text-muted">{[date ? formatDateIN(date) : '', status].filter(Boolean).join(' · ')}</p>
       </div>
-      {amount !== undefined && <span className="tabular-nums">{formatINR(amount)}</span>}
+      {amount && <span className="tabular-nums">{amount}</span>}
       {extra && (
         <a href={extra.href} className="btn-secondary !py-1">
           {extra.label}

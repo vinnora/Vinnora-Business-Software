@@ -8,6 +8,7 @@ import { objectAccess } from '@/lib/data/access';
 import { listRecords, type RecordView } from '@/lib/data/records';
 import { getDb } from '@/lib/db';
 import { automationRuns, automations } from '@/lib/db/schema';
+import { istDay } from '@/lib/india';
 
 type CU = NonNullable<CurrentUser>;
 
@@ -59,7 +60,7 @@ export async function getTimeline(cu: CU, appHref: string, objectApi: string, re
       .limit(LIMIT),
   ]);
   const now = Date.now();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istDay();
   const items: TimelineItem[] = [];
 
   for (const r of followUps) {

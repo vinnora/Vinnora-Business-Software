@@ -11,7 +11,7 @@ import { records } from '@/lib/db/schema';
 import { invoiceValues } from '@/lib/finance/hooks';
 import { hostedPayLinks } from '@/lib/finance/pay-links';
 import { financeOf, UPI_APP_NAMES, upiLink } from '@/lib/finance/settings';
-import { rawRecords, str } from '@/lib/finance/system';
+import { isForeign, rawRecords, str } from '@/lib/finance/system';
 import { formatDateIN, formatINR } from '@/lib/india';
 
 export const metadata: Metadata = { title: 'Pay invoice', robots: { index: false, follow: false } };
@@ -34,6 +34,21 @@ async function Pay({ params }: PageProps<'/d/[token]/pay'>) {
   if (!inv) notFound();
   const org = doc.cu.org;
   const v = inv.values;
+  // Everything on this page takes rupees.
+  if (isForeign(v)) {
+    return (
+      <main className="min-h-screen bg-gray-50 px-4 py-8">
+        <div className="card mx-auto w-full max-w-md space-y-2 p-5 text-center">
+          <p className="text-sm text-muted">{org.legalName || org.name}</p>
+          <h1 className="text-lg font-semibold">Invoice {str(v.name)}</h1>
+          <p className="text-sm">This invoice is not in rupees, so it can’t be paid online here. Please use the bank details {org.legalName || org.name} gave you.</p>
+          <Link href={sharePath('Invoice', doc.id)} className="text-sm text-el hover:underline">
+            View the invoice
+          </Link>
+        </div>
+      </main>
+    );
+  }
   const due = Math.max(0, Number(v.balanceDue) || 0);
   const pay = org.settings?.payment ?? {};
   const q = financeOf(org.settings).paymentQr;

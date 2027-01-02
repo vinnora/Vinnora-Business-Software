@@ -16,7 +16,7 @@ export const STATUS_INFO: Record<SubscriberStatus, { label: string; hint: string
   trial: { label: 'On free trial', hint: 'Chose a paid plan at sign-up; apps open until the trial ends', badge: 'bg-violet-50 text-violet-700 ring-violet-200' },
   due: { label: 'Renewal due', hint: 'Term ended; still open for the grace days', badge: 'bg-amber-50 text-amber-800 ring-amber-200' },
   awaiting: { label: 'Awaiting payment', hint: 'Chose a paid plan before free trials existed, or the trial ended, and has not paid', badge: 'bg-amber-50 text-amber-800 ring-amber-200' },
-  expired: { label: 'Expired', hint: 'Term and grace days are over; apps are locked', badge: 'bg-red-50 text-red-700 ring-red-200' },
+  expired: { label: 'Expired', hint: 'Term and grace days are over, or it was cancelled; apps are locked', badge: 'bg-red-50 text-red-700 ring-red-200' },
   free: { label: 'Free', hint: 'On the free plan', badge: 'bg-sky-50 text-sky-700 ring-sky-200' },
   legacy: { label: 'No end date', hint: 'From before online payment: never locks', badge: 'bg-gray-100 text-gray-700 ring-gray-200' },
   suspended: { label: 'Suspended', hint: 'Stopped by Vinnora: nobody can sign in', badge: 'bg-red-600 text-white ring-red-600' },
@@ -25,7 +25,7 @@ export const STATUS_INFO: Record<SubscriberStatus, { label: string; hint: string
 export function subscriberStatus(sub: Subscription | null | undefined, platform: PlatformState | null | undefined, now = Date.now()): SubscriberStatus {
   if (platform?.suspended) return 'suspended';
   const s = billingState(sub, now);
-  if (s.kind === 'unpaid') return s.reason === 'expired' ? 'expired' : 'awaiting';
+  if (s.kind === 'unpaid') return s.reason === 'expired' || s.reason === 'cancelled' ? 'expired' : 'awaiting';
   return s.kind;
 }
 

@@ -95,7 +95,7 @@ export async function saveRecordAction(_prev: SaveState, form: FormData): Promis
 
 /** Success messages for the ids in ?notice=, limited to the user's workspace. */
 export async function getSaveNotices(ids: string[]): Promise<{ id: string; text: string; display: 'banner' | 'toast' }[]> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   const valid = ids.filter((i) => UUID_RE.test(i)).slice(0, 10);
   if (!valid.length) return [];
   const db = await getDb();

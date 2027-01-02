@@ -2,7 +2,8 @@ import { Suspense } from 'react';
 import { Pangolin } from '@/components/mascot/pangolin-mood';
 import { ArrowUpRight, Check, Sparkles } from 'lucide-react';
 import { IndustryForm } from '@/components/profile/plan-settings';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { CancelPlan, KeepPlan } from '@/components/billing/cancel-plan';
+import { hasSystemPermission, managesPlan, requireUser } from '@/lib/auth/current';
 import { elementOf, ELEMENTS } from '@/lib/elements';
 import { industryOf } from '@/lib/industries';
 import { planUsage } from '@/lib/plan-limits';
@@ -11,7 +12,7 @@ import { APP_CATALOG, APP_KEYS, isAppKey } from '@/lib/app-catalog';
 import Link from 'next/link';
 import { invoicesOf } from '@/lib/billing/invoices';
 import { formatINR } from '@/lib/india';
-import { billingState, checkoutHref, formatDay, offerOf, selectionOf } from '@/lib/billing';
+import { billingState, checkoutHref, formatDay, offerOf, READ_DAYS, selectionOf } from '@/lib/billing';
 import { APP_KEYS as ALL_APPS } from '@/lib/app-catalog';
 import { appsLabel, normaliseApps, OFFERS, PRICES, priceLabel, quote, rupees, subscribedApps, UPGRADE_URL, YEARLY_BILLED_MONTHS } from '@/lib/pricing';
 import type { Metadata } from 'next';
@@ -69,8 +70,8 @@ function Meter({ label, used, limit, hint }: { label: string; used: number; limi
 }
 
 async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>['searchParams'] }) {
-  const cu = await requireUser();
-  const isAdmin = hasSystemPermission(cu, 'customizeApplication');
+  const cu = await requireUser({ whileLocked: true });
+  const isAdmin = managesPlan(cu);
   const sub = cu.org.subscription;
   const industry = industryOf(cu.org.industry);
   const usage = await planUsage(cu);
@@ -96,6 +97,7 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
   const wanted = sp.add;
   const add = isAppKey(wanted) && !apps.includes(wanted) ? wanted : null;
   const invoices = isAdmin ? await invoicesOf(cu.org.id) : [];
+  const ends = billing.kind === 'trial' ? billing.trialEnds : billing.kind === 'active' || billing.kind === 'due' ? billing.paidUntil : null;
   const paidNow = plan.key === 'starter' ? 0 : q.perMonth;
 
   return (
@@ -127,7 +129,7 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
           {industry ? ` · Set up for ${industry.label}` : ''}
         </p>
 
-        {billing.kind === 'trial' && (
+        {billing.kind === 'trial' && !sub?.cancelled && (
           <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
             Free trial until <strong>{formatDay(billing.trialEnds)}</strong>. {isAdmin ? 'Pay any time before then to keep your apps open.' : 'Your administrator can pay any time before then.'}
           </p>
@@ -310,7 +312,18 @@ async function Plan({ searchParams }: { searchParams: PageProps<'/profile/plan'>
         </section>
       ) : null}
 
-      <IndustryForm initial={cu.org.industry ?? ''} readOnly={!isAdmin} />
+      <IndustryForm initial={cu.org.industry ?? ''} readOnly={!hasSystemPermission(cu, 'customizeApplication')} />
+
+      {isAdmin && ends && !cu.org.parentOrgId && (
+        <section id="cancel" className="scroll-mt-20 rounded-xl border border-line bg-white p-5">
+          <h2 className="text-lg font-semibold">{sub?.cancelled ? 'Your plan is cancelled' : 'Cancel your plan'}</h2>
+          <p className="mt-1 text-sm text-muted">
+            {sub?.cancelled ? 'It ends' : 'It would end'} on {formatDay(ends)}, and your apps stay open until then. After that you can open and export your data for {READ_DAYS} days, but not change it.
+            {sub?.cancelled ? '' : ' Nothing more is charged, because plans never renew by themselves.'}
+          </p>
+          <div className="mt-3">{sub?.cancelled ? <KeepPlan /> : <CancelPlan until={formatDay(ends)} />}</div>
+        </section>
+      )}
     </div>
   );
 }

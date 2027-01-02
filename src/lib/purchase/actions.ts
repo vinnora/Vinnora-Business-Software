@@ -7,6 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
+import { notFor } from '@/lib/data/record-guard';
 import { RecordError } from '@/lib/data/records';
 import { isId, str } from '@/lib/finance/system';
 import type { ActionResult } from '@/lib/sales/actions';
@@ -30,6 +31,8 @@ async function run(appHref: string, fn: () => Promise<{ ok: true; message: strin
 export async function inviteTenderVendors(appHref: string, tenderId: string, input: { vendors?: Record<string, string> }): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(tenderId) || !objectAccess(cu, 'PurchaseOrder').create) return { ok: false, error: "You can't create purchase orders" };
+  const no = await notFor(cu, 'read', ['PurchaseTender', tenderId]);
+  if (no) return no;
   const ids = Object.entries(input?.vendors ?? {})
     .filter(([k, v]) => isId(k) && v === 'yes')
     .map(([k]) => k);
@@ -40,12 +43,16 @@ export async function inviteTenderVendors(appHref: string, tenderId: string, inp
 export async function chooseTenderBid(appHref: string, tenderId: string, poId: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(tenderId) || !isId(poId) || !objectAccess(cu, 'PurchaseOrder').edit) return { ok: false, error: "You can't change purchase orders" };
+  const no = (await notFor(cu, 'read', ['PurchaseTender', tenderId])) ?? (await notFor(cu, 'edit', ['PurchaseOrder', poId]));
+  if (no) return no;
   return run(appHref, () => chooseBid(cu, tenderId, poId), (id) => `${appHref}/PurchaseOrder/${id}`);
 }
 
 export async function billPurchaseOrder(appHref: string, poId: string, input: { vendorInvoiceNo?: string; billDate?: string }): Promise<ActionResult> {
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(poId) || !objectAccess(cu, 'VendorBill').create) return { ok: false, error: "You can't create vendor bills" };
+  const no = await notFor(cu, 'read', ['PurchaseOrder', poId]);
+  if (no) return no;
   return run(appHref, () => billFromPo(cu, poId, { vendorInvoiceNo: str(input?.vendorInvoiceNo), billDate: str(input?.billDate) }), (id) => `${appHref}/VendorBill/${id}`);
 }
 

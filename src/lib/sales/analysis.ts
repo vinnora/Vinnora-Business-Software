@@ -10,6 +10,7 @@ import { listAllRecords, type RecordView } from '@/lib/data/records';
 import { getDb } from '@/lib/db';
 import { users } from '@/lib/db/schema';
 import { num, str } from '@/lib/finance/system';
+import { istDay } from '@/lib/india';
 
 type CU = NonNullable<CurrentUser>;
 
@@ -150,7 +151,7 @@ export async function salesAnalysis(cu: CU, f: Filters) {
   const db = await getDb();
   const people = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.orgId, cu.org.id), eq(users.isActive, true)));
   const thisMonth = months[months.length - 1];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istDay();
   const team = people
     .filter((p) => !f.owner || p.id === f.owner)
     .map((p) => {

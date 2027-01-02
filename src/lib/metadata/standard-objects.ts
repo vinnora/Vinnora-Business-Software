@@ -40,7 +40,10 @@ import {
   CALL_OUTCOMES,
   UNITS,
   lineItemFields,
-  documentTotals,
+  LOCAL_INVOICE,
+  LOCAL_SALE,
+  saleTax,
+  saleTotals,
   type StdField,
   type StdObject,
 } from './field-helpers';
@@ -361,7 +364,7 @@ const sales: StdObject[] = [
       date('quoteDate', 'Quotation Date', { required: true }),
       date('validUntil', 'Valid Until'),
       link('priceList', 'Price List', 'PriceList'),
-      ...documentTotals('QuotationLine', 'quotation'),
+      ...saleTotals('QuotationLine', 'quotation', saleTax(LOCAL_SALE)),
       pick('paymentTerms', 'Payment Terms', PAYMENT_TERMS),
       pick('deliveryTerms', 'Delivery / Freight', DELIVERY_TERMS),
       area('termsAndConditions', 'Terms & Conditions', { helpText: 'Filled in from Settings → Quotation Terms on new quotations.' }),
@@ -409,7 +412,7 @@ const sales: StdObject[] = [
         locked: true,
       }),
       pick('channel', 'Channel', withDefault('Direct', 'Direct', 'Dealer', 'Online Store', 'Marketplace', 'Phone', 'WhatsApp')),
-      ...documentTotals('SalesOrderLine', 'salesOrder'),
+      ...saleTotals('SalesOrderLine', 'salesOrder', saleTax(LOCAL_SALE)),
       pick('paymentStatus', 'Payment Status', withDefault('Unpaid', 'Unpaid', 'Partially Paid', 'Paid', 'Refunded')),
       ...address('billing', 'Bill To'),
       check('shippingSameAsBilling', 'Ship To same as Bill To'),
@@ -440,7 +443,7 @@ const sales: StdObject[] = [
     icon: 'receipt',
     description: 'GST tax invoice raised against an order.',
     nameFieldLabel: 'Invoice No.',
-    autoNumber: 'INV-{00000}',
+    autoNumber: 'INV-{FY2}-{00000}',
     fields: [
       link('customer', 'Customer', 'Customer', { required: true, relationshipLabel: 'Invoices' }),
       link('salesOrder', 'Sales Order', 'SalesOrder', { relationshipLabel: 'Invoices' }),
@@ -453,7 +456,7 @@ const sales: StdObject[] = [
       check('reverseCharge', 'Reverse Charge'),
       text('eWayBillNo', 'E-way Bill No.'),
       text('irn', 'IRN (e-Invoice)'),
-      ...documentTotals('InvoiceLine', 'invoice').map((f) => (f.apiName === 'grandTotal' ? { ...f, settings: { ...f.settings, formula: INVOICE_GRAND_TOTAL } } : f)),
+      ...saleTotals('InvoiceLine', 'invoice', { ...saleTax(LOCAL_INVOICE), grandTotal: INVOICE_GRAND_TOTAL }),
       rollup('amountReceived', 'Amount Received', 'Payment', 'invoice', 'sum', 'amount', 'currency', GOOD_PAYMENT),
       rollup('tdsDeducted', 'TDS Deducted', 'Payment', 'invoice', 'sum', 'tdsDeducted', 'currency', GOOD_PAYMENT),
       formula('balanceDue', 'Balance Due', 'grandTotal - BLANKVALUE(amountReceived, 0) - BLANKVALUE(tdsDeducted, 0) - BLANKVALUE(creditNotes, 0)', 'currency', {
@@ -802,7 +805,7 @@ export const CRM_APP = 'crm';
  * Version of the standard metadata. Raise it when standard objects, fields, formulas or app tabs
  * change, so existing workspaces are brought up to date once (see upgrade.ts).
  */
-export const METADATA_VERSION = 21;
+export const METADATA_VERSION = 22;
 export const STANDARD_APPS: StdApp[] = [
   {
     apiName: CRM_APP,

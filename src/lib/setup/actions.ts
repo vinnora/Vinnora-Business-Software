@@ -25,6 +25,9 @@ import {
 import { audit, changes } from '@/lib/audit/log';
 import { alertTemplate } from '@/lib/automation/templates';
 import { compile, FormulaError, referencedFields } from '@/lib/formula/engine';
+import { canQueryField } from '@/lib/data/records';
+import { formatAutoNumber } from '@/lib/data/values';
+import { SEQUENCED } from '@/lib/finance/sequence';
 import { describeObject } from '@/lib/metadata/describe';
 import { FIELD_TYPE_MAP, INLINE_EDIT_TYPES, type FieldType } from '@/lib/metadata/field-types';
 import { requireUser } from '@/lib/auth/current';
@@ -74,6 +77,15 @@ export interface ObjectInput {
   trackHistory?: boolean;
   /** Apps whose navigation gets a tab for the new object. */
   addToApps?: string[];
+}
+
+/** GST invoices and notes: a number of up to 16 letters, digits, hyphens and slashes (rules 46 and 53). */
+function gstNumberProblem(apiName: string, format: string | null): string | null {
+  if (!SEQUENCED.includes(apiName) || !format) return null;
+  const sample = formatAutoNumber(format, 1);
+  if (!/^[A-Za-z0-9/-]+$/.test(sample)) return `GST invoice numbers can use only letters, digits, - and /. This format gives "${sample}".`;
+  if (sample.length > 16) return `GST invoice numbers can have up to 16 characters. This format gives ${sample.length}: "${sample}".`;
+  return null;
 }
 
 function validateObjectInput(i: ObjectInput) {
@@ -158,6 +170,8 @@ export async function updateObject(apiName: string, input: ObjectInput): Promise
     const cu = await requireDeveloper();
     const obj = await loadObject(cu.org.id, apiName);
     const v = validateObjectInput(input);
+    const wrong = v.autoNumberFormat === obj.autoNumberFormat ? null : gstNumberProblem(apiName, v.autoNumberFormat);
+    if (wrong) throw new SetupError(wrong);
     const db = await getDb();
     const next = {
       label: v.label,
@@ -875,10 +889,12 @@ export async function saveListView(objectApi: string, id: string | null, input: 
     const obj = await loadObject(cu.org.id, objectApi);
     const name = clean(input.name, 80);
     if (!name) throw new SetupError('Name the list view');
-    const columns = [...new Set(input.columns)].filter((c) => obj.byApi[c]).slice(0, 15);
+    // Only fields this person can see: a list view must not show or test what is hidden from them.
+    const usable = (f: string | undefined): f is string => Boolean(f && obj.byApi[f] && canQueryField(cu, obj, f));
+    const columns = [...new Set(input.columns)].filter(usable).slice(0, 15);
     if (!columns.length) throw new SetupError('Choose at least one column');
     const filters = (input.filters || [])
-      .filter((f) => obj.byApi[f.field] && OPERATORS.has(f.operator))
+      .filter((f) => usable(f.field) && OPERATORS.has(f.operator))
       .slice(0, 10)
       .map((f) => ({ field: f.field, operator: f.operator, value: clean(f.value, 255) }));
     const values = {
@@ -886,15 +902,15 @@ export async function saveListView(objectApi: string, id: string | null, input: 
       scope: input.scope === 'mine' ? 'mine' : 'all',
       columns,
       filters,
-      sortField: input.sortField && obj.byApi[input.sortField] ? input.sortField : null,
+      sortField: usable(input.sortField) ? input.sortField : null,
       sortDir: input.sortDir === 'asc' ? 'asc' : 'desc',
       ownerId: input.shared && canShare ? null : cu.user.id,
       formatRules: (input.formatRules || [])
-        .filter((r) => r?.when && obj.byApi[r.when.field] && OPERATORS.has(r.when.operator) && FORMAT_COLOR_NAMES.has(r.color) && (!r.target || r.target === '*' || obj.byApi[r.target]))
+        .filter((r) => r?.when && usable(r.when.field) && OPERATORS.has(r.when.operator) && FORMAT_COLOR_NAMES.has(r.color) && (!r.target || r.target === '*' || usable(r.target)))
         .slice(0, 10)
         .map((r) => ({ when: { field: r.when.field, operator: r.when.operator, value: clean(r.when.value, 255) }, target: r.target && r.target !== '*' ? r.target : undefined, color: r.color, bold: Boolean(r.bold) })),
-      kanbanField: input.kanbanField && obj.byApi[input.kanbanField]?.type === 'picklist' ? input.kanbanField : null,
-      kanbanSumField: input.kanbanSumField && obj.byApi[input.kanbanSumField] ? input.kanbanSumField : null,
+      kanbanField: usable(input.kanbanField) && obj.byApi[input.kanbanField].type === 'picklist' ? input.kanbanField : null,
+      kanbanSumField: usable(input.kanbanSumField) ? input.kanbanSumField : null,
     };
     const db = await getDb();
     if (id) {

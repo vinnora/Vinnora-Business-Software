@@ -32,11 +32,12 @@ import { isPrintable } from '@/lib/crm/documents';
 import { getTimeline } from '@/lib/crm/timeline';
 import { portalPath, sharePath, siteOrigin } from '@/lib/crm/share-link';
 import { financeOf } from '@/lib/finance/settings';
+import { currencyOf } from '@/lib/finance/system';
 import { whatsappFor } from '@/lib/crm/whatsapp-templates';
 import { getHistory } from '@/lib/data/history';
 import { columnFields, detailSections, displayField, fallbackLayout, formSections, inlineEditable, rowMajor } from '@/lib/data/layout-view';
-import { getRecord, listRecords, RecordError } from '@/lib/data/records';
-import { describeObject, getRecordTypes, objectLayout } from '@/lib/metadata/describe';
+import { canQueryField, getRecord, listRecords, RecordError } from '@/lib/data/records';
+import { describeObject, getRecordTypes, objectLayout, type FieldDef } from '@/lib/metadata/describe';
 import { RecordForm } from '@/components/records/record-form';
 import { getApp } from '@/lib/metadata/queries';
 import { objectInApp } from '@/lib/app-scope';
@@ -97,6 +98,9 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
   // Each related list is its own set of queries; a record with dozens of them loads the first few and links the rest.
   const listLimit = sp.related === 'all' ? Infinity : RELATED_LIMIT;
   const highlights = columnFields(cu, obj, layout.highlights || []);
+  // Amounts on a document in another currency are in that currency, except those kept in rupees.
+  const code = obj.byApi.exchangeRate ? await currencyOf(cu.org.id, record.values) : 'INR';
+  const display = (f: FieldDef) => (code === 'INR' || f.label.includes('₹') ? displayField(f) : { ...displayField(f), settings: { ...f.settings, currency: code } });
   const call = columnFields(cu, obj, ['mobile', 'phone']).filter((f) => f.type === 'phone').map((f) => String(record.values[f.apiName] ?? '').replace(/[^\d+]/g, '')).find(Boolean);
   const appHref = `/app/${app}`;
   const self = `${appHref}/${obj.apiName}/${record.id}`;
@@ -247,6 +251,11 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                   </a>
                 </>
               )}
+              {obj.apiName === 'CreditNote' && record.values.noteType !== 'Vendor Debit Note' && ['Issued', 'Refunded'].includes(String(record.values.status)) && (
+                <a href={`/api/einvoice/${record.id}?format=gst&object=CreditNote`} className="btn-secondary phone:hidden" title="GST e-invoice JSON (INV-01 v1.1) of this credit note, to upload to the Invoice Registration Portal">
+                  <FileCode2 className="h-4 w-4" /> e-Invoice
+                </a>
+              )}
               {record.access.delete && (
                 <span className="desk:order-1">
                   <DeleteRecordButton app={app} object={obj.apiName} id={record.id} label={obj.label} />
@@ -281,7 +290,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
               <div key={f.apiName} className="min-w-0">
                 <dt className="text-xs text-muted">{f.label}</dt>
                 <dd className="truncate text-sm font-medium">
-                  <FieldValue field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
+                  <FieldValue field={display(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
                 </dd>
               </div>
             ))}
@@ -326,7 +335,7 @@ async function RecordDetail({ params, searchParams }: PageProps<'/app/[app]/[obj
                       <div key={f.apiName} className={`grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3 border-b border-dashed border-line py-2 ${shown(record.values[f.apiName]) ? '' : 'phone:hidden'}`}>
                         <dt className="text-xs text-muted">{f.label}</dt>
                         <dd className="min-w-0 break-words text-sm">
-                          <FieldValue field={displayField(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
+                          <FieldValue field={display(f)} value={record.values[f.apiName]} refName={record.refNames[f.apiName]} appHref={appHref} />
                         </dd>
                       </div>
                     ))}
@@ -431,7 +440,7 @@ async function Activity({ appHref, objectApi, recordId, canEdit }: { appHref: st
 async function RelatedList({ appHref, parentId, parentApi, childApi, field, columns, returnTo }: { appHref: string; parentId: string; parentApi: string; childApi: string; field: string; columns: string[]; returnTo: string }) {
   const cu = await requireUser();
   const [child, app] = await Promise.all([describeObject(cu.org.id, childApi), getApp(cu.org.id, appHref.split('/')[2] ?? '')]);
-  if (!child || !child.byApi[field] || !objectAccess(cu, childApi).read) return null;
+  if (!child || !child.byApi[field] || !objectAccess(cu, childApi).read || !canQueryField(cu, child, field)) return null;
   // Records of objects this app doesn't show stay in the app that does (see app-scope).
   if (app && !objectInApp(app, child, subscribedApps(cu.org.subscription))) return null;
   const { records, total } = await listRecords(cu, childApi, {

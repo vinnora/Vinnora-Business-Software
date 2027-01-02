@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
 import { emailConfigured } from '@/lib/automation/senders';
-import { ForgotForm } from './forgot-form';
+import { resetCodeEmail } from '@/lib/auth/password-reset';
+import { CodeForm, ForgotForm } from './forgot-form';
 
 export const metadata: Metadata = { title: 'Forgot password' };
 
@@ -34,9 +35,20 @@ async function Body() {
       </>
     );
   }
+  const email = await resetCodeEmail();
+  if (email) {
+    return (
+      <>
+        <p className="mt-1 text-sm text-muted">
+          If <b className="break-all font-medium text-slate-900">{email}</b> has an account, we sent it an email. Type the 6-digit code from it here, or open the link in it.
+        </p>
+        <CodeForm email={email} />
+      </>
+    );
+  }
   return (
     <>
-      <p className="mt-1 text-sm text-muted">Enter the email you sign in with and we will send you a link to choose a new one.</p>
+      <p className="mt-1 text-sm text-muted">Enter the email you sign in with. We will send you a code and a link to choose a new one.</p>
       <ForgotForm />
     </>
   );

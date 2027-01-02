@@ -14,7 +14,7 @@ import { ViewPicker } from '@/components/records/view-picker';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { columnFields, displayField, editableField, inlineEditable } from '@/lib/data/layout-view';
-import { listAllRecords, listRecords } from '@/lib/data/records';
+import { canQueryField, listAllRecords, listRecords } from '@/lib/data/records';
 import { isNumeric } from '@/lib/metadata/field-types';
 import { describeObject, getListViews, type ObjectDef } from '@/lib/metadata/describe';
 import { sequenceGaps } from '@/lib/finance/sequence';
@@ -50,7 +50,7 @@ const STATUS_CHIPS = new Set(['Invoice', 'VendorBill', 'CreditNote', 'Payment', 
 const BOARD_OBJECTS = new Set(['Enquiry', 'Deal', 'Ticket', 'JobCard', 'WorkOrder', 'MfgOperation', 'EngineeringChange', 'QualityAlert', 'MaintenanceRequest', 'RepairOrder', 'PurchaseTender', 'PurchaseOrder', 'Applicant', 'Vehicle', 'LeaveRequest', 'Appraisal', 'Shift', 'EmployeeContract', 'ProjectTask', 'Appointment', 'Project', 'ChatConversation']);
 
 /** Dropdown fields a board can be built on; none for objects without a board. */
-const boardFields = (obj: ObjectDef) => (BOARD_OBJECTS.has(obj.apiName) ? obj.fields : []).filter((f) => f.type === 'picklist' && f.settings.values?.length);
+const boardFields = (cu: CU, obj: ObjectDef) => (BOARD_OBJECTS.has(obj.apiName) ? obj.fields : []).filter((f) => f.type === 'picklist' && f.settings.values?.length && canQueryField(cu, obj, f.apiName));
 
 async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]'>) {
   const { app, object } = await params;
@@ -67,14 +67,17 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
 
   const views = await getListViews(cu.org.id, obj.id, cu.user.id);
   const view = views.find((v) => v.id === one('view')) || views[0];
-  const sortField = one('sort') || view?.sortField || 'updatedAt';
+  // A list view (or an old link) may use a field this person can't see: it is left out for them.
+  const visible = (field: string | null | undefined) => (field && canQueryField(cu, obj, field) ? field : undefined);
+  const viewFilters = (view?.filters || []).filter((f) => visible(f.field));
+  const sortField = visible(one('sort')) || visible(view?.sortField) || 'updatedAt';
   const sortDir = (one('dir') as 'asc' | 'desc') || (view?.sortDir as 'asc' | 'desc') || 'desc';
   const page = Math.max(1, Number(one('page')) || 1);
   const size = PAGE_SIZES.includes(Number(one('size'))) ? Number(one('size')) : 25;
   const q = one('q') || '';
-  const pickable = boardFields(obj);
+  const pickable = boardFields(cu, obj);
   const mode = one('mode') === 'board' && pickable.length ? 'board' : 'table';
-  const statusField = STATUS_CHIPS.has(obj.apiName) && obj.byApi.status?.type === 'picklist' ? obj.byApi.status : undefined;
+  const statusField = STATUS_CHIPS.has(obj.apiName) && obj.byApi.status?.type === 'picklist' && visible('status') ? obj.byApi.status : undefined;
   const statusValues = (statusField?.settings.values ?? []).map((x) => x.value);
   const status = statusValues.includes(one('status') ?? '') ? one('status') : undefined;
 
@@ -103,18 +106,19 @@ async function ListView({ params, searchParams }: PageProps<'/app/[app]/[object]
   };
   const listOpts = {
     scope: (view?.scope as 'all' | 'mine' | 'recent') || 'all',
-    filters: [...(view?.filters || []), ...(status ? [{ field: 'status', operator: 'equals' as const, value: status }] : [])],
+    filters: [...viewFilters, ...(status ? [{ field: 'status', operator: 'equals' as const, value: status }] : [])],
     search: q,
     sortField,
     sortDir,
-    parentField: one('pf'),
+    parentField: visible(one('pf')),
     parentId: one('pid'),
   };
   const cols = columnFields(cu, obj, view?.columns?.length ? view.columns : ['name', 'ownerId', 'updatedAt']);
-  const formatRules = view?.formatRules || [];
+  // Colours would show what a hidden field holds.
+  const formatRules = (view?.formatRules || []).filter((r) => visible(r.when.field));
   const gaps = await sequenceGaps(cu.org.id, obj);
   // Anything narrowing the list besides the search box: a status chip, the list view's own filters, or a parent record.
-  const filtered = Boolean(status || one('pid') || view?.filters?.length || (view?.scope && view.scope !== 'all'));
+  const filtered = Boolean(status || one('pid') || viewFilters.length || (view?.scope && view.scope !== 'all'));
   const plainView = views.find((v) => (!v.scope || v.scope === 'all') && !v.filters?.length);
   const clearHref = `${base}?${new URLSearchParams({ ...(plainView ? { view: plainView.id } : {}), ...(mode === 'board' ? { mode: 'board' } : {}) })}`.replace(/\?$/, '');
 
@@ -411,7 +415,7 @@ async function Board({
   base: string;
   appHref: string;
 }) {
-  const pickable = boardFields(obj);
+  const pickable = boardFields(cu, obj);
   const field =
     pickable.find((f) => f.apiName === one('by')) ||
     pickable.find((f) => f.apiName === view?.kanbanField) ||

@@ -87,7 +87,7 @@ export function SignupForm({
   const withAddOns = quote({ ...plan, apps: normaliseApps([...new Set([...plan.apps, ...suggestion.addOns])]) });
 
   return (
-    <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="mt-4 grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <form
         ref={formRef}
         action={action}
@@ -104,7 +104,7 @@ export function SignupForm({
           if (by && by.getAttribute('data-create') === null) e.preventDefault();
         }}
       >
-        <ol className="mb-6 flex flex-wrap items-center gap-2 text-sm">
+        <ol className="mb-4 flex flex-wrap items-center gap-2 text-sm">
           {STEPS.map((label, i) => (
             <li key={label} className="flex items-center gap-2">
               <button
@@ -117,7 +117,8 @@ export function SignupForm({
                 <span className={`grid h-5 w-5 place-items-center rounded-full text-xs font-semibold ${i === step ? 'bg-white text-slate-900' : i < step ? 'bg-emerald-600 text-white' : 'bg-gray-200'}`}>
                   {i < step ? <Check className="h-3 w-3" /> : i + 1}
                 </span>
-                {label}
+                {/* A phone has room for the name of the current step only. */}
+                <span className={i === step ? undefined : 'sr-only sm:not-sr-only'}>{label}</span>
               </button>
               {i < STEPS.length - 1 && <span className="h-px w-6 bg-gray-300" aria-hidden />}
             </li>
@@ -143,7 +144,7 @@ export function SignupForm({
         <input type="hidden" name="users" value={plan.users} />
 
         {step === 0 && (
-          <section className="card space-y-4 p-6">
+          <section className="card space-y-4 p-4 sm:p-6">
             {google ? (
               <p className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
                 <Check className="h-4 w-4 shrink-0" /> Signed up with Google as <strong>{google.email}</strong>. No password needed: you will sign in with Google.

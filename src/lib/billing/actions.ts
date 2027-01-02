@@ -7,7 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import { parseApps } from '@/lib/app-catalog';
 import { audit } from '@/lib/audit/log';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { managesPlan, requireUser } from '@/lib/auth/current';
 import { billingState, checkoutQuote, formatDay, offerOf } from '@/lib/billing';
 import { applyOrder, changeSubscription, orderOf, rememberOrder } from '@/lib/billing/activate';
 import { takePayment } from '@/lib/billing/settle';
@@ -19,8 +19,8 @@ import { reportError } from '@/lib/ops/report';
 type Fail = { ok: false; error: string };
 
 async function admin() {
-  const cu = await requireUser();
-  if (!hasSystemPermission(cu, 'customizeApplication')) throw new Error('Only administrators can change the plan');
+  const cu = await requireUser({ whileLocked: true });
+  if (!managesPlan(cu)) throw new Error('Only administrators can change the plan');
   if (cu.org.parentOrgId) throw new Error('A sandbox has no plan of its own');
   return cu;
 }
@@ -145,6 +145,43 @@ function newOrder(id: string, sel: Selection, c: ReturnType<typeof checkoutQuote
   };
 }
 
+/** Stops the plan at the end of what is paid, or of the trial. Nothing is charged or refunded, and it can be taken back until then. */
+export async function cancelPlan(reason: string): Promise<{ ok: true; message: string } | Fail> {
+  const cu = await admin();
+  const why = String(reason ?? '').trim().slice(0, 500);
+  let end: Date | null = null;
+  let already = false;
+  await changeSubscription(cu.org.id, (now) => {
+    const s = billingState(now);
+    if (!now || (s.kind !== 'trial' && s.kind !== 'active' && s.kind !== 'due')) return now ?? ({ months: 12, startedAt: new Date().toISOString() } as Subscription);
+    already = Boolean(now.cancelled);
+    end = s.kind === 'trial' ? s.trialEnds : s.paidUntil;
+    return already ? now : { ...now, cancelled: { at: new Date().toISOString(), by: cu.user.name, ...(why ? { reason: why } : {}) } };
+  });
+  if (!end) return { ok: false, error: 'This plan has no end date to cancel at. Write to us and we will close it for you.' };
+  if (already) return { ok: false, error: 'This plan is already cancelled.' };
+  await audit(cu, { category: 'billing', action: 'plan.cancelled', summary: `Cancelled the plan; it ends on ${formatDay(end)}`, details: { ends: (end as Date).toISOString(), reason: why || null } });
+  revalidatePath('/', 'layout');
+  return { ok: true, message: `Cancelled. Your apps stay open until ${formatDay(end)}.` };
+}
+
+/** Takes a cancellation back while the plan still runs. */
+export async function keepPlan(): Promise<{ ok: true; message: string } | Fail> {
+  const cu = await admin();
+  let kept = false;
+  await changeSubscription(cu.org.id, (now) => {
+    if (!now?.cancelled || billingState(now).kind === 'unpaid') return now!;
+    kept = true;
+    const { cancelled: _c, ...rest } = now;
+    void _c;
+    return rest;
+  });
+  if (!kept) return { ok: false, error: 'There is no cancellation to take back. To open your apps again, pay for your plan.' };
+  await audit(cu, { category: 'billing', action: 'plan.kept', summary: 'Took back the cancellation of the plan' });
+  revalidatePath('/', 'layout');
+  return { ok: true, message: 'Your plan is no longer cancelled.' };
+}
+
 /** A locked workspace can carry on with the free plan (one app, 2 users) instead of paying. */
 export async function continueOnStarter(): Promise<{ ok: true } | Fail> {
   const cu = await admin();
@@ -159,10 +196,12 @@ export async function continueOnStarter(): Promise<{ ok: true } | Fail> {
       paid = true;
       return now;
     }
-    const { order: _o, paidUntil: _p, trialEnds: _t, ...kept } = now ?? ({ months: 1, startedAt: new Date().toISOString() } as Subscription);
+    const { order: _o, paidUntil: _p, trialEnds: _t, cancelled: _c, reminded: _r, ...kept } = now ?? ({ months: 1, startedAt: new Date().toISOString() } as Subscription);
     void _o;
     void _p;
     void _t;
+    void _c;
+    void _r;
     return { ...kept, plan: 'starter', apps: app.length ? app : ['crm'], users: 2, months: 1, pricePerMonth: 0, status: 'active', startedAt: new Date().toISOString() };
   });
   if (paid) return { ok: false, error: 'Your plan is paid up; nothing to change' };

@@ -5,6 +5,7 @@
  * templates, 360° feedback and goals, and courses. The rules that use them are in
  * src/lib/hr.
  */
+import { STATE_NAMES } from '@/lib/india';
 import { area, check, date, dt, email, formula, link, money, multi, num, parent, pct, pick, rollup, text, vals, where, withDefault, type StdField, type StdObject } from './field-helpers';
 
 const ACTIVE = () => check('isActive', 'Active', { settings: { defaultValue: true } });
@@ -618,6 +619,7 @@ export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
     check('noPension', 'Not in the Pension Scheme (EPS)', { helpText: 'The employer’s whole PF share then goes to the provident fund.' }),
     num('vpfPct', 'Voluntary PF (% of Basic)', 2, { helpText: 'Deducted on top of the 12%.' }),
     text('badgeId', 'Badge ID', { helpText: 'Scanned or typed at the attendance kiosk.' }),
+    pick('workState', 'Work State', vals(...STATE_NAMES), { helpText: 'The state they work in: professional tax follows it. Blank uses the state in Settings → People.' }),
   ],
   Department: [money('annualBudget', 'Yearly People Budget', { helpText: 'Total company cost planned for the year (April to March).' }), link('hrOfficer', 'HR Officer', 'User')],
   LeaveType: [
@@ -657,6 +659,7 @@ export const HR_FIELD_ADDITIONS: Record<string, StdField[]> = {
     check('outdated', 'Needs Recomputing', { locked: true, helpText: 'Leave, attendance or inputs changed after it was computed.' }),
   ],
   PayrollRun: [
+    pick('runType', 'Run Type', withDefault('Regular', 'Regular', 'Off-cycle'), { helpText: 'Regular: the month’s salary, once per employee. Off-cycle: only waiting inputs and expense claims (a bonus, arrears, a correction), never the salary again.' }),
     link('department', 'Only Department', 'Department', { relationshipLabel: 'Payroll Runs' }),
     link('jobPosition', 'Only Job Position', 'JobOpening', { relationshipLabel: 'Payroll Runs' }),
     pick('structureType', 'Only Structure Type', vals('Employee', 'Worker', 'Intern', 'Consultant')),

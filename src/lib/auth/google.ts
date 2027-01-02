@@ -5,16 +5,23 @@
  * OAuth client ID, type "Web application"), with the authorised redirect URI
  * {APP_URL}/api/auth/google/callback. Without them the Google buttons are hidden.
  *
- * A Google account whose email already has a user signs straight in. A new one is remembered in a
- * short-lived signed cookie while the person fills in their business details at sign-up.
+ * A Google account is known by its own id, not its email: an address can pass to someone else. One that
+ * isn't connected to a user yet, but has the email of one, is connected once they sign in with their
+ * password. A new one is remembered in a short-lived cookie while the person fills in their business
+ * details at sign-up.
  */
 import { cookies } from 'next/headers';
 import { jwtVerify, SignJWT } from 'jose';
+import { and, eq, inArray } from 'drizzle-orm';
 import { siteOrigin } from '@/lib/crm/share-link';
+import { getDb } from '@/lib/db';
+import { auditEvents, users } from '@/lib/db/schema';
+import { seal, unseal } from './seal';
 import { getSecret } from './session';
 
 export const GOOGLE_STATE_COOKIE = 'vinnora_google_state';
 export const GOOGLE_SIGNUP_COOKIE = 'vinnora_google_signup';
+const LINK_COOKIE = 'vinnora_google_link';
 const SIGNUP_MAX_AGE = 60 * 30; // 30 minutes to finish sign-up
 
 export const googleConfigured = () => Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
@@ -83,6 +90,44 @@ export async function pendingGoogleSignup(): Promise<GoogleProfile | null> {
   } catch {
     return null;
   }
+}
+
+type User = typeof users.$inferSelect;
+
+export async function userByGoogle(sub: string): Promise<User | null> {
+  const [u] = await (await getDb()).select().from(users).where(eq(users.googleSub, sub)).limit(1);
+  return u ?? null;
+}
+
+/** Before Google accounts were kept by id, people signed in with Google by email alone. They carry on without being asked. */
+export async function usedGoogleBefore(u: User): Promise<boolean> {
+  if (u.googleSub || u.emailUnconfirmed) return false;
+  const rows = await (await getDb())
+    .select({ details: auditEvents.details })
+    .from(auditEvents)
+    .where(and(eq(auditEvents.orgId, u.orgId), eq(auditEvents.category, 'sign-in'), eq(auditEvents.actorId, u.id), eq(auditEvents.actorEmail, u.email), inArray(auditEvents.action, ['sign-in.succeeded', 'workspace.created'])));
+  return rows.some((r) => r.details?.method === 'google');
+}
+
+export async function connectGoogle(userId: string, sub: string) {
+  await (await getDb()).update(users).set({ googleSub: sub }).where(eq(users.id, userId));
+}
+
+/** Keeps the Google account until its owner has signed in with their password. */
+export async function rememberGoogleLink(p: GoogleProfile) {
+  const token = await seal('google-link', { sub: p.sub, email: p.email }, SIGNUP_MAX_AGE);
+  (await cookies()).set(LINK_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/login', maxAge: SIGNUP_MAX_AGE });
+}
+
+/** The password was right: connects the Google account that was waiting, if it has the same email. */
+export async function connectWaitingGoogle(u: User): Promise<boolean> {
+  const jar = await cookies();
+  const p = await unseal<{ sub: string; email: string }>('google-link', jar.get(LINK_COOKIE)?.value);
+  if (!p) return false;
+  jar.delete({ name: LINK_COOKIE, path: '/login' });
+  if (p.email !== u.email.toLowerCase() || (await userByGoogle(p.sub))) return false;
+  await connectGoogle(u.id, p.sub);
+  return true;
 }
 
 export async function forgetGoogleSignup() {

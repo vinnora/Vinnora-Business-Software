@@ -43,6 +43,7 @@ export async function convertToProforma(appHref: string, quotationId: string): P
       dueDate: typeof v.validUntil === 'string' && v.validUntil >= today ? v.validUntil : undefined,
       placeOfSupply: v.placeOfSupply,
       shippingCharges: v.shippingCharges,
+      freightTaxed: v.freightTaxed === true,
     };
     for (const [k, val] of Object.entries(v)) if (ADDRESS.test(k) && inv.byApi[k] && val !== null && val !== '') header[k] = val;
     const { id } = await saveRecord(cu, 'Invoice', null, header);

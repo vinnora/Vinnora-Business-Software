@@ -227,7 +227,7 @@ async function ShiftList({ cu, appHref, base, from, span }: { cu: CUser; appHref
 async function Analysis({ cu, from, span, base }: { cu: CUser; from: string; span: number; base: string }) {
   const days = Math.max(span, 7);
   const to = addDays(from, days - 1);
-  const [people, shifts] = await Promise.all([hoursByPerson(cu.org.id, from, to), rawRecords(cu.org.id, 'Shift', sql`${records.data}->>'startAt' >= ${istAt(from, '00:00')} and ${records.data}->>'startAt' < ${istAt(addDays(to, 1), '00:00')} and coalesce(${records.data}->>'status', '') <> 'Cancelled'`, 20000)]);
+  const [people, shifts] = await Promise.all([hoursByPerson(cu.org.id, from, to, cu.org.timezone || undefined), rawRecords(cu.org.id, 'Shift', sql`${records.data}->>'startAt' >= ${istAt(from, '00:00')} and ${records.data}->>'startAt' < ${istAt(addDays(to, 1), '00:00')} and coalesce(${records.data}->>'status', '') <> 'Cancelled'`, 20000)]);
   const byRole = new Map<string, RawRecord[]>();
   for (const s of shifts) byRole.set(str(s.data.role) || 'No role', [...(byRole.get(str(s.data.role) || 'No role') ?? []), s]);
   const hrs = (l: RawRecord[]) => Math.round(l.reduce((a, s) => a + num(s.data.plannedHours), 0) * 10) / 10;

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, FileDown } from 'lucide-react';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { isId, rawRecord, rawRecords, str } from '@/lib/finance/system';
 import { formatDateTimeIN } from '@/lib/india';
@@ -136,7 +136,7 @@ async function Survey({ params, searchParams }: PageProps<'/app/[app]/surveys/[i
           )}
         </Section>
       )}
-      {view === 'results' && <Results orgId={orgId} id={id} appHref={appHref} />}
+      {view === 'results' && <Results canExport={hasSystemPermission(cu, 'exportReports')} orgId={orgId} id={id} appHref={appHref} />}
       {view === 'live' && <Live orgId={orgId} s={s} link={link} edit={edit} />}
       {view === 'responses' && <Responses orgId={orgId} id={id} appHref={appHref} edit={objectAccess(cu, 'SurveyResponse').edit} />}
     </div>
@@ -167,7 +167,7 @@ function QuestionBars({ q }: { q: QuestionResult }) {
   );
 }
 
-async function Results({ orgId, id, appHref }: { orgId: string; id: string; appHref: string }) {
+async function Results({ canExport, orgId, id, appHref }: { canExport: boolean; orgId: string; id: string; appHref: string }) {
   const { responses, questions } = await surveyResults(orgId, id);
   const done = responses.filter((r) => str(r.data.status) !== 'In Progress');
   const scores = done.filter((r) => str(r.data.score) !== '').map((r) => Number(r.data.score)).filter(Number.isFinite);
@@ -186,9 +186,11 @@ async function Results({ orgId, id, appHref }: { orgId: string; id: string; appH
         title="Results"
         hint="Updates as answers come in."
         action={
-          <a href={`${appHref}/mailings/export?survey=${id}`} className="btn-secondary">
-            <FileDown className="h-4 w-4" /> Spreadsheet
-          </a>
+          canExport && (
+            <a href={`${appHref}/mailings/export?survey=${id}`} className="btn-secondary">
+              <FileDown className="h-4 w-4" /> Spreadsheet
+            </a>
+          )
         }
       >
         <div className="divide-y divide-line">

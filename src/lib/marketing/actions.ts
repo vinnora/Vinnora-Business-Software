@@ -9,8 +9,9 @@
 import { revalidatePath } from 'next/cache';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
+import { notFor, recordFor } from '@/lib/data/record-guard';
 import { RecordError, saveRecord } from '@/lib/data/records';
-import { isId, num, patchData, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
+import { isId, num, patchData, rawRecords, str, type CU } from '@/lib/finance/system';
 import { eqData } from '@/lib/inventory/stock';
 import { AUDIENCE_OBJECTS } from '@/lib/metadata/marketing-objects';
 import type { ActionResult } from '@/lib/sales/actions';
@@ -19,6 +20,7 @@ import { matchFilter, mobileKey, parseConditions, reachable } from './audience';
 import { canMarket, EMAIL_RE, insertRows, mkt, originFor, patchMarketing, seal, type Result } from './common';
 import { parseBlocks, smsParts, themeOf } from './email-design';
 import type { CampaignObject } from './mailing';
+import { istDay, istMinute } from '@/lib/india';
 
 const CAMPAIGNS: CampaignObject[] = ['EmailCampaign', 'SmsCampaign', 'WhatsappCampaign'];
 const isCampaign = (o: unknown): o is CampaignObject => CAMPAIGNS.includes(o as CampaignObject);
@@ -41,14 +43,21 @@ async function marketer(object = 'EmailCampaign') {
   return { cu, ok: canMarket(cu) && objectAccess(cu, object).edit };
 }
 
+/** Sending to an audience (now, later, the rest of an A/B test, or by a journey) needs its own permission. */
+async function sender(object: string) {
+  const { cu, ok } = await marketer(object);
+  return { cu, ok: ok && hasSystemPermission(cu, 'sendBulkEmail') };
+}
+
 /* ------------------------------------------------------------------ */
 /* Campaigns                                                           */
 /* ------------------------------------------------------------------ */
 
 export async function launchCampaign(object: string, id: string): Promise<ActionResult> {
-  const { cu, ok } = await marketer(String(object));
+  const { cu, ok } = await sender(String(object));
   if (!ok || !isCampaign(object) || !isId(id)) return bad('You can’t send campaigns');
-  if (!hasSystemPermission(cu, 'sendBulkEmail') && object === 'EmailCampaign' && !objectAccess(cu, 'EmailCampaign').edit) return bad('You can’t send bulk email');
+  const no = await notFor(cu, 'edit', [object, id]);
+  if (no) return no;
   const { launch } = await import('./mailing');
   return run(() => launch(cu, object, id));
 }
@@ -56,16 +65,18 @@ export async function launchCampaign(object: string, id: string): Promise<Action
 export async function testCampaign(object: string, id: string, to: string): Promise<ActionResult> {
   const { cu, ok } = await marketer(String(object));
   if (!ok || !isCampaign(object) || !isId(id)) return bad('You can’t send campaigns');
+  const no = await notFor(cu, 'edit', [object, id]);
+  if (no) return no;
   const { sendTest } = await import('./mailing');
   return run(() => sendTest(cu, object, id, str(to).split(/[,;\s]+/)));
 }
 
 export async function scheduleCampaign(object: string, id: string, at: string): Promise<ActionResult> {
-  const { cu, ok } = await marketer(String(object));
-  if (!ok || !isCampaign(object) || !isId(id)) return bad();
+  const { cu, ok } = await sender(String(object));
+  if (!ok || !isCampaign(object) || !isId(id)) return bad('You can’t send campaigns');
   const when = Date.parse(at);
   if (!Number.isFinite(when) || when < Date.now() - 60_000) return bad('Choose a time in the future');
-  const c = await rawRecord(cu.org.id, object, id);
+  const c = await recordFor(cu, object, id, 'edit');
   if (!c || !['Draft', 'Scheduled'].includes(str(c.data.status))) return bad('Only draft campaigns can be scheduled');
   if (isId(c.data.abVariantOf)) return bad('Schedule the main version');
   return run(async () => {
@@ -77,7 +88,7 @@ export async function scheduleCampaign(object: string, id: string, at: string): 
 export async function cancelCampaign(object: string, id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer(String(object));
   if (!ok || !isCampaign(object) || !isId(id)) return bad();
-  const c = await rawRecord(cu.org.id, object, id);
+  const c = await recordFor(cu, object, id, 'edit');
   if (!c) return bad('Not found');
   return run(async () => {
     if (str(c.data.status) === 'Scheduled') {
@@ -94,6 +105,8 @@ export async function cancelCampaign(object: string, id: string): Promise<Action
 export async function addCampaignVersion(object: string, id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer(String(object));
   if (!ok || !isCampaign(object) || object === 'WhatsappCampaign' || !isId(id)) return bad('A/B tests are for email and SMS');
+  const no = await notFor(cu, 'edit', [object, id]);
+  if (no) return no;
   const { duplicateCampaign } = await import('./mailing');
   return run(async () => {
     const r = await duplicateCampaign(cu, object, id, true);
@@ -102,8 +115,10 @@ export async function addCampaignVersion(object: string, id: string): Promise<Ac
 }
 
 export async function pickWinner(object: string, id: string, versionId?: string): Promise<ActionResult> {
-  const { cu, ok } = await marketer(String(object));
-  if (!ok || !isCampaign(object) || !isId(id) || (versionId && !isId(versionId))) return bad();
+  const { cu, ok } = await sender(String(object));
+  if (!ok || !isCampaign(object) || !isId(id) || (versionId && !isId(versionId))) return bad('You can’t send campaigns');
+  const no = await notFor(cu, 'edit', [object, id]);
+  if (no) return no;
   const { decideWinner } = await import('./mailing');
   return run(() => decideWinner(cu, object, id, versionId || undefined));
 }
@@ -111,6 +126,8 @@ export async function pickWinner(object: string, id: string, versionId?: string)
 export async function copyCampaign(object: string, id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer(String(object));
   if (!ok || !isCampaign(object) || !isId(id)) return bad();
+  const no = await notFor(cu, 'read', [object, id]);
+  if (no) return no;
   const { duplicateCampaign } = await import('./mailing');
   return run(async () => {
     const r = await duplicateCampaign(cu, object, id, false);
@@ -121,6 +138,8 @@ export async function copyCampaign(object: string, id: string): Promise<ActionRe
 export async function setCampaignFlag(object: string, id: string, flag: 'isTemplate' | 'archived', on: boolean): Promise<ActionResult> {
   const { cu, ok } = await marketer(String(object));
   if (!ok || object !== 'EmailCampaign' || !isId(id) || !['isTemplate', 'archived'].includes(flag)) return bad();
+  const no = await notFor(cu, 'edit', [object, id]);
+  if (no) return no;
   return run(async () => {
     await patchData(cu.org.id, id, { [flag]: on === true });
     return { ok: true, message: flag === 'isTemplate' ? (on ? 'Saved as a template' : 'No longer a template') : on ? 'Archived' : 'Back from the archive' };
@@ -131,14 +150,14 @@ export async function setCampaignFlag(object: string, id: string, flag: 'isTempl
 export async function emailFromTemplate(templateId: string): Promise<ActionResult> {
   const { cu, ok } = await marketer();
   if (!ok || !isId(templateId)) return bad();
-  const t = await rawRecord(cu.org.id, 'EmailCampaign', templateId);
+  const t = await recordFor(cu, 'EmailCampaign', templateId);
   if (!t) return bad('Template not found');
   return run(async () => {
     const r = await saveRecord(
       cu,
       'EmailCampaign',
       null,
-      { name: `${t.name.replace(/ \(template\)$/i, '')} – ${new Date().toISOString().slice(0, 10)}`, subject: t.data.subject, previewText: t.data.previewText, fromName: t.data.fromName, fromEmail: t.data.fromEmail, replyTo: t.data.replyTo, theme: t.data.theme, blocks: t.data.blocks, body: t.data.body, audience: t.data.audience, mailingList: t.data.mailingList, recipientFilter: t.data.recipientFilter, campaign: t.data.campaign, status: 'Draft' },
+      { name: `${t.name.replace(/ \(template\)$/i, '')} – ${istDay()}`, subject: t.data.subject, previewText: t.data.previewText, fromName: t.data.fromName, fromEmail: t.data.fromEmail, replyTo: t.data.replyTo, theme: t.data.theme, blocks: t.data.blocks, body: t.data.body, audience: t.data.audience, mailingList: t.data.mailingList, recipientFilter: t.data.recipientFilter, campaign: t.data.campaign, status: 'Draft' },
       { quiet: true, skipDuplicateCheck: true },
     );
     return { ok: true, message: 'New email from the template', href: `/app/marketing/designer/${r.id}` };
@@ -149,7 +168,7 @@ export async function emailFromTemplate(templateId: string): Promise<ActionResul
 export async function saveEmailDesign(id: string, input: { blocks: unknown; theme: string; subject: string; previewText: string }): Promise<ActionResult> {
   const { cu, ok } = await marketer();
   if (!ok || !isId(id)) return bad();
-  const c = await rawRecord(cu.org.id, 'EmailCampaign', id);
+  const c = await recordFor(cu, 'EmailCampaign', id, 'edit');
   if (!c) return bad('Not found');
   if (!['Draft', 'Scheduled'].includes(str(c.data.status)) && c.data.isTemplate !== true) return bad('This email has been sent: copy it to change the design');
   const blocks = parseBlocks(input?.blocks).slice(0, 80);
@@ -167,7 +186,7 @@ export async function saveEmailDesign(id: string, input: { blocks: unknown; them
 /** How many people a campaign would reach now. */
 export async function previewAudience(object: string, id: string) {
   const cu = await requireUser();
-  if (!isCampaign(object) || !isId(id) || !objectAccess(cu, object).read) return null;
+  if (!isCampaign(object) || !isId(id) || !(await recordFor(cu, object, id))) return null;
   const { audiencePreview } = await import('./audience');
   return audiencePreview(cu, object, id);
 }
@@ -226,7 +245,7 @@ export async function saveFilter(id: string | null, input: FilterInput): Promise
 
 export async function toggleFavoriteFilter(id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('MarketingFilter');
-  const f = ok && isId(id) ? await rawRecord(cu.org.id, 'MarketingFilter', id) : null;
+  const f = ok && isId(id) ? await recordFor(cu, 'MarketingFilter', id, 'edit') : null;
   if (!f) return bad();
   return run(async () => {
     await patchData(cu.org.id, id, { isFavorite: f.data.isFavorite !== true });
@@ -239,8 +258,8 @@ export async function filterToList(filterId: string, target: string | { listId?:
   const listId = typeof target === 'string' ? target : str(target?.listId);
   const { cu, ok } = await marketer('MailingContact');
   if (!ok || !isId(filterId) || !isId(listId)) return bad();
-  const f = await rawRecord(cu.org.id, 'MarketingFilter', filterId);
-  if (!f || !(await rawRecord(cu.org.id, 'MailingList', listId))) return bad('Not found');
+  const f = await recordFor(cu, 'MarketingFilter', filterId);
+  if (!f || !(await recordFor(cu, 'MailingList', listId, 'edit'))) return bad('Not found');
   const { filterPeople } = await import('./audience');
   const people = await filterPeople(cu.org.id, f);
   return run(() => addPeopleToList(cu, listId, people.map((p) => ({ name: p.name, email: p.email, mobile: p.mobile, company: str(p.data.company) || str(p.data.companyName), city: str(p.data.city), contact: p.object === 'Contact' ? p.id : undefined, enquiry: p.object === 'Enquiry' ? p.id : undefined })), 'Manual'));
@@ -288,7 +307,7 @@ async function addPeopleToList(cu: CU, listId: string, rows: Row[], source: stri
 /** Pasted lines: "Name, email, mobile, company, city" (any order of email and mobile; a header line is skipped). */
 export async function pasteSubscribers(listId: string, text: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('MailingContact');
-  if (!ok || !isId(listId) || !(await rawRecord(cu.org.id, 'MailingList', listId))) return bad('You can’t add subscribers');
+  if (!ok || !hasSystemPermission(cu, 'importData') || !isId(listId) || !(await recordFor(cu, 'MailingList', listId, 'edit'))) return bad('You can’t add subscribers');
   const lines = str(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 20000);
   if (!lines.length) return bad('Paste one person per line');
   const rows: Row[] = [];
@@ -311,7 +330,7 @@ export async function pasteSubscribers(listId: string, text: string): Promise<Ac
 
 export async function setSubscribed(memberId: string, subscribed: boolean): Promise<ActionResult> {
   const { cu, ok } = await marketer('MailingContact');
-  if (!ok || !isId(memberId) || !(await rawRecord(cu.org.id, 'MailingContact', memberId))) return bad();
+  if (!ok || !isId(memberId) || !(await recordFor(cu, 'MailingContact', memberId, 'edit'))) return bad();
   return run(async () => {
     await patchData(cu.org.id, memberId, subscribed ? { optedOut: false, optedOutAt: null } : { optedOut: true, optedOutAt: new Date().toISOString() });
     return { ok: true, message: subscribed ? 'Subscribed again' : 'Opted out of this list' };
@@ -334,7 +353,7 @@ export async function blockAddress(address: string, channel: string, reason?: st
 
 export async function unblockAddress(id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('MarketingOptOut');
-  if (!ok || !isId(id) || !(await rawRecord(cu.org.id, 'MarketingOptOut', id))) return bad();
+  if (!ok || !isId(id) || !(await recordFor(cu, 'MarketingOptOut', id, 'edit'))) return bad();
   const { deleteRecord } = await import('@/lib/data/records');
   return run(async () => {
     await deleteRecord(cu, 'MarketingOptOut', id);
@@ -349,6 +368,8 @@ export async function unblockAddress(id: string): Promise<ActionResult> {
 export async function connectSocialAccount(id: string, input: string | { token?: string }): Promise<ActionResult> {
   const { cu, ok } = await marketer('SocialAccount');
   if (!ok || !isId(id)) return bad('You can’t connect accounts');
+  const no = await notFor(cu, 'edit', ['SocialAccount', id]);
+  if (no) return no;
   const token = typeof input === 'string' ? input : str(input?.token);
   const { connectSocial } = await import('./social');
   return run(() => connectSocial(cu, id, { token }));
@@ -357,6 +378,8 @@ export async function connectSocialAccount(id: string, input: string | { token?:
 export async function refreshSocial(streamId: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!isId(streamId) || !objectAccess(cu, 'SocialStream').read) return bad();
+  const no = await notFor(cu, 'read', ['SocialStream', streamId]);
+  if (no) return no;
   const { refreshStream } = await import('./social');
   return run(() => refreshStream(cu, streamId));
 }
@@ -364,6 +387,8 @@ export async function refreshSocial(streamId: string): Promise<ActionResult> {
 export async function replySocial(itemId: string, text: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('SocialStreamPost');
   if (!ok || !isId(itemId)) return bad('You can’t reply from here');
+  const no = await notFor(cu, 'read', ['SocialStreamPost', itemId]);
+  if (no) return no;
   const { replyToItem } = await import('./social');
   return run(() => replyToItem(cu, itemId, str(text)));
 }
@@ -371,6 +396,8 @@ export async function replySocial(itemId: string, text: string): Promise<ActionR
 export async function socialToEnquiry(itemId: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!isId(itemId) || !objectAccess(cu, 'Enquiry').create) return bad('You can’t create enquiries');
+  const no = await notFor(cu, 'read', ['SocialStreamPost', itemId]);
+  if (no) return no;
   const { itemToEnquiry } = await import('./social');
   return run(() => itemToEnquiry(cu, itemId));
 }
@@ -378,6 +405,8 @@ export async function socialToEnquiry(itemId: string): Promise<ActionResult> {
 export async function publishSocialPost(postId: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('SocialPost');
   if (!ok || !isId(postId)) return bad('You can’t publish posts');
+  const no = await notFor(cu, 'edit', ['SocialPost', postId]);
+  if (no) return no;
   const { publishPost } = await import('./social');
   return run(async () => publishPost(cu, postId, await originFor(cu.org.id)));
 }
@@ -396,6 +425,8 @@ export async function messageVisitorsAction(vids: string[], text: string): Promi
 export async function replyVisitorAction(convoId: string, text: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!isId(convoId) || !objectAccess(cu, 'ChatConversation').edit) return bad();
+  const no = await notFor(cu, 'edit', ['ChatConversation', convoId]);
+  if (no) return no;
   const { replyToVisitor } = await import('./visitors');
   return run(() => replyToVisitor(cu, convoId, str(text)));
 }
@@ -416,6 +447,8 @@ export async function connectWhatsapp(id: string, input: { token?: string; appSe
 export async function syncWhatsappTemplates(accountId: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('WhatsappTemplate');
   if (!ok || !isId(accountId)) return bad();
+  const no = await notFor(cu, 'read', ['WhatsappAccount', accountId]);
+  if (no) return no;
   const { syncTemplates } = await import('./whatsapp');
   return run(() => syncTemplates(cu, accountId));
 }
@@ -423,6 +456,8 @@ export async function syncWhatsappTemplates(accountId: string): Promise<ActionRe
 export async function submitWhatsappTemplate(id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('WhatsappTemplate');
   if (!ok || !isId(id)) return bad();
+  const no = await notFor(cu, 'edit', ['WhatsappTemplate', id]);
+  if (no) return no;
   const { submitTemplate } = await import('./whatsapp');
   return run(() => submitTemplate(cu, id));
 }
@@ -430,6 +465,8 @@ export async function submitWhatsappTemplate(id: string): Promise<ActionResult> 
 export async function whatsappReply(convoId: string, input: { text?: string; mediaUrl?: string; mediaKind?: string; templateId?: string; lat?: number; lng?: number }): Promise<ActionResult> {
   const cu = await requireUser();
   if (!isId(convoId) || !objectAccess(cu, 'ChatConversation').edit) return bad();
+  const no = await notFor(cu, 'edit', ['ChatConversation', convoId]);
+  if (no) return no;
   const { reply } = await import('./whatsapp');
   return run(() =>
     reply(cu, convoId, {
@@ -447,10 +484,12 @@ export async function whatsappReply(convoId: string, input: { text?: string; med
 export async function whatsappFromRecord(object: string, id: string, input: { templateId?: string; text?: string; document?: boolean }): Promise<ActionResult> {
   const cu = await requireUser();
   if (!/^[A-Za-z][A-Za-z0-9]*$/.test(String(object)) || !isId(id) || !objectAccess(cu, String(object)).read || !objectAccess(cu, 'ChatConversation').create) return bad('You can’t message from here');
+  const no = await notFor(cu, 'read', [object, id]);
+  if (no) return no;
   let text = str(input?.text);
   if (input?.document) {
     const { sharePath } = await import('@/lib/crm/share-link');
-    const r = await rawRecord(cu.org.id, object, id);
+    const r = await recordFor(cu, object, id);
     if (!r) return bad('Not found');
     text = `${text ? `${text}\n\n` : ''}${r.name}: ${await originFor(cu.org.id)}${sharePath(object, id)}`;
   }
@@ -465,7 +504,7 @@ export async function whatsappFromRecord(object: string, id: string, input: { te
 export async function chatToEnquiry(convoId: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!isId(convoId) || !objectAccess(cu, 'Enquiry').create) return bad('You can’t create enquiries');
-  const c = await rawRecord(cu.org.id, 'ChatConversation', convoId);
+  const c = await recordFor(cu, 'ChatConversation', convoId);
   if (!c) return bad('Not found');
   if (isId(c.data.enquiry)) return { ok: true, message: 'Already an enquiry', href: `/app/marketing/Enquiry/${c.data.enquiry}` };
   const { messagesOf } = await import('./whatsapp');
@@ -487,7 +526,7 @@ export async function chatToEnquiry(convoId: string): Promise<ActionResult> {
 export async function smsFromRecord(object: string, id: string, text: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!/^[A-Za-z][A-Za-z0-9]*$/.test(String(object)) || !isId(id) || !objectAccess(cu, String(object)).read || !objectAccess(cu, 'SmsCampaign').read) return bad('You can’t send SMS from here');
-  const r = await rawRecord(cu.org.id, object, id);
+  const r = await recordFor(cu, object, id);
   if (!r) return bad('Not found');
   const { personOf, fill } = await import('./common');
   const p = personOf(object, r);
@@ -539,6 +578,8 @@ export async function surveyFromTemplateAction(index: number): Promise<ActionRes
 export async function copySurveyAction(id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('Survey');
   if (!ok || !isId(id)) return bad();
+  const no = await notFor(cu, 'read', ['Survey', id]);
+  if (no) return no;
   const { copySurvey } = await import('./surveys');
   return run(() => copySurvey(cu, id));
 }
@@ -546,6 +587,8 @@ export async function copySurveyAction(id: string): Promise<ActionResult> {
 export async function setSurveyStatus(id: string, status: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('Survey');
   if (!ok || !isId(id) || !['Draft', 'Open', 'Closed'].includes(status)) return bad();
+  const no = await notFor(cu, 'edit', ['Survey', id]);
+  if (no) return no;
   const { questionsOf } = await import('./surveys');
   if (status === 'Open' && !(await questionsOf(cu.org.id, id)).length) return bad('Add questions first');
   return run(async () => {
@@ -558,6 +601,8 @@ export async function setSurveyStatus(id: string, status: string): Promise<Actio
 export async function liveSurvey(id: string, step: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('Survey');
   if (!ok || !isId(id) || !['start', 'next', 'results', 'end'].includes(step)) return bad();
+  const no = await notFor(cu, 'edit', ['Survey', id]);
+  if (no) return no;
   const { liveControl } = await import('./surveys');
   return run(() => liveControl(cu, id, step as 'start' | 'next' | 'results' | 'end'));
 }
@@ -566,6 +611,8 @@ export async function liveSurvey(id: string, step: string): Promise<ActionResult
 export async function saveSurveyQuestion(surveyId: string, id: string | null, input: Record<string, unknown>): Promise<ActionResult> {
   const { cu, ok } = await marketer('SurveyQuestion');
   if (!ok || !isId(surveyId) || (id && !isId(id))) return bad();
+  const no = await notFor(cu, 'edit', ['Survey', surveyId]);
+  if (no) return no;
   if (!str(input?.name)) return bad('Write the question');
   const allowed = ['name', 'questionType', 'choices', 'required', 'description', 'imageUrl', 'showIfQuestion', 'showIfAnswer', 'mapTo', 'isScore', 'sequence'];
   const values = Object.fromEntries(Object.entries(input).filter(([k]) => allowed.includes(k)));
@@ -580,7 +627,7 @@ export async function saveSurveyQuestion(surveyId: string, id: string | null, in
 
 export async function moveSurveyQuestion(id: string, dir: 'up' | 'down'): Promise<ActionResult> {
   const { cu, ok } = await marketer('SurveyQuestion');
-  const q = ok && isId(id) ? await rawRecord(cu.org.id, 'SurveyQuestion', id) : null;
+  const q = ok && isId(id) ? await recordFor(cu, 'SurveyQuestion', id, 'edit') : null;
   if (!q) return bad();
   const all = (await rawRecords(cu.org.id, 'SurveyQuestion', eqData('survey', str(q.data.survey)), 500)).sort((a, b) => num(a.data.sequence) - num(b.data.sequence));
   const i = all.findIndex((x) => x.id === id);
@@ -596,6 +643,8 @@ export async function moveSurveyQuestion(id: string, dir: 'up' | 'down'): Promis
 export async function deleteSurveyQuestion(id: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('SurveyQuestion');
   if (!ok || !isId(id)) return bad();
+  const no = await notFor(cu, 'edit', ['SurveyQuestion', id]);
+  if (no) return no;
   const { deleteRecord } = await import('@/lib/data/records');
   return run(async () => {
     for (const d of await rawRecords(cu.org.id, 'SurveyQuestion', eqData('showIfQuestion', id), 100)) await patchData(cu.org.id, d.id, { showIfQuestion: null, showIfAnswer: null });
@@ -607,14 +656,16 @@ export async function deleteSurveyQuestion(id: string): Promise<ActionResult> {
 export async function reviewResponse(id: string, input: { notes?: string; reply?: string; done?: boolean }): Promise<ActionResult> {
   const cu = await requireUser();
   if (!isId(id) || !objectAccess(cu, 'SurveyResponse').edit) return bad();
+  const no = await notFor(cu, 'edit', ['SurveyResponse', id]);
+  if (no) return no;
   if (str(input?.reply)) {
     const { replyToRespondent } = await import('./surveys');
     return run(() => replyToRespondent(cu, id, str(input.reply)));
   }
   return run(async () => {
-    const r = await rawRecord(cu.org.id, 'SurveyResponse', id);
+    const r = await recordFor(cu, 'SurveyResponse', id, 'edit');
     if (!r) return { ok: false, error: 'Not found' };
-    const note = str(input?.notes) ? `${new Date().toISOString().slice(0, 16).replace('T', ' ')} ${cu.user.name ?? ''}: ${str(input.notes)}` : '';
+    const note = str(input?.notes) ? `${istMinute()} ${cu.user.name ?? ''}: ${str(input.notes)}` : '';
     await patchData(cu.org.id, id, { ...(note ? { reviewNotes: [str(r.data.reviewNotes), note].filter(Boolean).join('\n\n').slice(-4000) } : {}), ...(input?.done !== undefined ? { needsFollowUp: !input.done } : {}) });
     return { ok: true, message: note ? 'Note added' : 'Saved' };
   });
@@ -625,8 +676,10 @@ export async function reviewResponse(id: string, input: { notes?: string; reply?
 /* ------------------------------------------------------------------ */
 
 export async function journeyStatus(id: string, status: string): Promise<ActionResult> {
-  const { cu, ok } = await marketer('MarketingJourney');
-  if (!ok || !isId(id) || !['Active', 'Paused', 'Ended'].includes(status)) return bad();
+  const { cu, ok } = await (status === 'Active' ? sender : marketer)('MarketingJourney');
+  if (!ok || !isId(id) || !['Active', 'Paused', 'Ended'].includes(status)) return bad('You can’t change journeys');
+  const no = await notFor(cu, 'edit', ['MarketingJourney', id]);
+  if (no) return no;
   const { setJourneyStatus } = await import('./journeys');
   return run(() => setJourneyStatus(cu, id, status as 'Active' | 'Paused' | 'Ended'));
 }
@@ -634,6 +687,8 @@ export async function journeyStatus(id: string, status: string): Promise<ActionR
 export async function journeyTest(id: string, who: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('MarketingJourney');
   if (!ok || !isId(id)) return bad();
+  const no = await notFor(cu, 'edit', ['MarketingJourney', id]);
+  if (no) return no;
   const { testJourney } = await import('./journeys');
   return run(() => testJourney(cu, id, str(who)));
 }
@@ -641,6 +696,8 @@ export async function journeyTest(id: string, who: string): Promise<ActionResult
 export async function journeyTestNext(participantId: string): Promise<ActionResult> {
   const { cu, ok } = await marketer('MarketingJourney');
   if (!ok || !isId(participantId)) return bad();
+  const no = await notFor(cu, 'read', ['JourneyParticipant', participantId]);
+  if (no) return no;
   const { advanceTest } = await import('./journeys');
   return run(() => advanceTest(cu, participantId));
 }
@@ -649,6 +706,8 @@ export async function journeyTestNext(participantId: string): Promise<ActionResu
 export async function addJourneyStep(journeyId: string, input: Record<string, unknown>): Promise<ActionResult> {
   const { cu, ok } = await marketer('JourneyStep');
   if (!ok || !isId(journeyId)) return bad();
+  const no = await notFor(cu, 'edit', ['MarketingJourney', journeyId]);
+  if (no) return no;
   const allowed = ['name', 'action', 'parentStep', 'trigger', 'waitDays', 'waitHours', 'emailCampaign', 'smsCampaign', 'whatsappTemplate', 'mailingList', 'updateField', 'updateValue', 'content', 'condition'];
   const values = Object.fromEntries(Object.entries(input ?? {}).filter(([k, v]) => allowed.includes(k) && v !== ''));
   if (!str(values.action)) return bad('Choose what the step does');

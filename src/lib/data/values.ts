@@ -1,5 +1,5 @@
 /** Turn submitted values into stored values, per field type, with friendly errors. Server-only. */
-import { isValidGSTIN, isValidPAN, isValidPIN } from '@/lib/india';
+import { isValidGSTIN, isValidPAN, isValidPIN, istDay } from '@/lib/india';
 import type { FieldDef } from '@/lib/metadata/describe';
 import { encryptValue } from './crypto';
 
@@ -145,10 +145,28 @@ export function coerceValue(f: FieldDef, raw: unknown): unknown {
   }
 }
 
-/** Apply an auto-number display format: "INV-{00000}" + 42 → "INV-00042". Supports {YYYY}, {YY}, {MM}. */
-export function formatAutoNumber(format: string, n: number, now = new Date()): string {
+/** The financial year (April to March) a day falls in: 2027-03-31 → "26-27". */
+export function financialYear(day: string): string {
+  const [y, m] = day.split('-').map(Number);
+  const from = m >= 4 ? y : y - 1;
+  const two = (n: number) => String(n % 100).padStart(2, '0');
+  return `${two(from)}-${two(from + 1)}`;
+}
+
+/**
+ * The series a document dated `day` is numbered in, when the format has the financial year in it
+ * ({FY} = 26-27, {FY2} = 2627): numbers start again at 1 in each one. Null for any other format.
+ */
+export function numberSeries(format: string, day: string): string | null {
+  if (!/\{FY2?\}/.test(format)) return null;
+  const fy = financialYear(day);
+  return format.replace(/\{FY\}/g, fy).replace(/\{FY2\}/g, fy.replace('-', ''));
+}
+
+/** Apply an auto-number display format: "INV-{00000}" + 42 → "INV-00042". Supports {FY}, {FY2} (of `day`), {YYYY}, {YY}, {MM}. */
+export function formatAutoNumber(format: string, n: number, now = new Date(), day = istDay(now)): string {
   const ist = new Date(now.getTime() + 5.5 * 3600 * 1000);
-  return format
+  return (numberSeries(format, day) ?? format)
     .replace(/\{YYYY\}/g, String(ist.getUTCFullYear()))
     .replace(/\{YY\}/g, String(ist.getUTCFullYear()).slice(2))
     .replace(/\{MM\}/g, String(ist.getUTCMonth() + 1).padStart(2, '0'))

@@ -32,6 +32,7 @@ export async function addOptionalExtra(token: string, lineId: string, add: boole
     const q = await openQuote(token);
     if (!q) return { ok: false, error: 'This link is no longer valid' };
     if (!acceptable(q.record.values)) return { ok: false, error: 'This quotation can no longer be changed' };
+    // eslint-disable-next-line no-restricted-syntax -- The customer’s own link: the line must belong to its quotation.
     const line = await rawRecord(q.cu.org.id, 'QuotationLine', lineId);
     if (!line || line.data.quotation !== q.id) return { ok: false, error: 'Invalid request' };
     // Only lines offered as extras can be added or taken off again.
@@ -80,6 +81,7 @@ export async function changeQuoteQuantity(token: string, lineId: string, quantit
     if (!q) return { ok: false, error: 'This link is no longer valid' };
     if (!portalOf(q.cu).editQuantities) return { ok: false, error: 'Quantities can’t be changed here; please contact us' };
     if (!acceptable(q.record.values)) return { ok: false, error: 'This quotation can no longer be changed' };
+    // eslint-disable-next-line no-restricted-syntax -- The customer’s own link: the line must belong to its quotation.
     const line = await rawRecord(q.cu.org.id, 'QuotationLine', lineId);
     if (!line || line.data.quotation !== q.id || line.data.isOptional === true) return { ok: false, error: 'Invalid request' };
     await saveRecord(q.cu, 'QuotationLine', lineId, { quantity: Math.round(quantity * 1000) / 1000 });

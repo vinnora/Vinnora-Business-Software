@@ -7,11 +7,13 @@ import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { openShareToken, siteOrigin } from '@/lib/crm/share-link';
 import { saveRecord } from '@/lib/data/records';
 import { records, type FinanceSettings } from '@/lib/db/schema';
+import { audit } from '@/lib/audit/log';
 import { loadIndiaSetup } from './chart';
+import { saveOpening } from './opening';
 import { refreshRates, runDaily } from './daily';
 import { invoiceValues } from './hooks';
 import { ACCENTS, DEFAULT_QR, QR_DOCUMENTS, isUpiId } from './settings';
-import { adminContext, isoDay, num, patchFinance, rawRecords, str } from './system';
+import { adminContext, isForeign, isoDay, num, patchFinance, rawRecords, str } from './system';
 
 export type FinanceResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -28,6 +30,18 @@ const guard = async (fn: () => Promise<FinanceResult>): Promise<FinanceResult> =
     return { ok: false, error: e instanceof Error ? e.message : 'Something went wrong' };
   }
 };
+
+/** Settings → Accounting & Payments → Opening balances: the whole trial balance, or nothing. */
+export async function saveOpeningBalances(entries: { id: string; debit: number; credit: number }[]): Promise<FinanceResult> {
+  return guard(async () => {
+    const cu = await requireFinanceAdmin();
+    if (!Array.isArray(entries) || entries.length > 5000) return { ok: false, error: 'Invalid request' };
+    const r = await saveOpening(cu, entries);
+    if (r.changed) await audit(cu, { category: 'data', action: 'books.opening-balances', summary: `Changed the opening balance of ${r.changed} account${r.changed === 1 ? '' : 's'}`, details: { entries: entries.filter((e) => e.debit || e.credit) } });
+    revalidatePath('/setup/finance', 'layout');
+    return { ok: true, message: [r.changed ? 'Opening balances saved.' : 'Nothing changed.', ...r.warnings].join(' ') };
+  });
+}
 
 const isDay = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const isColor = (v: unknown) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
@@ -137,6 +151,7 @@ export async function reportPayment(token: string, input: { utr: string; amount:
     if (seen.length) return { ok: true, message: 'We already have this payment. Thank you!' };
     const inv = await invoiceValues(actor, opened.id);
     if (!inv) return { ok: false, error: 'Invoice not found' };
+    if (isForeign(inv.values)) return { ok: false, error: 'This invoice is not in rupees. Please write to us about your payment.' };
     const due = num(inv.values.balanceDue);
     const amount = Math.round(num(input.amount) * 100) / 100;
     if (!(amount > 0) || amount > due + 1) return { ok: false, error: `Enter an amount up to ${due.toFixed(2)}` };

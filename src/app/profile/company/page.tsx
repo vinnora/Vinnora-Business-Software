@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { CompanyForm } from '@/components/profile/forms';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { managesPlan, requireUser } from '@/lib/auth/current';
 import { STATES } from '@/lib/india';
 import type { Metadata } from 'next';
 
@@ -15,7 +15,7 @@ export default function CompanyPage() {
 }
 
 async function Company() {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   const o = cu.org;
   return (
     <div className="space-y-4">
@@ -24,7 +24,7 @@ async function Company() {
         <p className="text-sm text-muted">Business details used across the CRM, quotations and invoices.</p>
       </div>
       <CompanyForm
-        readOnly={!hasSystemPermission(cu, 'customizeApplication')}
+        readOnly={!managesPlan(cu)}
         initial={{
           name: o.name,
           legalName: o.legalName ?? '',

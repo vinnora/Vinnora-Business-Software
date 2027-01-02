@@ -56,7 +56,9 @@ async function mergeNow(cu: CU, apiName: string, masterId: string, ids: string[]
   }
 
   // What is in the books is cancelled, never merged away.
-  const { deleteRefusal } = await import('@/lib/finance/issued');
+  const { deleteRefusal, isLocked, isSample } = await import('@/lib/finance/issued');
+  const kept = raw.get(masterId)!;
+  if (!isSample(cu, masterId) && (await isLocked(cu, apiName, masterId, kept))) throw new RecordError(`${kept.name} is already in the books, so nothing can be merged into it.`);
   for (const o of others) {
     const row = raw.get(o.record.id)!;
     const no = await deleteRefusal(cu, apiName, { id: o.record.id, name: String(row.name ?? ''), ownerId: null, data: row });

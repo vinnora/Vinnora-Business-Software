@@ -229,7 +229,7 @@ async function Analysis({ cu, base, days }: { cu: CUser; base: string; days: num
   const orgId = cu.org.id;
   const to = today();
   const from = addDays(to, -(days - 1));
-  const [people, sheets, projects] = await Promise.all([hoursByPerson(orgId, from, to), rawRecords(orgId, 'Timesheet', sql`${records.data}->>'workDate' between ${from} and ${to}`, 100000), rawRecords(orgId, 'Project', undefined, 5000)]);
+  const [people, sheets, projects] = await Promise.all([hoursByPerson(orgId, from, to, cu.org.timezone || undefined), rawRecords(orgId, 'Timesheet', sql`${records.data}->>'workDate' between ${from} and ${to}`, 100000), rawRecords(orgId, 'Project', undefined, 5000)]);
   const byProject = new Map<string, RawRecord[]>();
   for (const s of sheets) byProject.set(str(s.data.project), [...(byProject.get(str(s.data.project)) ?? []), s]);
   const projName = new Map(projects.map((p) => [p.id, p.name]));
@@ -316,7 +316,7 @@ async function Leaderboard({ cu }: { cu: CUser }) {
   const to = today();
   const from = `${to.slice(0, 7)}-01`;
   const target = tsSettings(cu.org.settings).billingTarget ?? 80;
-  const people = (await hoursByPerson(cu.org.id, from, to)).map((p) => ({ ...p, rate: p.expected ? Math.round((p.billable / p.expected) * 100) : 0 })).sort((a, b) => b.rate - a.rate);
+  const people = (await hoursByPerson(cu.org.id, from, to, cu.org.timezone || undefined)).map((p) => ({ ...p, rate: p.expected ? Math.round((p.billable / p.expected) * 100) : 0 })).sort((a, b) => b.rate - a.rate);
   return (
     <Section title={`Billing rate this month (target ${target}%)`} hint="Billable hours as a share of the hours each person is expected to work. Set the target in Settings.">
       {people.length ? (

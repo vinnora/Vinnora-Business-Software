@@ -6,18 +6,19 @@
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
 import { getDb, inTransaction, inTransactionNow } from '@/lib/db';
-import { fields as fieldsTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
+import { fields as fieldsTable, numberSeries as seriesTable, objects, records, recordTypes, users, validationRules, type FilterCondition } from '@/lib/db/schema';
 import { compile, evaluate, FormulaError, type Value } from '@/lib/formula/engine';
 import { describeObject, type FieldDef, type ObjectDef } from '@/lib/metadata/describe';
 import { isComputed, isRelationship } from '@/lib/metadata/field-types';
-import { stateCodeOf, STATES } from '@/lib/india';
+import { istDay, stateCodeOf, STATES } from '@/lib/india';
+import { withLock } from '@/lib/db/lock';
 import { reportError } from '@/lib/ops/report';
 import { AccessError, fieldAccess, objectAccess, recordAccess } from './access';
 import { matchCondition, resolveToken } from './conditions';
 import { decryptValue, maskValue } from './crypto';
 import { findDuplicates, type DuplicateMatchResult } from './duplicates';
 import { writeHistory } from './history';
-import { coerceValue, FieldValueError, formatAutoNumber, isBlank } from './values';
+import { coerceValue, FieldValueError, formatAutoNumber, isBlank, numberSeries } from './values';
 import { afterDelete, afterSave, beforeSave, type SaveChannel } from '@/lib/crm/hooks';
 import { isManagedField } from '@/lib/crm/scoring';
 import { planLimitReason } from '@/lib/plan-limits';
@@ -85,6 +86,8 @@ export interface SaveOptions {
   channel?: SaveChannel;
   /** Sample data: don't run automations (emails, WhatsApp) or send webhooks. */
   quiet?: boolean;
+  /** Records brought over from other software: a number given for an auto-numbered record is kept. Goes with quiet. */
+  history?: boolean;
   /**
    * Internal (people rules): whose access the save is checked against, when the caller has already
    * decided this person may make the change (a manager approving their team's time off). Rules,
@@ -417,9 +420,18 @@ export interface ListOptions {
   parentId?: string;
 }
 
+/** May this person filter and sort on a field? Doing so on one they can't see would give its values away. */
+export function canQueryField(cu: CU, obj: ObjectDef, field: string): boolean {
+  const f = obj.byApi[field];
+  return !f || f.isSystem || fieldAccess(cu, obj.apiName, field).read;
+}
+
 export async function listRecords(cu: CU, apiName: string, o: ListOptions = {}) {
   const obj = await requireObject(cu, apiName);
   if (!objectAccess(cu, apiName).read) throw new RecordError(`You don't have access to ${obj.pluralLabel}`, 403);
+  for (const field of [...(o.filters ?? []).map((f) => f.field), o.sortField, o.parentField]) {
+    if (field && !canQueryField(cu, obj, field)) throw new RecordError(`You don't have access to the field ${field}`, 403);
+  }
   const db = await getDb();
   const where: (SQL | undefined)[] = [eq(records.orgId, cu.org.id), eq(records.objectId, obj.id), eq(records.isDeleted, false), visibilityFilter(cu, obj)];
   if (o.scope === 'mine') where.push(eq(records.ownerId, cu.user.id));
@@ -429,7 +441,8 @@ export async function listRecords(cu: CU, apiName: string, o: ListOptions = {}) 
 
   const pageSize = Math.min(Math.max(o.pageSize || 25, 1), 200);
   const page = Math.max(o.page || 1, 1);
-  const sortField = o.scope === 'recent' ? 'updatedAt' : o.sortField || 'updatedAt';
+  // Only real fields: anything else stored with the record is not for sorting on.
+  const sortField = o.scope === 'recent' || !o.sortField || !obj.byApi[o.sortField] ? 'updatedAt' : o.sortField;
   const dir = o.sortDir === 'asc' ? asc : desc;
   const sortCol =
     sortField === 'name' ? records.name : sortField === 'createdAt' ? records.createdAt : sortField === 'updatedAt' ? records.updatedAt : sql`${records.data}->>${sortField}`;
@@ -527,6 +540,71 @@ async function nextAutoNumber(objectId: string, field: FieldDef | null): Promise
   return Number((r.s as { nextNumber?: number }).nextNumber) - 1;
 }
 
+/** The date that decides a document's financial year; other records are numbered by the day they are made. */
+const NUMBER_DATE: Record<string, string> = { Invoice: 'invoiceDate', CreditNote: 'noteDate' };
+
+/** The next record name. A format with the financial year in it has its own run of numbers each year. */
+async function nextName(obj: ObjectDef, values: Record<string, unknown>): Promise<string> {
+  const format = obj.autoNumberFormat || '{0000}';
+  const date = String(values[NUMBER_DATE[obj.apiName]] ?? '').slice(0, 10);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : istDay();
+  const series = numberSeries(format, day);
+  return formatAutoNumber(format, series ? await nextInSeries(obj.id, series) : await nextAutoNumber(obj.id, null), new Date(), day);
+}
+
+/** Finds the running number in a name made with this format. */
+function numberIn(format: string): RegExp {
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const [before, after = ''] = format.split(/\{0+\}/).map((s) => escape(s.replace(/\{(YYYY|YY|MM)\}/g, '#$1#')).replace(/#YYYY#/g, '\\d{4}').replace(/#(YY|MM)#/g, '\\d{2}'));
+  return new RegExp(`^${before}(\\d+)${after}$`);
+}
+
+/** A number from other software, kept as it is: never one already used, and ours carry on after it. */
+async function keptNumber(obj: ObjectDef, name: string, values: Record<string, unknown>): Promise<string> {
+  const db = await getDb();
+  return withLock(`number:${obj.id}`, async () => {
+    const [dup] = await db.select({ id: records.id }).from(records).where(and(eq(records.objectId, obj.id), eq(records.isDeleted, false), sql`lower(${records.name}) = lower(${name})`)).limit(1);
+    if (dup) throw new RecordError('Please fix the highlighted fields', 400, { name: `${obj.nameFieldLabel || 'Number'} "${name}" is already used` });
+    const format = obj.autoNumberFormat || '{0000}';
+    const date = String(values[NUMBER_DATE[obj.apiName]] ?? '').slice(0, 10);
+    const series = numberSeries(format, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : istDay());
+    const n = Number(numberIn(series ?? format).exec(name)?.[1] ?? 0);
+    if (n > 0 && n < 1e9) {
+      // A year with no numbers yet starts after the highest one it finds.
+      if (series) await db.update(seriesTable).set({ next: sql`greatest(${seriesTable.next}, ${n + 1})` }).where(and(eq(seriesTable.objectId, obj.id), eq(seriesTable.series, series)));
+      else await db.update(objects).set({ autoNumberNext: sql`greatest(${objects.autoNumberNext}, ${n + 1})` }).where(eq(objects.id, obj.id));
+    }
+    return name;
+  });
+}
+
+/** Taken inside the save's own transaction: a save that fails gives its number back, so there are no gaps. */
+async function nextInSeries(objectId: string, series: string): Promise<number> {
+  const db = await getDb();
+  const take = async () => {
+    const [r] = await db
+      .update(seriesTable)
+      .set({ next: sql`${seriesTable.next} + 1` })
+      .where(and(eq(seriesTable.objectId, objectId), eq(seriesTable.series, series)))
+      .returning({ next: seriesTable.next });
+    return r ? r.next - 1 : null;
+  };
+  return (
+    (await take()) ??
+    withLock(`series:${objectId}:${series}`, async () => {
+      const made = await take();
+      if (made !== null) return made;
+      // First of the series: after any number already used in it, deleted documents included.
+      const used = numberIn(series);
+      const start = series.split('{')[0];
+      const names = await db.select({ name: records.name }).from(records).where(and(eq(records.objectId, objectId), sql`starts_with(${records.name}, ${start})`));
+      const highest = names.reduce((m, r) => Math.max(m, Number(used.exec(r.name ?? '')?.[1] ?? 0)), 0);
+      await db.insert(seriesTable).values({ objectId, series, next: highest + 2 });
+      return highest + 1;
+    })
+  );
+}
+
 /** Active alert rules of one type whose condition is TRUE for these values. */
 async function matchingAlertRules(cu: CU, obj: ObjectDef, type: 'error' | 'success', values: Record<string, unknown>, prior: Record<string, unknown> | null) {
   const db = await getDb();
@@ -583,6 +661,8 @@ export async function allOrNothing<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function saveLocked(cu: CU, apiName: string, id: string | null, input: Record<string, unknown>, opts: SaveOptions): Promise<{ id: string; notices: string[] }> {
+  // One save of an invoice or note at a time, from reading its status to giving it its number.
+  if (id && DEFERRED_NUMBERING.includes(apiName)) return withLock(`save:${id}`, () => saveNow(cu, apiName, id, input, opts));
   if (apiName !== 'StockMove') return saveNow(cu, apiName, id, input, opts);
   // One movement of a product at a time, from the check that there is enough to the new balance.
   const { rawRecord } = await import('@/lib/finance/system');
@@ -603,7 +683,7 @@ async function saveNow(cu: CU, apiName: string, id: string | null, input: Record
     if (!found.record.access.edit) throw new RecordError(`You can't edit this ${obj.label.toLowerCase()}`, 403);
   } else if (!oa.create) {
     throw new RecordError(`You can't create ${obj.pluralLabel.toLowerCase()}`, 403);
-  } else if (!opts.quiet) {
+  } else if (!opts.quiet || opts.history) {
     // Sample data (quiet) is exempt; it doesn't count against the plan either.
     const overLimit = await planLimitReason(cu, apiName);
     if (overLimit) throw new RecordError(overLimit, 402);
@@ -758,12 +838,13 @@ async function saveNow(cu: CU, apiName: string, id: string | null, input: Record
   // are thrown away leave no gaps in the legal sequence. Drafts carry a temporary "Draft-" name.
   const confirmNumbered = obj.nameFieldType === 'autonumber' && DEFERRED_NUMBERING.includes(obj.apiName) && financeOf(cu.org.settings).numberOnConfirm;
   const isDraftNow = next.status === 'Draft' || next.status === 'Cancelled';
+  const own = opts.history ? String(input.name ?? '').trim().slice(0, 80) : '';
   if (!existing && obj.nameFieldType === 'autonumber') {
-    name = confirmNumbered && isDraftNow
+    name = own ? await keptNumber(obj, own, next) : confirmNumbered && isDraftNow
       ? `Draft-${Date.now().toString(36).slice(-5).toUpperCase()}${Math.random().toString(36).slice(2, 4).toUpperCase()}`
-      : formatAutoNumber(obj.autoNumberFormat || '{0000}', await nextAutoNumber(obj.id, null));
+      : await nextName(obj, next);
   } else if (existing && confirmNumbered && existing.name.startsWith('Draft-') && !isDraftNow) {
-    name = formatAutoNumber(obj.autoNumberFormat || '{0000}', await nextAutoNumber(obj.id, null));
+    name = await nextName(obj, next);
   } else if (existing && obj.nameFieldType === 'autonumber') {
     name = existing.name;
   }
@@ -837,19 +918,27 @@ interface Doomed {
 /** The records on Parent Links below one, all the way down. */
 async function childrenOf(cu: CU, apiName: string, id: string): Promise<Doomed[]> {
   const db = await getDb();
-  const all = await db.select({ apiName: objects.apiName }).from(objects).where(eq(objects.orgId, cu.org.id));
-  const links: { child: ObjectDef; field: string; parent: string }[] = [];
-  for (const o of all) {
-    const child = await describeObject(cu.org.id, o.apiName);
-    for (const f of child?.fields ?? []) if (f.type === 'masterdetail' && f.settings.referenceTo) links.push({ child: child!, field: f.apiName, parent: f.settings.referenceTo });
-  }
+  const all = await db
+    .select({ object: objects.apiName, field: fieldsTable.apiName, settings: fieldsTable.settings })
+    .from(fieldsTable)
+    .innerJoin(objects, eq(objects.id, fieldsTable.objectId))
+    .where(and(eq(fieldsTable.orgId, cu.org.id), eq(fieldsTable.type, 'masterdetail')));
+  const linksTo = async (parent: string) => {
+    const links: { child: ObjectDef; field: string }[] = [];
+    for (const f of all) {
+      if (f.settings.referenceTo !== parent) continue;
+      const child = await describeObject(cu.org.id, f.object);
+      if (child?.byApi[f.field]) links.push({ child, field: f.field });
+    }
+    return links;
+  };
   const out: Doomed[] = [];
   const seen = new Set([id]);
   let level = [{ apiName, id }];
   while (level.length) {
     const next: typeof level = [];
     for (const p of level) {
-      for (const l of links.filter((x) => x.parent === p.apiName)) {
+      for (const l of await linksTo(p.apiName)) {
         const kids = await db
           .select({ id: records.id, name: records.name, data: records.data })
           .from(records)
@@ -871,11 +960,11 @@ async function childrenOf(cu: CU, apiName: string, id: string): Promise<Doomed[]
  * Move to the recycle bin. Children on a Parent Link go with the parent. Refused, for the record and
  * everything under it alike, when one of them is in the books or is completed stock.
  */
-export function deleteRecord(cu: CU, apiName: string, id: string): Promise<void> {
-  return allOrNothing(() => deleteNow(cu, apiName, id));
+export function deleteRecord(cu: CU, apiName: string, id: string, quiet = false): Promise<void> {
+  return allOrNothing(() => deleteNow(cu, apiName, id, quiet));
 }
 
-async function deleteNow(cu: CU, apiName: string, id: string) {
+async function deleteNow(cu: CU, apiName: string, id: string, quiet: boolean) {
   const { object: obj, record } = await getRecord(cu, apiName, id);
   if (!record.access.delete) throw new RecordError(`You can't delete this ${obj.label.toLowerCase()}`, 403);
   const db = await getDb();
@@ -884,6 +973,8 @@ async function deleteNow(cu: CU, apiName: string, id: string) {
   // Loaded lazily: the finance rules import this module.
   const { deleteRefusal } = await import('@/lib/finance/issued');
   for (const d of [{ obj, id, name: row.name, values: row.data }, ...kids]) {
+    // The lines of an invoice brought forward go with it; on their own they stay.
+    if (d.id !== id && row.data.isOpening === true) continue;
     const no = await deleteRefusal(cu, d.obj.apiName, { id: d.id, name: d.name, ownerId: null, data: d.values });
     if (no) throw new RecordError(no);
   }
@@ -892,7 +983,7 @@ async function deleteNow(cu: CU, apiName: string, id: string) {
     .set({ isDeleted: true, deletedAt: new Date(), updatedById: cu.user.id })
     .where(and(eq(records.orgId, cu.org.id), inArray(records.id, [id, ...kids.map((k) => k.id)])));
   if (obj.trackHistory) await writeHistory(cu, obj, id, null, null, 'deleted');
-  await afterDelete(cu, obj, id, record.values);
+  await afterDelete(cu, obj, id, record.values, quiet);
 }
 
 /** In-memory version of a filter condition (roll-up filters, workflow criteria). */

@@ -5,12 +5,15 @@
  */
 import { isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
 import { eqData } from '@/lib/inventory/stock';
-import { employeeOfUser, hrSave, isHr, personSave, pinHash, scheduleOf, weekday, type Values } from './common';
+import { employeeOfUser, hrSave, isHr, personSave, pinHash, scheduleOf, weekday, type Schedule, type Values } from './common';
 
 type Result = { ok: true; message: string; state?: 'in' | 'out' } | { ok: false; error: string };
 
 /** The calendar day of a moment in a time zone. */
-export const dayIn = (iso: string, tz = 'Asia/Kolkata') => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+export const dayIn = (iso: string, tz = 'Asia/Kolkata') => !Number.isFinite(Date.parse(iso)) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+
+/** The day a shift counts for: the day it starts, where the employee works. A night shift stays on that day. */
+export const shiftDay = (cu: CU, s: Schedule, checkIn: unknown) => dayIn(str(checkIn), s.timezone || cu.org.timezone || 'Asia/Kolkata');
 
 export async function attendanceBeforeSave(cu: CU, next: Values, isNew: boolean, errors: Record<string, string>) {
   const orgId = cu.org.id;
@@ -32,10 +35,10 @@ export async function attendanceBeforeSave(cu: CU, next: Values, isNew: boolean,
   next.workedHours = hours;
   const emp = isId(next.employee) ? await rawRecord(orgId, 'Employee', next.employee) : null;
   const s = await scheduleOf(orgId, emp);
-  const day = dayIn(str(next.checkIn), s.timezone || cu.org.timezone || 'Asia/Kolkata');
+  const day = shiftDay(cu, s, next.checkIn);
   // Overtime: beyond the day's scheduled hours (all of it on a day off), counting the day's other entries.
   const others = isId(next.employee)
-    ? (await rawRecords(orgId, 'Attendance', eqData('employee', str(next.employee)), 3000)).filter((x) => x.data.checkIn !== next.checkIn && dayIn(str(x.data.checkIn), s.timezone) === day && num(x.data.workedHours) > 0)
+    ? (await rawRecords(orgId, 'Attendance', eqData('employee', str(next.employee)), 3000)).filter((x) => x.data.checkIn !== next.checkIn && shiftDay(cu, s, x.data.checkIn) === day && num(x.data.workedHours) > 0)
     : [];
   const before = others.filter((x) => str(x.data.checkIn) < str(next.checkIn)).reduce((t, x) => t + num(x.data.workedHours), 0);
   const scheduled = s.flexible ? 24 : s.hours[weekday(day)];
@@ -46,7 +49,7 @@ export async function attendanceBeforeSave(cu: CU, next: Values, isNew: boolean,
 export async function attendanceAfterSave(cu: CU, saved: Values) {
   const orgId = cu.org.id;
   if (!isId(saved.employee)) return;
-  const day = str(saved.checkIn).slice(0, 10);
+  const day = shiftDay(cu, await scheduleOf(orgId, await rawRecord(orgId, 'Employee', saved.employee)), saved.checkIn);
   for (const p of await rawRecords(orgId, 'Payslip', eqData('employee', saved.employee), 200)) {
     if (p.data.status !== 'Draft' || p.data.outdated === true) continue;
     const run = isId(p.data.payrollRun) ? await rawRecord(orgId, 'PayrollRun', p.data.payrollRun) : null;

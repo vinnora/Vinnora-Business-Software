@@ -10,10 +10,11 @@ import { requireUser } from '@/lib/auth/current';
 import { sendEmail } from '@/lib/automation/senders';
 import { isPrintable, PRINTABLE } from '@/lib/crm/documents';
 import { sharePath, siteOrigin } from '@/lib/crm/share-link';
+import { emailOn } from '@/lib/data/record-guard';
 import { getRecord, RecordError } from '@/lib/data/records';
-import { formatDateIN, formatINR } from '@/lib/india';
+import { formatDateIN, formatINR, formatMoney } from '@/lib/india';
 import { hostedPayLinks, upiFor } from './pay-links';
-import { isId, num, patchData, rawRecord, str } from './system';
+import { currencyOf, isForeign, isId, num, patchData, rawRecord, str } from './system';
 
 export type EmailResult = { ok: true; message: string } | { ok: false; error: string };
 
@@ -25,10 +26,8 @@ export async function documentRecipient(object: string, id: string): Promise<str
   if (!isPrintable(object)) return '';
   try {
     const { record } = await getRecord(cu, object, id);
-    const contact = isId(record.values.contact) ? await rawRecord(cu.org.id, 'Contact', record.values.contact) : null;
-    const customer = isId(record.values.customer) ? await rawRecord(cu.org.id, 'Customer', record.values.customer) : null;
-    const vendor = isId(record.values.vendor) ? await rawRecord(cu.org.id, 'Vendor', record.values.vendor) : null;
-    return str(contact?.data.email) || str(customer?.data.email) || str(vendor?.data.email);
+    const v = record.values;
+    return (await emailOn(cu, 'Contact', v.contact)) || (await emailOn(cu, 'Customer', v.customer)) || (await emailOn(cu, 'Vendor', v.vendor));
   } catch {
     return '';
   }
@@ -69,16 +68,18 @@ export async function emailDocument(object: string, id: string, to: string, appH
     '',
     isPo && title === 'Request for Quotation'
       ? `Please send us your best prices and delivery dates for request for quotation ${number} from ${org.legalName || org.name}.`
-      : `Please find ${title.toLowerCase()} ${number} from ${org.legalName || org.name}${total ? ` for ${formatINR(total)}` : ''}.`,
+      : `Please find ${title.toLowerCase()} ${number} from ${org.legalName || org.name}${total ? ` for ${formatMoney(total, await currencyOf(org.id, v))}` : ''}.`,
     ...(note ? ['', note] : []),
     '',
     `View or download it: ${origin}${sharePath(object, id)}`,
   ];
-  if (due > 0) {
+  // The online ways to pay take rupees.
+  if (due > 0 && !isForeign(v)) {
     lines.push('', `Amount due: ${formatINR(due)}${v.dueDate ? `, by ${formatDateIN(v.dueDate)}` : ''}.`, `Pay online: ${origin}${sharePath('Invoice', id)}/pay`);
     const upi = upiFor(cu, number, due);
     if (upi) lines.push(`Pay with Google Pay, PhonePe, Paytm or any UPI app to ${upi.upiId}. On your phone, this link opens your UPI app: ${upi.link}`);
     for (const h of await hostedPayLinks(org.id, number, due)) lines.push(`Pay by card or net banking with ${h.provider}: ${h.url}`);
+    // eslint-disable-next-line no-restricted-syntax -- The note printed with this invoice, which the person can read.
     const term = isId(v.paymentTerm) ? await rawRecord(org.id, 'PaymentTerm', v.paymentTerm) : null;
     if (str(term?.data.printNote)) lines.push('', str(term?.data.printNote));
   }

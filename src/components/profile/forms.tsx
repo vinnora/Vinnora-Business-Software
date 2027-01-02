@@ -56,7 +56,18 @@ function useSave() {
 
 export function MyProfileForm({ initial }: { initial: MyProfileInput }) {
   const [v, setV] = useState(initial);
+  const [password, setPassword] = useState('');
   const { pending, run, status } = useSave();
+  const moving = v.email.trim().toLowerCase() !== initial.email.toLowerCase();
+  const save = () =>
+    run(
+      () => updateMyProfile({ ...v, password }),
+      () => {
+        // The old email stays until the link sent to the new one is opened.
+        setV({ ...v, email: initial.email });
+        setPassword('');
+      },
+    );
   return (
     <section className="card p-5">
       <h2 className="font-semibold">Personal details</h2>
@@ -67,15 +78,20 @@ export function MyProfileForm({ initial }: { initial: MyProfileInput }) {
         <Field label="Job title">
           <input className="field-input" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} placeholder="e.g. Sales Manager" />
         </Field>
-        <Field label="Email *" hint="You sign in with this email.">
+        <Field label="Email *" hint={moving ? 'We send a link to the new address. It is used once you open it.' : 'You sign in with this email.'}>
           <input className="field-input" type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} autoComplete="email" />
         </Field>
         <Field label="Mobile">
           <input className="field-input" type="tel" value={v.phone} onChange={(e) => setV({ ...v, phone: e.target.value })} placeholder="98765 43210" autoComplete="tel" />
         </Field>
+        {moving && (
+          <Field label="Current password *" hint="Needed to change your email.">
+            <input className="field-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+          </Field>
+        )}
       </div>
       <div className="mt-5 flex items-center gap-3">
-        <button className="btn-primary" disabled={pending} onClick={() => run(() => updateMyProfile(v))}>
+        <button className="btn-primary" disabled={pending || (moving && !password)} onClick={save}>
           {pending ? 'Saving…' : 'Save'}
         </button>
         {status}

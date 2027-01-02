@@ -22,8 +22,9 @@ import { isBusinessType } from '@/lib/crm/business-type';
 import { applyBusinessType } from '@/lib/crm/business-type-apply';
 import { isValidGSTIN, stateCodeOf } from '@/lib/india';
 import { getCurrentUser } from './current';
-import { forgetGoogleSignup, pendingGoogleSignup } from './google';
-import { checkResetToken, resetToken } from './password-reset';
+import { sendConfirmLink, acceptConfirmToken } from './email-confirm';
+import { connectWaitingGoogle, forgetGoogleSignup, pendingGoogleSignup, userByGoogle } from './google';
+import { checkResetToken, forgetResetCode, resetToken, startResetCode, tradeResetCode } from './password-reset';
 import { ACCOUNT_TRIES, ADDRESS_TRIES, clearLimit, giveBack, limitKey, RESET_TRIES, take, waitText } from './limits';
 import { knownDevice } from './known-device';
 import { destroySession, endSessions } from './session';
@@ -81,7 +82,7 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
   const q = quote({ apps, plan, months, users: logins });
   if (plan === 'starter' && apps.length > 1) return fail('The free plan has one app. Choose one, or a paid plan for more.', 2);
 
-  if (await userByEmail(d.email)) return fail('An account with this email already exists. Sign in instead.', 0);
+  if ((await userByEmail(d.email)) || (google && (await userByGoogle(google.sub)))) return fail('An account with this email already exists. Sign in instead.', 0);
 
   // Google users get an unusable random password; "Forgot password" can set a real one later.
   const passwordHash = await bcrypt.hash(google ? randomBytes(32).toString('hex') : raw.password, 12);
@@ -113,7 +114,7 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
       .returning({ id: orgs.id });
     const { adminProfileId } = await seedWorkspace(tx as never, org.id, industry);
     await applyBusinessType(tx as never, org.id, sells);
-    const [u] = await tx.insert(users).values({ orgId: org.id, name: d.name, email: d.email, passwordHash, profileId: adminProfileId, title: 'Administrator' }).returning({ id: users.id });
+    const [u] = await tx.insert(users).values({ orgId: org.id, name: d.name, email: d.email, passwordHash, emailUnconfirmed: !google, googleSub: google?.sub ?? null, profileId: adminProfileId, title: 'Administrator' }).returning({ id: users.id });
     return { orgId: org.id, userId: u.id, name: d.name, email: d.email };
   });
   await audit(admin, {
@@ -123,8 +124,19 @@ export async function signup(_prev: AuthState, form: FormData): Promise<AuthStat
     details: { company: d.company, industry, apps, plan, months, method: google ? 'google' : 'password' },
   });
 
-  if (google) await forgetGoogleSignup();
-  redirect(`/login?created=${google ? 'google' : '1'}`);
+  if (google) {
+    await forgetGoogleSignup();
+    redirect('/login?created=google');
+  }
+  const problem = await sendConfirmLink({ id: admin.userId, name: d.name, email: d.email, passwordHash });
+  redirect(`/login?created=${problem ? 'unsent' : '1'}`);
+}
+
+/** The button on /confirm-email. */
+export async function confirmEmail(_prev: AuthState, form: FormData): Promise<AuthState> {
+  const r = await acceptConfirmToken(form.get('token'));
+  if (!r.ok) return { error: r.error };
+  redirect(`/login?confirmed=${r.changed ? 'changed' : '1'}`);
 }
 
 /** Compared when the email is unknown, so that takes as long as a wrong password. Of a random password nobody has. */
@@ -154,6 +166,7 @@ export async function login(_prev: AuthState, form: FormData): Promise<AuthState
   if (address) await giveBack(address, ADDRESS_TRIES);
   const r = await startSession(user, 'password', safeNext(String(form.get('next') ?? '')));
   if ('error' in r) return { error: r.error, fields: { email } };
+  if (await connectWaitingGoogle(user)) await audit({ orgId: user.orgId, userId: user.id, name: user.name, email: user.email }, { category: 'sign-in', action: 'google.connected', summary: 'Connected their Google account', href: '/profile' });
   redirect(r.go);
 }
 
@@ -168,33 +181,51 @@ export async function logout() {
 /* Forgot password                                                     */
 /* ------------------------------------------------------------------ */
 
-const SENT = 'If an account uses that email, a link to reset the password is on its way. It works for one hour.';
-
-/** Emails a reset link. Says the same whether or not the email has an account. */
+/** Emails a reset link and a code. Says the same whether or not the email has an account. */
 export async function requestPasswordReset(_prev: AuthState, form: FormData): Promise<AuthState> {
   const email = String(form.get('email') ?? '').trim().toLowerCase();
   if (!z.string().email().safeParse(email).success) return { error: 'Enter the email you sign in with', fields: { email } };
   // A few an hour for one address: enough for a slow inbox, too few to flood it.
   const wait = await take(limitKey('reset', email), RESET_TRIES);
-  const user = wait ? null : await userByEmail(email);
-  if (user?.isActive) {
+  if (wait) return { error: `We have sent several emails already. Look in your inbox and spam folder, or wait ${waitText(wait)} for another.`, fields: { email } };
+  const found = await userByEmail(email);
+  const user = found?.isActive ? found : null;
+  const code = await startResetCode(email, user);
+  if (user) {
     const link = `${await siteOrigin()}/reset-password?token=${encodeURIComponent(await resetToken(user))}`;
     const r = await sendEmail({
       fromName: 'Vinnora',
       account: true,
       to: [user.email],
       subject: 'Reset your Vinnora password',
-      text: `Hello ${user.name.split(' ')[0]},\n\nSomeone (hopefully you) asked to reset the password for ${user.email}.\n\nChoose a new password here:\n${link}\n\nThe link works for one hour, once. If you didn't ask for this, ignore this email; your password stays the same.\n\nVinnora`,
+      text: `Hello ${user.name.split(' ')[0]},\n\nSomeone (hopefully you) asked to reset the password for ${user.email}.\n\nYour code is ${code}\nType it on the page where you asked for it. It works for 10 minutes.\n\nOr choose a new password with this link, which works for one hour, once:\n${link}\n\nNobody at Vinnora will ask you for this code. If you didn't ask for this, ignore this email; your password stays the same.\n\nVinnora`,
     }).catch((e: Error) => ({ status: 'failed' as const, message: e.message }));
     // Without an email service in development, the link goes to the server log instead.
-    if (r.status !== 'done' && process.env.NODE_ENV !== 'production') console.info(`[password reset] ${user.email}: ${link}`);
+    if (r.status !== 'done' && process.env.NODE_ENV !== 'production') console.info(`[password reset] ${user.email}: ${code} or ${link}`);
     if (r.status === 'failed') reportError('password reset', r.message);
     await audit(
       { orgId: user.orgId, userId: user.id, name: user.name, email: user.email },
-      { category: 'sign-in', action: 'password.reset-requested', summary: 'Asked for a password reset link', details: { emailSent: r.status === 'done' } },
+      { category: 'sign-in', action: 'password.reset-requested', summary: 'Asked to reset the password by email', details: { emailSent: r.status === 'done' } },
     );
   }
-  return { message: SENT, fields: { email } };
+  return { message: 'Sent', fields: { email } };
+}
+
+/** The code from the email, typed on /forgot-password. */
+export async function submitResetCode(_prev: AuthState, form: FormData): Promise<AuthState> {
+  const r = await tradeResetCode(String(form.get('code') ?? ''), async (id) => {
+    const [u] = await (await getDb()).select({ id: users.id, passwordHash: users.passwordHash }).from(users).where(eq(users.id, id)).limit(1);
+    return u ?? null;
+  });
+  if ('wait' in r) return { error: `Too many wrong codes. Ask for a new one, or wait ${waitText(r.wait)}.` };
+  if ('error' in r) return { error: r.error === 'wrong' ? 'That code is not right. Use the newest email.' : 'This code has expired. Ask for a new one.' };
+  redirect(`/reset-password?token=${encodeURIComponent(r.token)}`);
+}
+
+/** "Use another email" on /forgot-password. */
+export async function otherResetEmail() {
+  await forgetResetCode();
+  redirect('/forgot-password');
 }
 
 async function hashOf(userId: string) {
@@ -218,10 +249,11 @@ export async function resetPassword(_prev: AuthState, form: FormData): Promise<A
   if (password !== confirm) return { error: 'The two passwords are not the same' };
   await db
     .update(users)
-    .set({ passwordHash: await bcrypt.hash(password, 12) })
+    // The link came by email, so the address is theirs.
+    .set({ passwordHash: await bcrypt.hash(password, 12), emailUnconfirmed: false })
     .where(eq(users.id, userId));
   await endSessions(userId);
   await clearLimit(limitKey('account', row.email.toLowerCase()));
-  await audit({ orgId: row.orgId, userId, name: row.name, email: row.email }, { category: 'sign-in', action: 'password.reset', summary: 'Reset the password from an emailed link' });
+  await audit({ orgId: row.orgId, userId, name: row.name, email: row.email }, { category: 'sign-in', action: 'password.reset', summary: 'Reset the password by email' });
   redirect('/login?reset=1');
 }

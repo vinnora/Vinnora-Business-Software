@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/current';
 import { audit, CATEGORY_LABELS } from '@/lib/audit/log';
 import { canViewAuditTrail, detailLines, isAuditCategory, listAuditEvents } from '@/lib/audit/queries';
-import { formatDateTimeIN } from '@/lib/india';
+import { formatDateTimeIN, istDay } from '@/lib/india';
 import { toCsv } from '@/lib/import/csv';
 
 /** Most rows one download holds; narrow the filters for more. */
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
     ]),
   ]);
   await audit(cu, { category: 'data', action: 'audit-trail.exported', summary: `Downloaded the audit trail (${rows.length} entr${rows.length === 1 ? 'y' : 'ies'})` });
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = istDay();
   return new Response(csv, {
     headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="Audit-Trail-${stamp}.csv"`, 'Cache-Control': 'no-store' },
   });

@@ -197,6 +197,27 @@
       "when": 1798821557142,
       "tag": "0027_sign_in_security",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798824089036,
+      "tag": "0028_email_confirm",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798828454188,
+      "tag": "0029_number_series",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798831633381,
+      "tag": "0030_data_imports",
+      "breakpoints": true
     }
   ]
 }

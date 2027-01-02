@@ -11,13 +11,15 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { APP_KEYS, isAppKey, type AppKey } from '@/lib/app-catalog';
 import { audit, type AuditEntry } from '@/lib/audit/log';
-import { razorpayConfigured } from '@/lib/billing/razorpay';
-import { reconcile } from '@/lib/billing/settle';
+import { billingState } from '@/lib/billing';
+import { createRefund, fetchPayment, razorpayConfigured, type RazorpayRefund } from '@/lib/billing/razorpay';
+import { reconcile, takeRefund } from '@/lib/billing/settle';
 import { getDb } from '@/lib/db';
+import { withLock } from '@/lib/db/lock';
 import { clearLimit, limitKey } from '@/lib/auth/limits';
 import { endSessions } from '@/lib/auth/session';
 import { removeTwoStep, tellUser } from '@/lib/auth/two-step';
-import { billingPayments, orgs, users, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
+import { billingPayments, billingRefunds, orgs, users, type PlatformEvent, type PlatformState, type Subscription } from '@/lib/db/schema';
 import { formatDateIN } from '@/lib/india';
 import { appsLabel, isPlanKey, planOf, quote, subscribedApps, TERM_MONTHS, TERMS } from '@/lib/pricing';
 import { reportError } from '@/lib/ops/report';
@@ -138,10 +140,12 @@ export async function setSubscriberPlan(orgId: string, input: PlanInput): Promis
       if (end.getTime() > Date.now() + 5 * 366 * 86400_000) throw new ConsoleError('The paid-until date is more than five years away.');
       paidUntil = end.toISOString();
     }
-    const { paidUntil: _was, status: _status, trialEnds: _trial, ...kept } = org.subscription ?? { months: q.months, startedAt: new Date().toISOString() };
+    const { paidUntil: _was, status: _status, trialEnds: _trial, cancelled: _cancelled, reminded: _reminded, ...kept } = org.subscription ?? { months: q.months, startedAt: new Date().toISOString() };
     void _was;
     void _status;
     void _trial;
+    void _cancelled;
+    void _reminded;
     const subscription: Subscription = { ...kept, plan: input.plan, apps: q.apps, users: q.users, months: q.months, pricePerMonth: q.perMonth, status: 'active', ...(paidUntil ? { paidUntil } : {}) };
     const detail = `${describe(subscription)} (was: ${describe(org.subscription)}). ${note}`;
     return {
@@ -150,6 +154,63 @@ export async function setSubscriberPlan(orgId: string, input: PlanInput): Promis
       audit: { action: 'plan.set-by-vinnora', summary: `Set the plan to ${describe(subscription)}`, details: { from: describe(org.subscription), to: describe(subscription) } },
     };
   });
+}
+
+export interface RefundInput {
+  /** Rupees to give back, with GST. */
+  amount: number;
+  /** What the screen showed as refunded already: a second click, or a colleague's refund, is caught by it. */
+  refunded: number;
+  reason: string;
+  /** Stop the plan this payment bought now. */
+  endPlan: boolean;
+}
+
+/** Gives a subscriber back all or part of a payment through Razorpay, and issues the credit note for it. */
+export async function refundPayment(orgId: string, paymentId: string, input: RefundInput): Promise<Result> {
+  const why = String(input?.reason ?? '').trim().slice(0, 300);
+  const paise = Math.round(Number(input?.amount) * 100);
+  let refund: RazorpayRefund;
+  try {
+    await platformAdmin();
+    if (why.length < 3) throw new ConsoleError('Say why the money is given back.');
+    if (!(paise > 0)) throw new ConsoleError('Enter the amount to give back.');
+    if (!razorpayConfigured()) throw new ConsoleError('Razorpay is not set up on this server.');
+    refund = await withLock(`refund:${paymentId}`, async () => {
+      const db = await getDb();
+      const [p] = await db.select().from(billingPayments).where(and(eq(billingPayments.razorpayPaymentId, String(paymentId)), eq(billingPayments.orgId, orgId))).limit(1);
+      if (!p || p.status !== 'applied') throw new ConsoleError('This payment was not found for this workspace.');
+      const [{ back }] = await db.select({ back: sql<number>`coalesce(sum(${billingRefunds.amountPaise}), 0)::int` }).from(billingRefunds).where(eq(billingRefunds.razorpayPaymentId, p.razorpayPaymentId));
+      // Razorpay also knows the refunds made on its own dashboard, and those still under way.
+      const done = Math.max(Number(back), (await fetchPayment(p.razorpayPaymentId)).amount_refunded ?? 0);
+      if (done !== Math.round(Number(input.refunded) * 100)) throw new ConsoleError(`₹${(done / 100).toLocaleString('en-IN')} of this payment has been refunded by now. Refresh the page and check before giving back more.`);
+      if (paise > p.amountPaise - done) throw new ConsoleError(`At most ₹${((p.amountPaise - done) / 100).toLocaleString('en-IN')} of this payment can be given back.`);
+      const r = await createRefund(p.razorpayPaymentId, paise, { reason: why.slice(0, 250) });
+      if (r.status === 'failed') throw new ConsoleError('Razorpay could not make this refund. Nothing was given back.');
+      if (r.status !== 'pending') await db.insert(billingRefunds).values({ razorpayRefundId: r.id, razorpayPaymentId: p.razorpayPaymentId, amountPaise: r.amount }).onConflictDoNothing();
+      return r;
+    });
+  } catch (e) {
+    if (e instanceof ConsoleError || (e instanceof Error && e.message.startsWith('Only administrators'))) return { ok: false, error: e.message };
+    reportError('subscriber console', e, 'refund');
+    return { ok: false, error: 'Razorpay did not confirm the refund. Check the payment on the Razorpay dashboard before trying again.' };
+  }
+  const waiting = refund.status === 'pending';
+  // The credit note can wait for the hourly check; the money has gone.
+  if (!waiting) await takeRefund(refund).catch((e) => reportError('billing', e, `refund ${refund.id}`));
+  const sum = `₹${(paise / 100).toLocaleString('en-IN')}`;
+  const r = await change(orgId, (org, cu) => {
+    const state = billingState(org.subscription);
+    const end = input.endPlan === true && (state.kind === 'active' || state.kind === 'due') && org.subscription?.payments?.at(-1)?.paymentId === paymentId;
+    const detail = `${sum} of ${paymentId}: ${why}${end ? '. The plan was ended.' : ''}`;
+    const at = new Date().toISOString();
+    return {
+      set: { platform: { ...org.platform, log: logged(org.platform, cu, 'refund', detail) }, ...(end ? { subscription: { ...org.subscription!, paidUntil: at, cancelled: { at, by: 'Vinnora', reason: why } } } : {}) },
+      message: `${sum} ${waiting ? 'is being given back. The credit note follows once Razorpay has finished.' : 'given back, and the credit note issued.'}${end ? ' Their plan has ended; they can read and export their data.' : ''}`,
+      audit: { action: 'payment.refunded', summary: `Refunded ${sum}${end ? ' and ended the plan' : ''}`, details: { paymentId, refundId: refund.id, amount: paise / 100, reason: why, planEnded: end } },
+    };
+  });
+  return r.ok ? r : { ok: false, error: `${sum} was given back, but it could not be written to the log: ${r.error}` };
 }
 
 /** For a subscriber whose only administrator lost their phone and recovery codes. Check who is asking first. */

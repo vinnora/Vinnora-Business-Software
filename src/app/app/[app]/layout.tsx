@@ -20,7 +20,7 @@ import { GlobalSearch } from '@/components/shell/global-search';
 import { ReminderBell } from '@/components/shell/reminder-bell';
 import { SandboxBadge } from '@/components/shell/sandbox-badge';
 import { HeaderTimer } from '@/components/service/service-ui';
-import { billingLocked, canOpenApp, hasSystemPermission, isDeveloper, requireUser } from '@/lib/auth/current';
+import { billingClosed, canOpenApp, hasSystemPermission, isDeveloper, managesPlan, requireUser } from '@/lib/auth/current';
 import { BillingNotice } from '@/components/billing/billing-notice';
 import { dueReminders } from '@/lib/crm/reminders';
 import { siteOrigin } from '@/lib/crm/share-link';
@@ -68,7 +68,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
   }
   if (!app || !(cu.profile?.appAccess || []).includes(app.apiName)) notFound();
   // A plan that isn't paid: the checkout. Apps the workspace does not subscribe to: the Plan page, to add them.
-  if (billingLocked(cu)) redirect('/profile/plan/checkout');
+  if (billingClosed(cu)) redirect('/profile/plan/checkout');
   if (!canOpenApp(cu, app.apiName)) redirect(`/profile/plan?add=${app.apiName}`);
   const [objs, allApps] = await Promise.all([listObjects(cu.org.id), listApps(cu.org.id)]);
   const switcher = allApps.filter((a) => canOpenApp(cu, a.apiName)).map((a) => ({ apiName: a.apiName, label: a.label, element: a.element, description: a.description ?? '' }));
@@ -195,7 +195,7 @@ async function Shell({ children, params }: { children: React.ReactNode; params: 
         </div>
       </div>
       <main className="px-4 pb-5 pt-5 sm:px-6 phone:pb-24 phone:pt-4 phone:[html[data-form-open]_&]:pb-0">
-        <BillingNotice subscription={cu.org.subscription} isAdmin={hasSystemPermission(cu, 'customizeApplication')} />
+        <BillingNotice subscription={cu.org.subscription} isAdmin={managesPlan(cu)} />
         <Suspense>
           <SaveNotices />
         </Suspense>

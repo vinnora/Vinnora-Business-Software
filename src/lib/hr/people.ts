@@ -10,6 +10,7 @@ import { siteOrigin } from '@/lib/crm/share-link';
 import { sendEmail } from '@/lib/automation/senders';
 import { WEEKDAYS } from '@/lib/metadata/hr-objects';
 import { employees, hrSave, hrToken, isCurrent, isHr, managerUserOf, openHrToken, weekday, type Values } from './common';
+import { dayIn } from './attendance';
 import { LIVE } from './leave';
 
 type Result = { ok: true; message: string; id?: string; href?: string } | { ok: false; error: string };
@@ -231,10 +232,10 @@ export const PLACE_KEYS = WEEKDAYS.map((d) => `home${d}`);
 /** Where someone plans to work on a day, from their week (Office, Home, Other Location, Not Working). */
 export const plannedPlace = (e: RawRecord, day: string) => str(e.data[PLACE_KEYS[weekday(day)]]) || (weekday(day) >= 5 ? 'Not Working' : 'Office');
 
-export async function whereToday(orgId: string, day = isoDay()) {
+export async function whereToday(orgId: string, day = isoDay(), tz = 'Asia/Kolkata') {
   const all = (await employees(orgId)).filter((e) => isCurrent(e, day));
   const leave = (await rawRecords(orgId, 'LeaveRequest', undefined, 20000)).filter((r) => LIVE.includes(str(r.data.status)) && str(r.data.fromDate) <= day && (str(r.data.toDate) || str(r.data.fromDate)) >= day);
-  const att = (await rawRecords(orgId, 'Attendance', undefined, 20000)).filter((a) => str(a.data.checkIn).slice(0, 10) === day);
+  const att = (await rawRecords(orgId, 'Attendance', undefined, 20000)).filter((a) => dayIn(str(a.data.checkIn), tz) === day);
   return all.map((e) => {
     const off = leave.find((r) => r.data.employee === e.id);
     const a = att.filter((x) => x.data.employee === e.id).sort((x, y) => str(y.data.checkIn).localeCompare(str(x.data.checkIn)))[0];

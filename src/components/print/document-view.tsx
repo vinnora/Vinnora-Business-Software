@@ -9,7 +9,8 @@ import { sharePath } from '@/lib/crm/share-link';
 import { activeDocTemplate } from '@/lib/templates/documents';
 import { financeOf, FONT_STACKS, QR_PIXELS, UPI_APP_NAMES, upiLink } from '@/lib/finance/settings';
 import { getRecord, listAllRecords, RecordError, type RecordView } from '@/lib/data/records';
-import { amountInWords, formatDateIN, formatINR, formatNumberIN, STATES } from '@/lib/india';
+import { currencyOf } from '@/lib/finance/system';
+import { amountInWords, formatDateIN, formatMoney, formatNumberIN, STATES } from '@/lib/india';
 
 type CU = NonNullable<CurrentUser>;
 
@@ -40,6 +41,8 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
     throw e;
   }
   const v = record.values;
+  const code = await currencyOf(cu.org.id, v);
+  const money = (n: unknown, opts?: { symbol?: boolean }) => formatMoney(n, code, opts);
 
   // Customer (or vendor): GSTIN and a fallback address when the document has none.
   const party = doc.party ?? { field: 'customer', object: 'Customer', label: 'Bill to' };
@@ -84,6 +87,9 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
   const intra = num(v.igst) === 0 && num(v.totalTax) > 0;
   const sLabel = org.stateCode && UTGST_STATES.includes(org.stateCode) ? 'UTGST' : 'SGST';
   const grand = num(v.grandTotal);
+  const tax = num(v.totalTax) + num(v.freightTax);
+  // Taxed freight is part of the value the tax is on; untaxed freight is added after it.
+  const freight = num(v.shippingCharges) > 0 ? <TotalRow label={num(v.freightTax) > 0 ? 'Freight (GST at the rate of the goods)' : 'Freight / other charges'} value={money(v.shippingCharges)} /> : null;
   const title = doc.title(v);
   const facts = doc.facts.filter(([f]) => str(v[f]));
   const pay = org.settings?.payment ?? {};
@@ -102,7 +108,8 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
   // Amount to pay: the balance on an invoice, the order / quotation total for an advance.
   const due = object === 'Invoice' ? Math.max(0, num(v.balanceDue)) : grand;
   const upiId = qrSet.upiId || pay.upiId;
-  const showQr = Boolean(upiId) && qrSet.enabled && qrSet.on.includes(object) && !(object === 'Invoice' && due <= 0);
+  const foreign = num(v.exchangeRate) > 0 && num(v.exchangeRate) !== 1;
+  const showQr = Boolean(upiId) && !foreign && qrSet.enabled && qrSet.on.includes(object) && !(object === 'Invoice' && due <= 0);
   const upi = showQr && upiId
     ? upiLink({
         upiId,
@@ -114,7 +121,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
     : null;
   const qr = upi ? await QRCode.toString(upi, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }) : null;
   const qrPx = QR_PIXELS[qrSet.size];
-  const payHref = object === 'Invoice' && qrSet.payLink && due > 0 ? `${sharePath('Invoice', record.id)}/pay` : null;
+  const payHref = object === 'Invoice' && qrSet.payLink && due > 0 && !foreign ? `${sharePath('Invoice', record.id)}/pay` : null;
   const hasBank = Boolean(pay.accountNumber && pay.ifsc);
 
   return (
@@ -275,13 +282,13 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
                   <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
                     {formatNumberIN(lv.quantity, Number.isInteger(num(lv.quantity)) ? 0 : 2)} {str(lv.unit)}
                   </td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{formatINR(rateOf(lv), { symbol: false })}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums">{money(rateOf(lv), { symbol: false })}</td>
                   {showDisc && <td className="py-1.5 pr-2 text-right tabular-nums">{num(lv.discount) ? `${formatNumberIN(lv.discount, 2)}%` : '—'}</td>}
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{formatINR(lv.taxableValue, { symbol: false })}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums">{money(lv.taxableValue, { symbol: false })}</td>
                   <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
-                    {str(lv.gstRate)}%<span className="block text-gray-600">{formatINR(lv.taxAmount, { symbol: false })}</span>
+                    {str(lv.gstRate)}%<span className="block text-gray-600">{money(lv.taxAmount, { symbol: false })}</span>
                   </td>
-                  <td className="py-1.5 text-right tabular-nums">{formatINR(rcm ? lv.taxableValue : lv.lineTotal, { symbol: false })}</td>
+                  <td className="py-1.5 text-right tabular-nums">{money(rcm ? lv.taxableValue : lv.lineTotal, { symbol: false })}</td>
                 </tr>
               );
             })}
@@ -303,7 +310,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
                     <td className="whitespace-nowrap py-1 pr-2 text-right tabular-nums">
                       {formatNumberIN(l.values.quantity, Number.isInteger(num(l.values.quantity)) ? 0 : 2)} {str(l.values.unit)}
                     </td>
-                    <td className="py-1 text-right tabular-nums">{formatINR(l.values.lineTotal, { symbol: false })} incl. GST</td>
+                    <td className="py-1 text-right tabular-nums">{money(l.values.lineTotal, { symbol: false })} incl. GST</td>
                   </tr>
                 ))}
               </tbody>
@@ -313,7 +320,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
 
         {rcm && num(v.totalTax) > 0 && (
           <p className="mt-2 break-inside-avoid">
-            GST of {formatINR(v.totalTax)} on this invoice is payable by the recipient under reverse charge and is not included in the total.
+            GST of {money(tax)} on this invoice is payable by the recipient under reverse charge and is not included in the total.
           </p>
         )}
 
@@ -322,34 +329,35 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
         <section className="mt-3 flex flex-col gap-3 break-inside-avoid sm:flex-row sm:items-start sm:gap-6 print:flex-row print:items-start print:gap-6">
           <div className="min-w-0 flex-1">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">Amount in words</p>
-            <p className="font-medium">{amountInWords(grand)}</p>
+            <p className="font-medium">{amountInWords(grand, code)}</p>
           </div>
           <table className="w-full sm:w-72 sm:shrink-0 print:w-72 print:shrink-0">
             <tbody className="tabular-nums">
-              <TotalRow label="Taxable value" value={v.subtotal} />
+              <TotalRow label="Taxable value" value={money(v.subtotal)} />
+              {num(v.freightTax) > 0 && freight}
               {rcm ? (
-                <TotalRow label="GST charged (reverse charge)" value={0} />
+                <TotalRow label="GST charged (reverse charge)" value={money(0)} />
               ) : intra ? (
                 <>
-                  <TotalRow label="CGST" value={v.cgst} />
-                  <TotalRow label={sLabel} value={v.sgst} />
+                  <TotalRow label="CGST" value={money(v.cgst)} />
+                  <TotalRow label={sLabel} value={money(v.sgst)} />
                 </>
               ) : (
-                <TotalRow label="IGST" value={v.igst} />
+                <TotalRow label="IGST" value={money(v.igst)} />
               )}
-              {num(v.shippingCharges) > 0 && <TotalRow label="Freight / other charges" value={v.shippingCharges} />}
+              {!(num(v.freightTax) > 0) && freight}
               <tr className="border-t-2 text-[13px] font-bold" style={{ borderColor: accent, color: accent === '#111827' ? undefined : accent }}>
                 <td className="py-1.5">Grand total</td>
-                <td className="py-1.5 text-right">{formatINR(grand)}</td>
+                <td className="py-1.5 text-right">{money(grand)}</td>
               </tr>
               {object === 'Invoice' && (num(v.amountReceived) > 0 || num(v.creditNotes) > 0 || num(v.tdsDeducted) > 0) && (
                 <>
-                  {num(v.amountReceived) > 0 && <TotalRow label="Received" value={v.amountReceived} />}
-                  {num(v.tdsDeducted) > 0 && <TotalRow label="TDS deducted" value={v.tdsDeducted} />}
-                  {num(v.creditNotes) > 0 && <TotalRow label="Credit notes" value={v.creditNotes} />}
+                  {num(v.amountReceived) > 0 && <TotalRow label="Received" value={money(v.amountReceived)} />}
+                  {num(v.tdsDeducted) > 0 && <TotalRow label="TDS deducted" value={money(v.tdsDeducted)} />}
+                  {num(v.creditNotes) > 0 && <TotalRow label="Credit notes" value={money(v.creditNotes)} />}
                   <tr className="font-semibold">
                     <td className="py-0.5">Balance due</td>
-                    <td className="py-0.5 text-right">{formatINR(v.balanceDue)}</td>
+                    <td className="py-0.5 text-right">{money(v.balanceDue)}</td>
                   </tr>
                 </>
               )}
@@ -404,7 +412,7 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
               {upiId && (
                 <p>
                   <b>UPI:</b> {upiId}
-                  {due > 0 && <span className="text-gray-600"> · {formatINR(due)} due</span>}
+                  {due > 0 && <span className="text-gray-600"> · {money(due)} due</span>}
                 </p>
               )}
               {hasBank && (
@@ -451,11 +459,11 @@ export async function DocumentView({ cu, object, id, backHref }: { cu: CU; objec
   );
 }
 
-function TotalRow({ label, value }: { label: string; value: unknown }) {
+function TotalRow({ label, value }: { label: string; value: string }) {
   return (
     <tr>
       <td className="py-0.5 text-gray-700">{label}</td>
-      <td className="py-0.5 text-right">{formatINR(value)}</td>
+      <td className="py-0.5 text-right">{value}</td>
     </tr>
   );
 }

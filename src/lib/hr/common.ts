@@ -108,15 +108,16 @@ export interface Schedule {
   hours: number[];
   hoursPerDay: number;
   flexible: boolean;
+  /** Blank: the workspace's. */
   timezone: string;
 }
 const DAY_KEYS = ['monHours', 'tueHours', 'wedHours', 'thuHours', 'friHours', 'satHours', 'sunHours'];
-export const DEFAULT_SCHEDULE: Schedule = { id: null, name: 'Monday to Friday, 9 hours', hours: [9, 9, 9, 9, 9, 0, 0], hoursPerDay: 9, flexible: false, timezone: 'Asia/Kolkata' };
+export const DEFAULT_SCHEDULE: Schedule = { id: null, name: 'Monday to Friday, 9 hours', hours: [9, 9, 9, 9, 9, 0, 0], hoursPerDay: 9, flexible: false, timezone: '' };
 
 export function scheduleFrom(r: RawRecord | null): Schedule {
   if (!r) return DEFAULT_SCHEDULE;
   const hours = DAY_KEYS.map((k) => num(r.data[k]));
-  return { id: r.id, name: r.name, hours, hoursPerDay: num(r.data.hoursPerDay) || Math.max(...hours) || 8, flexible: r.data.flexible === true, timezone: str(r.data.timezone) || 'Asia/Kolkata' };
+  return { id: r.id, name: r.name, hours, hoursPerDay: num(r.data.hoursPerDay) || Math.max(...hours) || 8, flexible: r.data.flexible === true, timezone: str(r.data.timezone) };
 }
 
 /** The schedule an employee works to: the contract's, else their own, else Monday to Friday. */

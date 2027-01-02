@@ -21,7 +21,7 @@ export default function SecurityPage() {
 }
 
 async function Security() {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   const [here, on, devices] = await Promise.all([readSession(), twoStepOf(cu.user.id), devicesOf(cu.user.id, cu.org.settings?.security?.sessionHours ?? DEFAULT_SESSION_HOURS)]);
   const tz = cu.org.timezone;
   return (

@@ -116,6 +116,8 @@ export async function saveUser(id: string | null, input: UserInput): Promise<Res
     if (!existing) return fail('User not found');
     if (id === cu.user.id && !isActive) return fail('You can’t deactivate yourself');
     if (id === cu.user.id && prof.id !== existing.profileId && !(prof.systemPermissions?.manageUsers && prof.systemPermissions?.customizeApplication)) return fail('You can’t take away your own administration rights. Ask another administrator.');
+    const moved = email !== existing.email.toLowerCase();
+    if (moved && id === cu.user.id) return fail('Change your own email in your profile: the new address has to be confirmed.');
     // Keep at least one active administrator.
     const wasAdmin = existing.isActive && (await adminCount(db, cu.org.id)) > (await adminCount(db, cu.org.id, id));
     const staysAdmin = isActive && prof.systemPermissions?.customizeApplication && prof.systemPermissions?.manageUsers;
@@ -126,9 +128,10 @@ export async function saveUser(id: string | null, input: UserInput): Promise<Res
     }
     await db
       .update(users)
-      .set({ name, email, title: clean(input.title, 80) || null, phone: clean(input.phone, 20) || null, profileId: prof.id, roleId, managerId, isActive })
+      .set({ name, email, title: clean(input.title, 80) || null, phone: clean(input.phone, 20) || null, profileId: prof.id, roleId, managerId, isActive, ...(moved ? { googleSub: null } : {}) })
       .where(eq(users.id, id));
-    if (id !== cu.user.id && (!isActive || email !== existing.email.toLowerCase())) await endSessions(id);
+    if (id !== cu.user.id && (!isActive || moved)) await endSessions(id);
+    if (moved) await tellUser(existing, 'Your Vinnora email was changed', `${cu.user.name} changed the email you sign in to Vinnora with to ${email}, and signed you out.`);
     // Names rather than ids for the audit trail.
     const pn = new Map((await db.select({ id: profiles.id, name: profiles.name }).from(profiles).where(eq(profiles.orgId, cu.org.id))).map((r) => [r.id, r.name]));
     const rn = new Map((await db.select({ id: roles.id, name: roles.name }).from(roles).where(eq(roles.orgId, cu.org.id))).map((r) => [r.id, r.name]));

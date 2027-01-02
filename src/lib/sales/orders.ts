@@ -15,7 +15,7 @@ export async function convertQuotation(cu: CU, quotationId: string): Promise<{ o
   if (isId(q.values.salesOrder)) return { ok: true, id: q.values.salesOrder };
   if (q.values.status === 'Rejected' || q.values.status === 'Expired') return { ok: false, error: `This quotation is ${String(q.values.status).toLowerCase()}` };
   const so = await describeObject(cu.org.id, 'SalesOrder');
-  const header: Record<string, unknown> = { customer: q.values.customer, quotation: quotationId, orderDate: dateFromToday(cu.org.timezone, 0), status: 'Draft' };
+  const header: Record<string, unknown> = { customer: q.values.customer, quotation: quotationId, orderDate: dateFromToday(cu.org.timezone, 0), status: 'Draft', freightTaxed: q.values.freightTaxed === true };
   for (const [k, v] of Object.entries(q.values)) if (HEADER_COPY.test(k) && so?.byApi[k] && v !== null && v !== '' && v !== undefined) header[k] = v;
   if (q.values.signedAt && so?.byApi.signedAt) header.signedAt = q.values.signedAt;
   const { id } = await saveRecord(cu, 'SalesOrder', null, header);

@@ -5,7 +5,8 @@ import { useMemo, useRef, useState, useTransition } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { parseImportFile, runImportBatch } from '@/lib/import/actions';
 import { toCsv } from '@/lib/import/csv';
-import { RECORD_ID, RECORD_TYPE, type ImportField, type ImportMode, type ImportRowResult } from '@/lib/import/types';
+import { UndoImport } from './undo-import';
+import { OWED, RECORD_ID, RECORD_TYPE, type HistoryKind, type ImportField, type ImportMode, type ImportRowResult } from '@/lib/import/types';
 
 const BATCH = 100;
 const STEPS = ['Upload file', 'Match columns', 'Options', 'Import'] as const;
@@ -27,6 +28,10 @@ function autoMap(headers: string[], fields: ImportField[], hasRecordTypes: boole
     byKey.set(norm(f.apiName), f.apiName);
   }
   for (const k of ['recordid', 'id', 'vinnoraid']) byKey.set(k, RECORD_ID);
+  if (fields.some((f) => f.apiName === OWED)) {
+    for (const k of ['outstanding', 'outstandingamount', 'balance', 'balancedue', 'balanceamount', 'pendingamount', 'pending', 'amountdue', 'due']) byKey.set(k, OWED);
+    for (const k of ['number', 'invoiceno', 'invoicenumber', 'billno', 'billnumber', 'voucherno', 'refno']) if (!byKey.has(k)) byKey.set(k, 'name');
+  }
   if (byKey.has(norm('ownerId'))) for (const k of ['owner', 'ownername', 'owneremail', 'assignedto']) byKey.set(k, 'ownerId');
   if (hasRecordTypes) for (const k of ['recordtype', 'type of record']) byKey.set(norm(k), RECORD_TYPE);
   const used = new Set<string>();
@@ -52,7 +57,9 @@ export function ImportWizard({
   label,
   pluralLabel,
   listHref,
-  fields,
+  fields: ownFields,
+  historyFields,
+  history: historyKind,
   recordTypes,
   canCreate,
   canEdit,
@@ -62,6 +69,9 @@ export function ImportWizard({
   pluralLabel: string;
   listHref: string;
   fields: ImportField[];
+  /** The fields offered for records of earlier software. */
+  historyFields: ImportField[];
+  history: HistoryKind;
   recordTypes: string[];
   canCreate: boolean;
   canEdit: boolean;
@@ -78,6 +88,10 @@ export function ImportWizard({
   const [done, setDone] = useState(0);
   const [results, setResults] = useState<ImportRowResult[]>([]);
   const [finished, setFinished] = useState(false);
+  const [history, setHistory] = useState(false);
+  const [trial, setTrial] = useState(false);
+  const [importId, setImportId] = useState<string | undefined>();
+  const fields = history ? historyFields : ownFields;
   const cancelled = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -128,8 +142,17 @@ export function ImportWizard({
     setMapping((m) => m.map((t, i) => (i === col ? target : target && t === target ? '' : t)));
   }
 
-  async function run() {
+  function setFrom(earlier: boolean) {
+    setHistory(earlier);
+    if (earlier) setMode('create');
+    if (parsed) setMapping(autoMap(parsed.headers, earlier ? historyFields : ownFields, recordTypes.length > 0));
+  }
+
+  async function run(dryRun = false) {
     if (!parsed) return;
+    setTrial(dryRun);
+    setImportId(undefined);
+    let importing: string | undefined;
     setRunning(true);
     setFinished(false);
     setResults([]);
@@ -142,14 +165,16 @@ export function ImportWizard({
       if (cancelled.current) break;
       const batch = parsed.rows.slice(start, start + BATCH);
       try {
-        const r = await runImportBatch(object, mapping, batch, start + 2, { mode, matchBy: effectiveMatch, allowDuplicates });
+        const r = await runImportBatch(object, mapping, batch, start + 2, { mode, matchBy: effectiveMatch, allowDuplicates, history, dryRun, importId: importing, fileName: parsed.fileName });
         if (!r.ok) {
           setError(r.error);
           break;
         }
         all.push(...r.results);
+        importing = r.importId;
+        setImportId(r.importId);
       } catch {
-        setError('The connection was interrupted. Rows imported so far are saved; download the errors to see what is left.');
+        setError(dryRun ? 'The connection was interrupted. Nothing was saved.' : 'The connection was interrupted. Rows imported so far are saved; download the errors to see what is left.');
         break;
       }
       setResults([...all]);
@@ -238,6 +263,19 @@ export function ImportWizard({
             </span>
             {parsed.truncated && <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-700">Only the first 10,000 rows will be imported</span>}
           </div>
+          {historyKind && canCreate && (
+            <label className="flex items-start gap-2 border-b border-line px-5 py-3 text-sm">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--el-primary)]" checked={history} onChange={(e) => setFrom(e.target.checked)} />
+              <span>
+                These are from my earlier software
+                <span className="block text-xs text-muted">
+                  {historyKind === 'owed'
+                    ? 'Keeps their numbers and dates and brings over only what is still unpaid. They are not posted to the ledgers or reported for GST again: enter their total in your opening balances.'
+                    : 'Keeps their own numbers, and sends no messages and runs no automations for them.'}
+                </span>
+              </span>
+            </label>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="border-b border-line bg-gray-50/80 text-left text-xs uppercase tracking-wide text-gray-500">
@@ -301,8 +339,8 @@ export function ImportWizard({
             {(
               [
                 ['create', `Create new ${pluralLabel.toLowerCase()}`, 'Every row becomes a new record.', canCreate],
-                ['update', `Update existing ${pluralLabel.toLowerCase()}`, 'Rows that match no record are reported, not added.', canEdit],
-                ['upsert', 'Update existing, create the rest', 'Matching rows update the record; other rows become new records.', canCreate && canEdit],
+                ['update', `Update existing ${pluralLabel.toLowerCase()}`, 'Rows that match no record are reported, not added.', canEdit && !history],
+                ['upsert', 'Update existing, create the rest', 'Matching rows update the record; other rows become new records.', canCreate && canEdit && !history],
               ] as const
             ).map(([v, l, d, ok]) => (
               <label key={v} className={`flex items-start gap-3 rounded-lg border px-3 py-2 ${mode === v ? 'border-[var(--el-primary)] bg-el-tint/50' : 'border-line'} ${ok ? 'cursor-pointer' : 'opacity-50'}`}>
@@ -333,7 +371,7 @@ export function ImportWizard({
             </label>
           )}
 
-          {mode !== 'update' && (
+          {mode !== 'update' && !history && (
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--el-primary)]" checked={allowDuplicates} onChange={(e) => setAllowDuplicates(e.target.checked)} />
               <span>
@@ -350,7 +388,10 @@ export function ImportWizard({
             <button type="button" className="btn-secondary" onClick={() => setStep(1)}>
               Back
             </button>
-            <button type="button" className="btn-primary" disabled={mode !== 'create' && !matchOptions.length} onClick={run}>
+            <button type="button" className="btn-secondary" disabled={mode !== 'create' && !matchOptions.length} onClick={() => run(true)}>
+              Check first
+            </button>
+            <button type="button" className="btn-primary" disabled={mode !== 'create' && !matchOptions.length} onClick={() => run()}>
               Import {parsed.rows.length.toLocaleString('en-IN')} rows
             </button>
           </div>
@@ -361,7 +402,7 @@ export function ImportWizard({
         <section className="card space-y-4 p-5">
           <div>
             <div className="mb-1 flex justify-between text-sm">
-              <span className="font-medium">{running ? 'Importing…' : finished && !error ? 'Import finished' : 'Import stopped'}</span>
+              <span className="font-medium">{trial ? (running ? 'Checking…' : finished && !error ? 'Check finished. Nothing has been saved.' : 'Check stopped. Nothing has been saved.') : running ? 'Importing…' : finished && !error ? 'Import finished' : 'Import stopped'}</span>
               <span className="tabular-nums text-muted">
                 {done.toLocaleString('en-IN')} of {total.toLocaleString('en-IN')}
               </span>
@@ -373,15 +414,15 @@ export function ImportWizard({
 
           <dl className="grid grid-cols-3 gap-3 text-center">
             <div className="rounded-lg bg-emerald-50 px-3 py-3">
-              <dt className="text-xs text-emerald-700">Created</dt>
+              <dt className="text-xs text-emerald-700">{trial ? 'Would be created' : 'Created'}</dt>
               <dd className="text-2xl font-semibold tabular-nums text-emerald-800">{created.toLocaleString('en-IN')}</dd>
             </div>
             <div className="rounded-lg bg-blue-50 px-3 py-3">
-              <dt className="text-xs text-blue-700">Updated</dt>
+              <dt className="text-xs text-blue-700">{trial ? 'Would be updated' : 'Updated'}</dt>
               <dd className="text-2xl font-semibold tabular-nums text-blue-800">{updated.toLocaleString('en-IN')}</dd>
             </div>
             <div className="rounded-lg bg-red-50 px-3 py-3">
-              <dt className="text-xs text-red-700">Failed</dt>
+              <dt className="text-xs text-red-700">{trial ? 'Would fail' : 'Failed'}</dt>
               <dd className="text-2xl font-semibold tabular-nums text-red-800">{failed.length.toLocaleString('en-IN')}</dd>
             </div>
           </dl>
@@ -419,9 +460,20 @@ export function ImportWizard({
               </button>
             ) : (
               <>
-                <Link href={listHref} className="btn-primary">
-                  <CheckCircle2 className="h-4 w-4" /> View {pluralLabel}
-                </Link>
+                {trial ? (
+                  <>
+                    <button type="button" className="btn-primary" disabled={!created && !updated} onClick={() => run()}>
+                      Import {total.toLocaleString('en-IN')} rows now
+                    </button>
+                    <button type="button" className="btn-secondary" onClick={() => setStep(1)}>
+                      Back
+                    </button>
+                  </>
+                ) : (
+                  <Link href={listHref} className="btn-primary">
+                    <CheckCircle2 className="h-4 w-4" /> View {pluralLabel}
+                  </Link>
+                )}
                 {(failed.length > 0 || results.length < total) && (
                   <button type="button" className="btn-secondary" onClick={downloadErrors}>
                     <Download className="h-4 w-4" /> Download errors as CSV
@@ -443,7 +495,8 @@ export function ImportWizard({
               </>
             )}
           </div>
-          {!running && failed.length > 0 && <p className="text-xs text-muted">Fix the rows in the downloaded file (it keeps your columns and adds an Error column) and import it again. Each {label.toLowerCase()} that was created is already saved.</p>}
+          {!running && !trial && importId && created > 0 && <UndoImport key={importId} importId={importId} count={created} what={pluralLabel.toLowerCase()} />}
+          {!running && !trial && failed.length > 0 && <p className="text-xs text-muted">Fix the rows in the downloaded file (it keeps your columns and adds an Error column) and import it again. Each {label.toLowerCase()} that was created is already saved.</p>}
         </section>
       )}
     </div>

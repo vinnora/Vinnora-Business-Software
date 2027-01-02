@@ -15,6 +15,7 @@ import { workspaceSuspended } from '@/lib/platform/suspension';
 import { appSubscribed } from '@/lib/pricing';
 import { reportError } from './report';
 import { Unfinished } from './tasks';
+import { istDay } from '@/lib/india';
 
 interface Job {
   key: string;
@@ -117,7 +118,7 @@ export async function runDailyJobs(): Promise<{ done: number; failed: number }> 
   g.__vinnoraDaily = true;
   try {
     const db = await getDb();
-    const recent = addDays(new Date().toISOString().slice(0, 10), -CATCH_UP_DAYS - 2);
+    const recent = addDays(istDay(), -CATCH_UP_DAYS - 2);
     await db.delete(jobRuns).where(lt(jobRuns.day, addDays(recent, -KEEP_DAYS)));
     await db.delete(signInLimits).where(lt(signInLimits.updatedAt, sql`now() - interval '1 day'`));
     await db.delete(userSessions).where(lt(userSessions.createdAt, sql`now() - interval '30 days'`));
@@ -151,7 +152,7 @@ export async function dailyProblems(): Promise<{ job: string; workspaces: number
   const db = await getDb();
   const r = (await db.execute(sql`
     select j.job, count(distinct j.org_id)::int as workspaces from job_runs j
-    where j.day >= ${addDays(new Date().toISOString().slice(0, 10), -3)} and j.attempts >= ${MAX_TRIES}
+    where j.day >= ${addDays(istDay(), -3)} and j.attempts >= ${MAX_TRIES}
       and (j.status = 'failed' or (j.status = 'running' and j.beat_at < ${new Date(Date.now() - LEASE_MS).toISOString()}::timestamptz))
       and not exists (select 1 from job_runs l where l.org_id = j.org_id and l.job = j.job and l.day > j.day and l.status = 'done')
     group by j.job order by j.job`)) as unknown as { rows: { job: string; workspaces: number }[] };

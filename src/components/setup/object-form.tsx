@@ -97,7 +97,7 @@ export function ObjectForm({ initial, apps, preselectApp }: { initial?: ObjectFo
             <label className="block">
               <span className="mb-1 block text-xs font-medium">Display Format</span>
               <input className="field-input font-mono" value={v.autoNumberFormat || ''} placeholder="VEH-{0000}" onChange={(e) => set({ autoNumberFormat: e.target.value })} />
-              <span className="mt-1 block text-xs text-muted">{'{0000}'} is the running number. {'{YYYY}'}, {'{YY}'}, {'{MM}'} add the date.</span>
+              <span className="mt-1 block text-xs text-muted">{'{0000}'} is the running number. {'{YYYY}'}, {'{YY}'}, {'{MM}'} add the date. {'{FY}'} (26-27) or {'{FY2}'} (2627) adds the financial year, and the numbers start again at 1 each April.</span>
             </label>
           )}
         </div>

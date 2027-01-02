@@ -8,6 +8,7 @@ import { siteOrigin } from '@/lib/crm/share-link';
 import { inboundPath } from '@/lib/finance/capture/inbound';
 import { orgToken } from '@/lib/hr/common';
 import { PT_STATES } from '@/lib/hr/payroll';
+import { STATE_NAMES } from '@/lib/india';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = { title: 'HR & Payroll' };
@@ -71,8 +72,9 @@ async function People() {
         <code className="mt-2 block break-all rounded bg-gray-50 p-2 text-xs">{`${origin}${inboundPath(cu.org.id, 'jobs')}`}</code>
       </section>
       <PeopleSettingsForm
-        initial={{ employeeEditing: s.employeeEditing === true, ptState: s.ptState ?? '', payDay: s.payDay ?? 0, kiosk: s.kiosk === true, careers: s.careers === true }}
-        states={PT_STATES}
+        initial={{ employeeEditing: s.employeeEditing === true, ptState: s.ptState ?? '', ptNone: s.ptNone ?? [], payDay: s.payDay ?? 0, kiosk: s.kiosk === true, careers: s.careers === true }}
+        states={STATE_NAMES}
+        withSlabs={PT_STATES}
         kioskUrl={`${origin}/hr/kiosk/${orgToken('kiosk', cu.org.id)}`}
         careersUrl={`${origin}/hr/careers/${orgToken('careers', cu.org.id)}`}
       />

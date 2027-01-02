@@ -112,6 +112,9 @@ GET    ${base}/objects/Enquiry/{id}         read
 PATCH  ${base}/objects/Enquiry/{id}         update  {"status":"Contacted"}
 DELETE ${base}/objects/Enquiry/{id}         move to recycle bin`}</pre>
           <p>
+            Send a quotation, sales order, invoice, purchase order or journal entry together with its lines: <code>{'{"customer":"…","invoiceDate":"2026-12-01","status":"Issued","lines":[{"product":"…","quantity":2,"unitPrice":500,"gstRate":"18"}]}'}</code>. Either all of it is saved or nothing.
+          </p>
+          <p>
             When you create records, send an <code>Idempotency-Key</code> header with a value of your own for each new record. If no answer comes back, send the same request with the same key: it is never saved twice.
           </p>
           <p>Use field API names from the first call. Validation, duplicate and alert rules, lead routing and automations all apply, as they do in the app.</p>

@@ -5,7 +5,7 @@
 import QRCode from 'qrcode';
 import type { CurrentUser } from '@/lib/auth/current';
 import { num, rawRecord, rawRecords, str, type RawRecord } from '@/lib/finance/system';
-import { formatDateIN } from '@/lib/india';
+import { formatDateIN, istDay } from '@/lib/india';
 import { eqData } from '@/lib/inventory/stock';
 
 type CU = NonNullable<CurrentUser>;
@@ -36,7 +36,7 @@ export async function ReturnLabel({ cu, ret }: { cu: CU; ret: RawRecord }) {
           <p className="text-3xl font-bold tracking-tight">{ret.name}</p>
           <p className="text-xs text-gray-600">
             {order ? `Order ${order.name} · ` : ''}
-            {formatDateIN(ret.data.requestDate || new Date().toISOString().slice(0, 10))}
+            {formatDateIN(ret.data.requestDate || istDay())}
           </p>
         </div>
         <div className="h-28 w-28 shrink-0" aria-label={`QR code of ${ret.name}`} dangerouslySetInnerHTML={{ __html: qr }} />

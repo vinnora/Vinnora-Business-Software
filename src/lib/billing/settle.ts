@@ -3,14 +3,14 @@
  * to Vinnora's staff when something does not fit. Once an hour everything is compared with Razorpay's own
  * list, so a payment whose webhook never arrived is still applied. Server-only.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { parseApps } from '@/lib/app-catalog';
 import { audit } from '@/lib/audit/log';
 import type { CurrentUser } from '@/lib/auth/current';
 import { emailConfigured, sendEmail } from '@/lib/automation/senders';
 import { formatDay } from '@/lib/billing';
 import { getDb } from '@/lib/db';
-import { billingCounters, billingInvoices, billingOrders, billingPayments, billingRefunds, profiles, users } from '@/lib/db/schema';
+import { billingCounters, billingInvoices, billingOrders, billingPayments, billingRefunds } from '@/lib/db/schema';
 import { appUrl } from '@/lib/env';
 import { formatINR } from '@/lib/india';
 import { vinnoraOrgId } from '@/lib/platform/access';
@@ -18,22 +18,8 @@ import { appsLabel, CONTACT_EMAIL, quote } from '@/lib/pricing';
 import { reportError } from '@/lib/ops/report';
 import { paymentsToCheck, settlePayment, type CapturedPayment, type Settled, type Via } from './activate';
 import { documentsMissing, issueCreditNote, issueInvoice, notEmailed, type BillingInvoice } from './invoices';
+import { adminEmails, sendReminders } from './notify';
 import { capturePayment, listPayments, listRefunds, razorpayConfigured, type RazorpayRefund } from './razorpay';
-
-const MAX_TO = 5;
-
-/** The active administrators of a workspace. */
-async function adminEmails(orgId: string): Promise<string[]> {
-  const db = await getDb();
-  const rows = await db
-    .select({ email: users.email })
-    .from(users)
-    .innerJoin(profiles, eq(profiles.id, users.profileId))
-    .where(and(eq(users.orgId, orgId), eq(users.isActive, true), sql`${profiles.systemPermissions} ->> 'customizeApplication' = 'true'`))
-    .orderBy(users.createdAt)
-    .limit(MAX_TO);
-  return rows.map((r) => r.email);
-}
 
 async function emailInvoice(inv: BillingInvoice) {
   if (!emailConfigured()) return;
@@ -170,7 +156,7 @@ export async function reconcile(days = 3): Promise<Reconciled> {
   return out;
 }
 
-/** The hourly check, if nobody has made it in the last hour. */
+/** The hourly check, if nobody has made it in the last hour. Reminders go after it, so nobody who has just paid gets one. */
 export async function reconcileIfDue(now = Date.now()): Promise<Reconciled | null> {
   const db = await getDb();
   const at = Math.floor(now / 1000);
@@ -179,5 +165,10 @@ export async function reconcileIfDue(now = Date.now()): Promise<Reconciled | nul
     .values({ key: 'last-check', last: at })
     .onConflictDoUpdate({ target: billingCounters.key, set: { last: at }, setWhere: sql`${billingCounters.last} <= ${at - 3600}` })
     .returning({ key: billingCounters.key });
-  return mine ? reconcile() : null;
+  if (!mine) return null;
+  try {
+    return await reconcile();
+  } finally {
+    await sendReminders(now).catch((e) => reportError('billing', e, 'plan reminders'));
+  }
 }

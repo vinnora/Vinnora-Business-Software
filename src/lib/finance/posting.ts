@@ -7,13 +7,14 @@
  * Server-only.
  */
 import { sql } from 'drizzle-orm';
-import { calculatedValues, saveRecord } from '@/lib/data/records';
+import { calculatedValues, RecordError, saveRecord } from '@/lib/data/records';
 import { withLock } from '@/lib/db/lock';
 import { records } from '@/lib/db/schema';
 import { engineContext } from '@/lib/inventory/stock';
 import { describeObject } from '@/lib/metadata/describe';
 import { ACCOUNT, ensureChart, ensureLedgers, ledgerIds } from './chart';
 import { POSTED_DOCS, isSample, postingState } from './issued';
+import { lockedReason } from './locks';
 import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from './system';
 
 export interface PostLine {
@@ -57,18 +58,19 @@ async function postLocked(cu: CU, p: Posting): Promise<string | null> {
   if (unfinished) await cancelEntry(orgId, unfinished.id);
   await ensureChart(cu);
   let ledgers = await ledgerIds(orgId);
-  const wanted = p.lines.filter((l) => num(l.debit) || num(l.credit)).map((l) => l.account);
+  const lines = p.lines
+    .map((l) => ({ ...l, debit: round2(num(l.debit)), credit: round2(num(l.credit)) }))
+    .filter((l) => l.debit > 0 || l.credit > 0);
+  // Each amount is rounded on its own, which can leave a few paise over: they go to Round Off.
+  const over = round2(lines.reduce((s, l) => s + l.debit - l.credit, 0));
+  if (Math.abs(over) > 0.05) throw new Error(`Posting ${p.reference} does not balance (${over} too much on the ${over > 0 ? 'debit' : 'credit'} side)`);
+  if (over) lines.push({ account: ACCOUNT.roundOff, debit: Math.max(0, -over), credit: Math.max(0, over), description: 'Rounding' });
+  const wanted = lines.map((l) => l.account);
   if (wanted.some((a) => !ledgers.has(a))) {
     await ensureLedgers(cu, wanted);
     ledgers = await ledgerIds(orgId);
   }
-  const lines = p.lines
-    .map((l) => ({ ...l, debit: round2(num(l.debit)), credit: round2(num(l.credit)) }))
-    .filter((l) => l.debit > 0 || l.credit > 0);
   if (!lines.length || lines.some((l) => !ledgers.has(l.account))) return null;
-  const dr = round2(lines.reduce((s, l) => s + l.debit, 0));
-  const cr = round2(lines.reduce((s, l) => s + l.credit, 0));
-  if (Math.abs(dr - cr) > 0.01) throw new Error(`Posting ${p.reference} does not balance (${dr} ≠ ${cr})`);
 
   const opts = { quiet: true, skipDuplicateCheck: true } as const;
   const { id } = await saveRecord(cu, 'JournalEntry', null, { entryDate: p.entryDate, journal: p.journal, status: 'Draft', reference: p.reference, narration: p.narration, source: p.source, ...(p.extra ?? {}) }, opts);
@@ -99,6 +101,14 @@ async function postLocked(cu: CU, p: Posting): Promise<string | null> {
 export async function unpost(orgId: string, source: string) {
   const e = await entryForSource(orgId, source);
   if (e) await cancelEntry(orgId, e.id);
+}
+
+/** The same when a person's change undoes it: an entry in a locked month stays as it is. */
+export async function undo(cu: CU, source: string) {
+  const e = await entryForSource(cu.org.id, source);
+  const why = e?.data.status === 'Posted' ? await lockedReason(cu, str(e.data.entryDate)) : null;
+  if (why) throw new RecordError(why, 400, { status: why });
+  if (e) await cancelEntry(cu.org.id, e.id);
 }
 
 /** Posted lines count in ledger balances; an entry's lines follow its status. */
@@ -222,7 +232,12 @@ async function postingFor(cu: CU, object: string, id: string, v: Record<string, 
       };
     }
     case 'VendorPayment': {
-      const amount = round2(num(v.amount));
+      const amount = round2(num(v.amount) * rateOf(v));
+      // As for a payment received: the vendor is cleared at the bill's rate, the difference is a gain or loss.
+      const bill = await rawRecord(orgId, 'VendorBill', v.vendorBill);
+      const cleared = bill && num(bill.data.exchangeRate) > 0 && isId(v.currency) && bill.data.currency === v.currency ? round2(num(v.amount) * num(bill.data.exchangeRate)) : amount;
+      const fx = round2(cleared - amount);
+      if (fx !== num(v.fxDifference)) await patchData(orgId, id, { fxDifference: fx || null });
       return {
         source,
         entryDate: str(v.paymentDate) || isoDay(),
@@ -230,14 +245,15 @@ async function postingFor(cu: CU, object: string, id: string, v: Record<string, 
         reference: ref,
         narration: `Payment to vendor ${ref}${str(v.chequeNo) ? ` (cheque ${str(v.chequeNo)})` : ''}`,
         lines: [
-          { account: ACCOUNT.creditors, debit: amount, vendor: v.vendor },
+          { account: ACCOUNT.creditors, debit: cleared, vendor: v.vendor },
           { account: await bankCode(orgId, v.journal, v.mode), credit: amount },
+          { account: ACCOUNT.fxGainLoss, credit: Math.max(0, fx), debit: Math.max(0, -fx) },
         ],
       };
     }
     case 'CreditNote': {
-      const taxable = round2(num(v.taxableAmount));
-      const gst = round2(num(v.gstAmount));
+      const taxable = round2(num(v.taxableAmount) * rateOf(v));
+      const gst = round2(num(v.gstAmount) * rateOf(v));
       if (v.noteType === 'Vendor Debit Note') {
         return {
           source,
@@ -294,13 +310,13 @@ async function postingFor(cu: CU, object: string, id: string, v: Record<string, 
 }
 
 /** Second entries some documents need: a refund paid out, an expense claim reimbursed. */
-async function postSettlement(cu: CU, object: string, id: string, v: Record<string, unknown>) {
+async function postSettlement(cu: CU, by: CU, object: string, id: string, v: Record<string, unknown>) {
   const orgId = cu.org.id;
   if (object === 'CreditNote') {
     const source = `CreditNoteRefund:${id}`;
-    if (v.status !== 'Refunded' || v.settlement !== 'Refund') return await unpost(orgId, source);
+    if (v.status !== 'Refunded' || v.settlement !== 'Refund') return await undo(by, source);
     if (await entryForSource(orgId, source)) return;
-    const amount = round2(num(v.taxableAmount) + num(v.gstAmount));
+    const amount = round2(num(v.taxableAmount) * rateOf(v)) + round2(num(v.gstAmount) * rateOf(v));
     const bank = v.refundMode === 'Cash' ? ACCOUNT.cash : ACCOUNT.bank;
     const vendorSide = v.noteType === 'Vendor Debit Note';
     await post(cu, {
@@ -316,7 +332,7 @@ async function postSettlement(cu: CU, object: string, id: string, v: Record<stri
   }
   if (object === 'ExpenseClaim') {
     const source = `ExpenseClaimPaid:${id}`;
-    if (v.status !== 'Reimbursed' || v.reimburseVia === 'Next Payslip') return await unpost(orgId, source);
+    if (v.status !== 'Reimbursed' || v.reimburseVia === 'Next Payslip') return await undo(by, source);
     if (await entryForSource(orgId, source)) return;
     const amount = round2(num(v.toReimburse));
     await post(cu, {
@@ -333,15 +349,16 @@ async function postSettlement(cu: CU, object: string, id: string, v: Record<stri
 /** Brings a document's journal entry in line with its state. Throws when it can't be posted. */
 export async function syncDocument(cu: CU, object: string, id: string, saved: Record<string, unknown>): Promise<boolean> {
   const state = postingState(object, saved);
-  if (!state || isSample(cu, id) || engineContext().sample) return false;
+  // Brought forward: the opening balances already have it.
+  if (!state || saved.isOpening === true || isSample(cu, id) || engineContext().sample) return false;
   const orgId = cu.org.id;
   const source = `${object}:${id}`;
   const settles = object === 'CreditNote' || object === 'ExpenseClaim';
   return withLock(`doc:${orgId}:${source}`, async () => {
     const actor = (await adminContext(orgId)) ?? cu;
     if (state === 'unpost') {
-      await unpost(orgId, source);
-      if (settles) await postSettlement(actor, object, id, saved);
+      await undo(cu, source);
+      if (settles) await postSettlement(actor, cu, object, id, saved);
       return false;
     }
     const obj = await describeObject(orgId, object);
@@ -352,7 +369,7 @@ export async function syncDocument(cu: CU, object: string, id: string, saved: Re
       const p = await postingFor(actor, object, id, v);
       if (p) posted = Boolean(await post(actor, p));
     }
-    if (settles && v) await postSettlement(actor, object, id, v);
+    if (settles && v) await postSettlement(actor, cu, object, id, v);
     return posted;
   });
 }
@@ -375,7 +392,7 @@ export async function missingEntries(cu: CU, limit = 500): Promise<{ object: str
     );
     for (const r of rows) {
       if (out.length >= limit) return out;
-      if (postingState(object, r.data) === 'post' && !isSample(cu, r.id)) out.push({ object, record: r });
+      if (postingState(object, r.data) === 'post' && r.data.isOpening !== true && !isSample(cu, r.id)) out.push({ object, record: r });
     }
   }
   return out;

@@ -3,15 +3,17 @@
  * currency rates, depreciation, deferred revenue and expenses, and reversing entries. Runs as the
  * workspace administrator. Server-only.
  */
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { queueMessage } from "@/lib/automation/outbox";
 import { sendEmail, sendWhatsApp } from "@/lib/automation/senders";
-import { listAllRecords, saveRecord } from "@/lib/data/records";
-import { records } from "@/lib/db/schema";
+import { listAllRecords, RecordError, saveRecord } from "@/lib/data/records";
+import { getDb } from "@/lib/db";
+import { records, users } from "@/lib/db/schema";
 import { formatDateIN, formatINR } from "@/lib/india";
 import { sharePath } from "@/lib/crm/share-link";
 import { ACCOUNT } from "./chart";
 import { serviceProduct } from "./draft-invoice";
-import { addMonths } from "./hooks";
+import { nextCycle } from "./hooks";
 import { missingEntries, post, postMissing } from "./posting";
 import { financeOf } from "./settings";
 import {
@@ -171,16 +173,42 @@ async function subscriptions(work: Tasks, cu: CU, today: string, report: DailyRe
           gstRate: str(v.gstRate) || "18",
         });
       }
-      if (v.autoIssue === true)
-        await saveRecord(cu, "Invoice", id, { status: "Issued" });
+      if (v.autoIssue === true) {
+        try {
+          await saveRecord(cu, "Invoice", id, { status: "Issued" });
+        } catch (e) {
+          // Refused, e.g. over the credit limit: the period is billed as a draft, for a person to issue.
+          if (!(e instanceof RecordError) || e.status >= 500) throw e;
+          report.errors.push(`${s.name}: the invoice was left as a draft. ${reason(e)}`);
+          await draftLeft(cu, s, id, reason(e));
+        }
+      }
       made++;
-      next = addMonths(next, months);
+      next = nextCycle(str(v.startDate), next, months);
     }
     await patchData(cu.org.id, s.id, {
       nextInvoiceDate: next,
       ...(str(v.endDate) && next > str(v.endDate) ? { status: "Expired" } : {}),
     });
     report.subscriptionInvoices += made;
+  });
+}
+
+/** Tells the subscription's owner that its invoice waits for them. */
+async function draftLeft(cu: CU, s: { name: string; ownerId: string | null }, invoice: string, why: string) {
+  const db = await getDb();
+  const [owner] = s.ownerId
+    ? await db.select({ email: users.email }).from(users).where(and(eq(users.id, s.ownerId), eq(users.orgId, cu.org.id), eq(users.isActive, true)))
+    : [];
+  const origin = process.env.APP_URL?.replace(/\/+$/, "");
+  await queueMessage(cu.org.id, {
+    kind: "email",
+    payload: {
+      fromName: cu.org.name,
+      to: [owner?.email ?? cu.user.email],
+      subject: `Invoice for ${s.name} needs you`,
+      text: `The invoice for subscription ${s.name} was made, but could not be issued, so it is a draft.\n\n${why}${origin ? `\n\nOpen it: ${origin}/app/finance/Invoice/${invoice}` : ""}`,
+    },
   });
 }
 

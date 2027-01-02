@@ -7,7 +7,7 @@
 import { sql } from 'drizzle-orm';
 import { listAllRecords, saveRecord } from '@/lib/data/records';
 import { records } from '@/lib/db/schema';
-import { formatDateIN } from '@/lib/india';
+import { formatDateIN, istDay } from '@/lib/india';
 import { isId, num, patchData, rawRecord, rawRecords, str, type CU } from './system';
 
 
@@ -20,11 +20,11 @@ async function create(cu: CU, header: Record<string, unknown>, lines: Line[]): P
   if (!lines.length) return { ok: false, reason: 'Nothing to invoice' };
   const customer = await rawRecord(cu.org.id, 'Customer', header.customer);
   if (!customer) return { ok: false, reason: 'No customer to invoice' };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istDay();
   const days = num(customer.data.creditDays);
   const { id } = await saveRecord(cu, 'Invoice', null, {
     invoiceDate: today,
-    dueDate: new Date(Date.now() + days * 86400000).toISOString().slice(0, 10),
+    dueDate: istDay(new Date(Date.now() + days * 86400000)),
     status: 'Draft',
     ...header,
   });
@@ -35,12 +35,27 @@ async function create(cu: CU, header: Record<string, unknown>, lines: Line[]): P
   return { ok: true, id, name: inv?.name ?? 'Invoice', lines: lines.length };
 }
 
-/** The product invoice lines use when there is none (hours, subscriptions): found by name, else created. */
+/**
+ * The product invoice lines use when there is none (hours, subscriptions): found by name, else created.
+ * The lines take its GST rate and SAC, so changing them on the product changes what is charged.
+ */
 export async function serviceProduct(cu: CU, name = 'Professional Services'): Promise<string> {
   const found = await rawRecords(cu.org.id, 'Product', sql`lower(${records.name}) = ${name.toLowerCase()}`, 1);
   if (found[0]) return found[0].id;
-  const { id } = await saveRecord(cu, 'Product', null, { name, productType: 'Service', category: 'Service', unit: name === 'Subscription' ? 'Month' : 'Hour', description: 'Used for invoices of hours worked and subscriptions without a product.' }, { quiet: true, skipDuplicateCheck: true });
+  const { id } = await saveRecord(cu, 'Product', null, { name, productType: 'Service', category: 'Service', unit: name === 'Subscription' ? 'Month' : 'Hour', gstRate: '18', description: 'Used for invoices of hours worked and subscriptions without a product.' }, { quiet: true, skipDuplicateCheck: true });
   return id;
+}
+
+/** The invoices of an order that are not cancelled, and how much of each product they bill. */
+async function billedOn(orgId: string, orderId: string) {
+  const prior = await rawRecords(orgId, 'Invoice', sql`${records.data}->>'salesOrder' = ${orderId} and coalesce(${records.data}->>'status', '') <> 'Cancelled' and coalesce(${records.data}->>'invoiceType', '') <> 'Proforma'`, 500);
+  const billed = new Map<string, number>();
+  for (const inv of prior) {
+    for (const l of await rawRecords(orgId, 'InvoiceLine', sql`${records.data}->>'invoice' = ${inv.id}`, 1000)) {
+      if (isId(l.data.product)) billed.set(l.data.product, (billed.get(l.data.product) ?? 0) + num(l.data.quantity));
+    }
+  }
+  return { prior, billed };
 }
 
 export async function draftInvoiceFrom(cu: CU, object: string, id: string, v: Record<string, unknown>): Promise<DraftResult> {
@@ -48,13 +63,7 @@ export async function draftInvoiceFrom(cu: CU, object: string, id: string, v: Re
   switch (object) {
     case 'SalesOrder': {
       // What earlier invoices of this order (not cancelled) already billed, by product.
-      const prior = await rawRecords(orgId, 'Invoice', sql`${records.data}->>'salesOrder' = ${id} and coalesce(${records.data}->>'status', '') <> 'Cancelled'`, 500);
-      const billed = new Map<string, number>();
-      for (const inv of prior) {
-        for (const l of await rawRecords(orgId, 'InvoiceLine', sql`${records.data}->>'invoice' = ${inv.id}`, 1000)) {
-          if (isId(l.data.product)) billed.set(l.data.product, (billed.get(l.data.product) ?? 0) + num(l.data.quantity));
-        }
-      }
+      const { prior, billed } = await billedOn(orgId, id);
       // Ordered: everything ordered. Delivered: what has been dispatched so far. Time & Materials:
       // goods as dispatched and services through the hours of projects for this order.
       const policy = str(v.invoicePolicy) || 'Ordered Quantity';
@@ -97,7 +106,6 @@ export async function draftInvoiceFrom(cu: CU, object: string, id: string, v: Re
               quantity: num(t.data.hours),
               unit: 'Hour',
               unitPrice: num(t.data.hourlyRate) || num(p.data.hourlyRate),
-              gstRate: '18',
             });
           }
           sheets = [...sheets, ...open];
@@ -108,7 +116,7 @@ export async function draftInvoiceFrom(cu: CU, object: string, id: string, v: Re
         return { ok: false, reason: delivered ? `Nothing has been dispatched yet${tm ? ' and no hours are waiting' : ''}: this order is invoiced on ${tm ? 'time and materials' : 'delivered quantities'}` : 'Nothing to invoice' };
       }
       // Freight goes on the first invoice only.
-      const header: Record<string, unknown> = { customer: v.customer, salesOrder: id, quotation: v.quotation, shippingCharges: prior.length ? undefined : num(v.shippingCharges) || undefined, showDiscount: v.showDiscount };
+      const header: Record<string, unknown> = { customer: v.customer, salesOrder: id, quotation: v.quotation, shippingCharges: prior.length ? undefined : num(v.shippingCharges) || undefined, freightTaxed: v.freightTaxed === true, showDiscount: v.showDiscount };
       for (const k of COPY) if (v[k] !== undefined && v[k] !== null && v[k] !== '') header[k] = v[k];
       const r = await create(cu, header, lines);
       if (r.ok) for (const t of sheets) await patchData(orgId, t.id, { invoice: r.id, status: 'Invoiced' });
@@ -122,13 +130,20 @@ export async function draftInvoiceFrom(cu: CU, object: string, id: string, v: Re
       const soLines = await rawRecords(orgId, 'SalesOrderLine', sql`${records.data}->>'salesOrder' = ${so.id}`);
       const match = soLines.find((l) => l.data.product === v.product);
       const product = await rawRecord(orgId, 'Product', v.product);
+      // Goods already billed with the order, before they were sent, are not billed again when they go.
+      const { prior, billed } = await billedOn(orgId, so.id);
+      const sent = await rawRecords(orgId, 'StockMove', sql`${records.data}->>'salesOrder' = ${so.id} and ${records.data}->>'product' = ${str(v.product)} and ${records.data}->>'moveType' = 'Delivery' and ${records.data}->>'status' = 'Done' and ${records.id} <> ${id}`);
+      const here = Math.abs(num(v.quantity));
+      const unbilled = sent.reduce((s, m) => s + Math.abs(num(m.data.quantity)), here) - (billed.get(str(v.product)) ?? 0);
+      const quantity = Math.round(Math.min(here, unbilled) * 1000) / 1000;
+      if (quantity <= 0) return { ok: false, reason: `These goods are already invoiced (${prior.map((p) => p.name).join(', ')})` };
       const header: Record<string, unknown> = { customer: so.data.customer, salesOrder: so.id, eWayBillNo: v.eWayBill || undefined };
       for (const k of COPY) if (so.data[k] !== undefined && so.data[k] !== '') header[k] = so.data[k];
       const r = await create(cu, header, [
         {
           product: v.product,
           description: `Delivered ${formatDateIN(v.moveDate)}${str(v.batchNo) ? `, batch ${str(v.batchNo)}` : ''}`,
-          quantity: Math.abs(num(v.quantity)),
+          quantity,
           unit: v.unit || product?.data.unit,
           unitPrice: num(match?.data.unitPrice ?? product?.data.listPrice),
           discount: match?.data.discount,
@@ -157,7 +172,6 @@ export async function draftInvoiceFrom(cu: CU, object: string, id: string, v: Re
         quantity: num(t.data.hours),
         unit: 'Hour',
         unitPrice: rate(t),
-        gstRate: '18',
       }));
       const r = await create(cu, { customer: project.data.customer, salesOrder: isId(project.data.salesOrder) ? project.data.salesOrder : undefined }, lines);
       if (r.ok) for (const t of open) await patchData(orgId, t.id, { invoice: r.id, status: 'Invoiced' });
@@ -193,7 +207,6 @@ export async function draftInvoiceFrom(cu: CU, object: string, id: string, v: Re
               quantity: 1,
               unit: 'Nos',
               unitPrice: Math.round((num(e.data.amount) - gst) * 100) / 100,
-              gstRate: '18',
             };
           }),
         );

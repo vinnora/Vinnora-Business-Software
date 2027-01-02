@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { FileDown } from 'lucide-react';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { isId, num, rawRecords, str } from '@/lib/finance/system';
 import { formatDateTimeIN, formatINR } from '@/lib/india';
@@ -72,8 +72,8 @@ async function Mailings({ params, searchParams }: PageProps<'/app/[app]/mailings
       />
       <Tabs base={base} views={VIEWS} current={view} label="Mailing views" />
       {view === 'overview' && <Overview orgId={orgId} base={base} credits={m.smsCredits ?? 0} lastRun={m.lastRunAt} />}
-      {OBJECT_OF[view] && <Campaigns orgId={orgId} appHref={appHref} object={OBJECT_OF[view]} show={one(sp.show)} base={`${base}?view=${view}`} />}
-      {view === 'ab' && <AbTests orgId={orgId} appHref={appHref} canSend={objectAccess(cu, 'EmailCampaign').edit} />}
+      {OBJECT_OF[view] && <Campaigns canExport={hasSystemPermission(cu, 'exportReports')} orgId={orgId} appHref={appHref} object={OBJECT_OF[view]} show={one(sp.show)} base={`${base}?view=${view}`} />}
+      {view === 'ab' && <AbTests orgId={orgId} appHref={appHref} canSend={objectAccess(cu, 'EmailCampaign').edit && hasSystemPermission(cu, 'sendBulkEmail')} />}
       {view === 'links' && <Links orgId={orgId} appHref={appHref} />}
       {view === 'utm' && <Funnel orgId={orgId} days={Math.min(365, Math.max(7, num(one(sp.days)) || 90))} base={base} />}
       {view === 'undelivered' && <Undelivered orgId={orgId} appHref={appHref} />}
@@ -164,7 +164,7 @@ function Row({ d }: { d: Delivery }) {
   );
 }
 
-async function Campaigns({ orgId, appHref, object, show, base }: { orgId: string; appHref: string; object: CampaignObject; show: string; base: string }) {
+async function Campaigns({ canExport, orgId, appHref, object, show, base }: { canExport: boolean; orgId: string; appHref: string; object: CampaignObject; show: string; base: string }) {
   const [all, d, res] = await Promise.all([rawRecords(orgId, object, undefined, 2000), deliveryBy(orgId, object), campaignOutcomes(orgId)]);
   const list = all
     .filter((c) => (show === 'archived' ? c.data.archived === true : show === 'templates' ? c.data.isTemplate === true : c.data.archived !== true && c.data.isTemplate !== true))
@@ -189,9 +189,11 @@ async function Campaigns({ orgId, appHref, object, show, base }: { orgId: string
               </Link>
             </>
           )}
-          <a href={`${appHref}/mailings/export?object=${object}`} className="btn-secondary">
-            <FileDown className="h-4 w-4" /> Spreadsheet
-          </a>
+          {canExport && (
+            <a href={`${appHref}/mailings/export?object=${object}`} className="btn-secondary">
+              <FileDown className="h-4 w-4" /> Spreadsheet
+            </a>
+          )}
         </div>
       }
     >

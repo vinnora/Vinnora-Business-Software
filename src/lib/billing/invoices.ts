@@ -174,6 +174,18 @@ export async function invoicesOf(orgId: string): Promise<BillingInvoice[]> {
   return db.select().from(billingInvoices).where(eq(billingInvoices.orgId, orgId)).orderBy(desc(billingInvoices.createdAt), desc(billingInvoices.number));
 }
 
+/** What has been refunded of each of a workspace's payments, in paise. */
+export async function refundsOf(orgId: string): Promise<Map<string, number>> {
+  const db = await getDb();
+  const rows = await db
+    .select({ id: billingRefunds.razorpayPaymentId, back: sql<number>`sum(${billingRefunds.amountPaise})::int` })
+    .from(billingRefunds)
+    .innerJoin(billingPayments, eq(billingPayments.razorpayPaymentId, billingRefunds.razorpayPaymentId))
+    .where(eq(billingPayments.orgId, orgId))
+    .groupBy(billingRefunds.razorpayPaymentId);
+  return new Map(rows.map((r) => [r.id, Number(r.back)]));
+}
+
 export async function getInvoice(id: string): Promise<(BillingInvoice & { against: string | null }) | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const db = await getDb();

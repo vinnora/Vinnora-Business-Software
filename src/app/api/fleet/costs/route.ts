@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { audit } from '@/lib/audit/log';
-import { getCurrentUser } from '@/lib/auth/current';
+import { getCurrentUser, hasSystemPermission } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { str } from '@/lib/finance/system';
 import { fleetCosts } from '@/lib/fleet/core';
@@ -15,6 +15,7 @@ export async function GET() {
   const cu = await getCurrentUser();
   if (!cu) return NextResponse.json({ error: 'Please sign in' }, { status: 401 });
   if (!objectAccess(cu, 'Vehicle').read) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!hasSystemPermission(cu, 'exportReports')) return NextResponse.json({ error: "You don't have permission to export data" }, { status: 403 });
   const { months, rows } = await fleetCosts(cu.org.id, 12);
   const out = [['Vehicle', 'Make', 'Model', 'Month', 'Contracts', 'Services and logs', 'Total'].join(',')];
   for (const r of rows) {

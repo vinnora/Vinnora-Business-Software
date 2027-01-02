@@ -430,7 +430,7 @@ async function Home({ params, searchParams }: PageProps<'/app/[app]'>) {
         </nav>
       )}
 
-      {app.apiName === 'finance' && objectAccess(cu, 'Invoice').read && (
+      {app.apiName === 'finance' && objectAccess(cu, 'Invoice').read && hasSystemPermission(cu, 'exportReports') && (
         <form method="get" action="/api/exports/sales-register" className="card flex flex-wrap items-center gap-3 p-4 phone:hidden">
           <FileSpreadsheet className="h-5 w-5 text-el" />
           <div className="min-w-0 flex-1">

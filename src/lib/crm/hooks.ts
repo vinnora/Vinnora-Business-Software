@@ -82,7 +82,7 @@ const FINANCE_RULES = new Set([
 ]);
 
 /** A customer's state: billing state, else the state in its GSTIN. */
-async function customerState(orgId: string, customerId: unknown): Promise<{ state?: string; gstin?: string }> {
+async function customerState(orgId: string, customerId: unknown): Promise<{ state?: string; gstin?: string; abroad?: boolean }> {
   if (typeof customerId !== 'string' || !/^[0-9a-f-]{36}$/i.test(customerId)) return {};
   const db = await getDb();
   const [row] = await db
@@ -94,7 +94,7 @@ async function customerState(orgId: string, customerId: unknown): Promise<{ stat
   if (!row) return {};
   const gstin = typeof row.data.gstin === 'string' ? row.data.gstin : undefined;
   const state = typeof row.data.billingState === 'string' && row.data.billingState ? row.data.billingState : stateFromGstin(gstin);
-  return { state, gstin };
+  return { state, gstin, abroad: row.data.gstRegistration === 'Overseas' };
 }
 
 /** GST: state from the GSTIN's first two digits, place of supply from the customer, HSN / SAC format. */
@@ -106,7 +106,9 @@ async function gstDefaults(cu: CU, obj: ObjectDef, next: Record<string, unknown>
   if (DOCUMENTS.includes(obj.apiName) && obj.byApi.placeOfSupply && blankValue(next.placeOfSupply) && (isNew || before?.customer !== next.customer)) {
     const c = await customerState(cu.org.id, next.customer);
     const st = (typeof next.shippingState === 'string' && next.shippingState) || (typeof next.billingState === 'string' && next.billingState) || stateFromGstin(next.customerGstin) || c.state;
-    if (st) next.placeOfSupply = st;
+    // A customer with no address on record (a counter sale) is supplied where we are.
+    const home = obj.apiName === 'Invoice' && isNew && next.customer && !c.abroad ? STATES.find((s) => s.code === cu.org.stateCode)?.name : undefined;
+    if (st || home) next.placeOfSupply = st || home;
     if (obj.byApi.customerGstin && blankValue(next.customerGstin) && c.gstin) next.customerGstin = c.gstin;
   }
   if (obj.byApi.hsnCode && !blankValue(next.hsnCode) && next.hsnCode !== before?.hsnCode) {
@@ -129,6 +131,7 @@ export async function beforeSave(
 ) {
   await gstDefaults(cu, obj, next, isNew, before, errors);
   // Loaded lazily: the finance rules save records themselves, and a static import would be a cycle.
+  if (obj.apiName === 'Quotation' || obj.apiName === 'SalesOrder') await (await import('@/lib/finance/rules')).igstRule(cu, obj, next);
   if (FINANCE_RULES.has(obj.apiName)) await (await import('@/lib/finance/hooks')).financeBeforeSave(cu, obj, id, next, isNew, errors, before);
   // Loaded lazily for the same reason: the sales rules save line items and follow-ups.
   const sales = await import('@/lib/sales/rules');
@@ -147,7 +150,7 @@ export async function beforeSave(
   if (fleet.FLEET_RULES.has(obj.apiName)) await fleet.fleetBeforeSave(cu, obj, id, next, isNew, errors);
   // Marketing rules (tracked links, survey links, sending addresses, subscribers): src/lib/marketing/rules.ts.
   const marketing = await import('@/lib/marketing/rules');
-  if (marketing.MARKETING_RULES.has(obj.apiName)) await marketing.marketingBeforeSave(cu, obj, next, errors);
+  if (marketing.MARKETING_RULES.has(obj.apiName)) await marketing.marketingBeforeSave(cu, obj, next, errors, before);
   // Service rules (tickets, tasks, timesheets, shifts, bookings): src/lib/service/rules.ts.
   const service = await import('@/lib/service/rules');
   if (service.SERVICE_RULES.has(obj.apiName)) await service.serviceBeforeSave(cu, obj, id, next, isNew, errors, before);
@@ -194,9 +197,9 @@ export async function afterSave(cu: CU, obj: ObjectDef, id: string, saved: Recor
   if (!quiet) await fireWebhooks(cu.org.id, obj, isNew ? 'created' : 'updated', id, { id, ...saved });
 }
 
-export async function afterDelete(cu: CU, obj: ObjectDef, id: string, values: Record<string, unknown>) {
+export async function afterDelete(cu: CU, obj: ObjectDef, id: string, values: Record<string, unknown>, quiet = false) {
   if ((obj.apiName === 'FollowUp' || obj.apiName === 'Meeting') && values.relatedObject === 'Enquiry' && typeof values.relatedId === 'string') {
     await rescoreEnquiry(cu.org.id, values.relatedId, scoringOn(cu.org.settings));
   }
-  await fireWebhooks(cu.org.id, obj, 'deleted', id, { id, ...values });
+  if (!quiet) await fireWebhooks(cu.org.id, obj, 'deleted', id, { id, ...values });
 }

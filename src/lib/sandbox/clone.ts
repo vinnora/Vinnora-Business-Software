@@ -95,6 +95,7 @@ export async function cloneWorkspace(liveOrgId: string, name: string): Promise<{
           id: must(userMap, u.id),
           orgId,
           email: sandboxEmail(u.email, name),
+          googleSub: null,
           profileId: u.profileId ? must(profMap, u.profileId) : null,
           managerId: u.managerId ? (userMap.get(u.managerId) ?? null) : null,
           roleId: u.roleId ? (roleMap.get(u.roleId) ?? null) : null,

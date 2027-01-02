@@ -26,7 +26,7 @@ export function CodeForm() {
   const [state, action, pending] = useActionState(submitCode, undefined);
   const [recovery, setRecovery] = useState(false);
   return (
-    <div className="mt-8 space-y-4">
+    <div className="mt-5 space-y-4">
       <form action={action} className="space-y-4">
         <Problem text={state?.error} />
         <label className="block">
@@ -51,7 +51,7 @@ export function FirstCodeForm({ qr, secret }: { qr: string; secret: string }) {
   const [state, action, pending] = useActionState(confirmFirstCode, undefined);
   if (state?.codes) {
     return (
-      <form action={goOn} className="mt-8 space-y-5">
+      <form action={goOn} className="mt-5 space-y-5">
         <input type="hidden" name="proof" value={state.proof} />
         <RecoveryCodes codes={state.codes} />
         <button className="btn-primary w-full !bg-slate-900">I have saved them, continue</button>
@@ -59,7 +59,7 @@ export function FirstCodeForm({ qr, secret }: { qr: string; secret: string }) {
     );
   }
   return (
-    <div className="mt-6 space-y-4">
+    <div className="mt-5 space-y-4">
       <SetupKey qr={qr} secret={secret} />
       <form action={action} className="space-y-4">
         <Problem text={state?.error} />

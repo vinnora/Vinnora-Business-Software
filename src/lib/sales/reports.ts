@@ -12,6 +12,7 @@ import { getDb } from '@/lib/db';
 import { users } from '@/lib/db/schema';
 import { isId, num, rawRecords, str } from '@/lib/finance/system';
 import { periodMonths } from './analysis';
+import { istDay } from '@/lib/india';
 
 type CU = NonNullable<CurrentUser>;
 
@@ -85,7 +86,7 @@ export async function kpiDashboard(cu: CU, f: ReportFilters) {
   const invoicedGross = periodInvoices.reduce((s, i) => s + num(i.values.grandTotal), 0);
   const collected = payments.filter((p) => inPeriod(p.values.paymentDate) && p.values.status !== 'Bounced' && keep(p)).reduce((s, p) => s + num(p.values.amount), 0);
   const outstanding = invoices.filter(keep).reduce((s, i) => s + Math.max(0, num(i.values.balanceDue)), 0);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istDay();
   const overdue = invoices.filter((i) => keep(i) && num(i.values.balanceDue) > 0 && str(i.values.dueDate) && str(i.values.dueDate) < today);
 
   // Customers acquired: whose first invoice falls in the period.
@@ -182,7 +183,7 @@ export async function activityOverview(cu: CU, f: ReportFilters) {
   const from = `${months[0]}-01`;
   const [followUps, meetings, deals, enquiries, ppl, teams] = await Promise.all([all(cu, 'FollowUp'), all(cu, 'Meeting'), all(cu, 'Deal'), all(cu, 'Enquiry'), people(cu), teamOfUser(cu)]);
   const keep = (r: RecordView) => (!f.owner || r.values.ownerId === f.owner) && (!f.team || teams.get(str(r.values.ownerId)) === f.team || r.values.team === f.team);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istDay();
   const in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
   const open = (s: unknown) => s === 'Open' || s === 'In Progress' || !s;
   const items: ActivityItem[] = [];

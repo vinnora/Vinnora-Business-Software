@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { Check, ChevronLeft, Lock, Minus, Plus } from 'lucide-react';
 import { PayButton, StarterButton } from '@/components/billing/pay-button';
 import { APP_CATALOG, APP_KEYS, parseApps, type AppKey } from '@/lib/app-catalog';
-import { hasSystemPermission, requireUser } from '@/lib/auth/current';
+import { managesPlan, requireUser } from '@/lib/auth/current';
 import { billingState, checkoutHref, checkoutQuote, formatDay, offerOf, selectionOf } from '@/lib/billing';
 import { ELEMENTS } from '@/lib/elements';
 import { normaliseApps, OFFERS, rupees, TERMS, TRIAL_DAYS, YEARLY_BILLED_MONTHS } from '@/lib/pricing';
@@ -20,8 +20,8 @@ export default function CheckoutPage(props: PageProps<'/profile/plan/checkout'>)
 }
 
 async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/plan/checkout'>['searchParams'] }) {
-  const cu = await requireUser();
-  const isAdmin = hasSystemPermission(cu, 'customizeApplication');
+  const cu = await requireUser({ whileLocked: true });
+  const isAdmin = managesPlan(cu);
   const sub = cu.org.subscription;
   const state = billingState(sub);
   const sp = await searchParams;
@@ -58,7 +58,17 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
               ? `Welcome to Vinnora. Pay for your plan to open your apps${isAdmin ? '' : ': ask your administrator to finish this'}.`
               : state.reason === 'trial-ended'
                 ? `Your ${TRIAL_DAYS}-day free trial has ended and your apps are locked. ${isAdmin ? 'Pay for your plan to open them again, or carry on with the free plan; your data is safe.' : 'Ask your administrator to pay for the plan; your data is safe.'}`
+                : state.reason === 'cancelled'
+                  ? `Your plan was cancelled and has ended. ${isAdmin ? 'Pay for a plan to use your apps again.' : 'Ask your administrator to pay for a plan to use the apps again.'}`
                 : `Your plan ended on ${state.paidUntil ? formatDay(state.paidUntil) : 'its renewal date'} and your apps are locked. ${isAdmin ? 'Renew to open them again; your data is safe.' : 'Ask your administrator to renew it; your data is safe.'}`}
+            {state.readUntil && state.readUntil > new Date() && (
+              <span className="mt-2 block">
+                <Link href="/?view=1" className="font-medium underline">
+                  Open your data
+                </Link>{' '}
+                to read and export it until {formatDay(state.readUntil)}.
+              </span>
+            )}
           </p>
         </div>
       )}
@@ -166,7 +176,7 @@ async function Checkout({ searchParams }: { searchParams: PageProps<'/profile/pl
             </div>
           </dl>
           {q.termSaving > 0 && <p className="mt-2 text-xs text-emerald-700">Saves {rupees(q.termSaving)} against paying monthly.</p>}
-          <p className="mt-2 text-xs text-muted">Covers {q.months === 12 ? 'a year' : 'a month'} from today. Nothing renews by itself: a reminder shows here a week before it ends.</p>
+          <p className="mt-2 text-xs text-muted">Covers {q.months === 12 ? 'a year' : 'a month'} from today. Nothing renews by itself: we email your administrators 14, 7 and 1 days before it ends.</p>
           <div className="mt-4">
             {!isAdmin ? (
               <p className="text-sm text-muted">Only an administrator can pay for the plan.</p>

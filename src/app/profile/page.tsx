@@ -14,7 +14,7 @@ export default function MyProfilePage() {
 }
 
 async function MyProfile() {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   return (
     <div className="space-y-4">
       <div>

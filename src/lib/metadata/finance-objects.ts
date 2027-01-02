@@ -26,6 +26,8 @@ import {
   formula,
   gstin,
   link,
+  LOCAL_INVOICE,
+  LOCAL_SALE,
   money,
   multi,
   num,
@@ -40,6 +42,7 @@ import {
   vals,
   where,
   withDefault,
+  saleTax,
   type StdField,
   type StdObject,
 } from './field-helpers';
@@ -225,7 +228,7 @@ const finance: StdObject[] = [
     icon: 'receipt',
     description: 'A credit note to a customer, or a debit note to a vendor: returns, discounts after sale and corrections, adjusted or refunded.',
     nameFieldLabel: 'Note No.',
-    autoNumber: 'CN-{00000}',
+    autoNumber: 'CN-{FY2}-{00000}',
     fields: [
       pick('noteType', 'Type', withDefault('Customer Credit Note', 'Customer Credit Note', 'Vendor Debit Note'), { required: true }),
       link('customer', 'Customer', 'Customer', { relationshipLabel: 'Credit Notes' }),
@@ -805,7 +808,8 @@ export const FINANCE_EXTRA_OBJECTS = finance;
 const OPEN_CREDIT = [where('status', 'Issued'), where('settlement', 'Adjust Against Invoice')];
 const PAID_OUT = [where('status', 'Draft', 'notEquals'), where('status', 'Cancelled', 'notEquals'), where('status', 'Bounced', 'notEquals')];
 
-const CHARGED_TAX = 'IF(AND(reverseCharge, NOT(taxInTotal)), 0, totalTax)';
+const CHARGED_TAX = 'IF(AND(reverseCharge, NOT(taxInTotal)), 0, totalTax + freightTax)';
+const CHARGED_TAX_21 = 'IF(AND(reverseCharge, NOT(taxInTotal)), 0, totalTax)';
 export const INVOICE_GRAND_TOTAL = `ROUND(subtotal + ${CHARGED_TAX} + BLANKVALUE(shippingCharges, 0), IF(roundToRupee, 0, 2))`;
 export const INVOICE_ROUND_OFF = `grandTotal - (subtotal + ${CHARGED_TAX} + BLANKVALUE(shippingCharges, 0))`;
 /** Under reverse charge the vendor is owed the value only; the GST is paid to the government. */
@@ -842,6 +846,7 @@ export const FINANCE_FIELD_ADDITIONS: Record<string, StdField[]> = {
     formula('roundOff', 'Round Off', INVOICE_ROUND_OFF, 'currency', { locked: true }),
     taxInTotal,
     dt('emailedAt', 'Last Emailed', { locked: true }),
+    check('isOpening', 'Brought Forward', { locked: true, helpText: 'From your earlier software. It is owed, but is already in your opening balances and GST returns, so it is not posted or reported again.' }),
   ],
   Payment: [
     link('currency', 'Currency', 'Currency', { relationshipLabel: 'Payments' }),
@@ -850,6 +855,15 @@ export const FINANCE_FIELD_ADDITIONS: Record<string, StdField[]> = {
     link('mandate', 'Mandate', 'Mandate', { relationshipLabel: 'Payments' }),
     link('deposit', 'Bank Deposit', 'Deposit', { relationshipLabel: 'Payments' }),
     money('fxDifference', 'Exchange Gain / Loss (₹)', { locked: true, helpText: 'Difference between the invoice rate and the rate on the payment date, posted to Exchange Gain / Loss.' }),
+  ],
+  VendorPayment: [
+    link('currency', 'Currency', 'Currency', { relationshipLabel: 'Vendor Payments', helpText: 'Leave blank for rupees. Filled from the bill.' }),
+    num('exchangeRate', 'Exchange Rate (₹ per unit)', 6),
+    money('fxDifference', 'Exchange Gain / Loss (₹)', { locked: true, helpText: 'Difference between the bill rate and the rate on the payment date, posted to Exchange Gain / Loss.' }),
+  ],
+  CreditNote: [
+    link('currency', 'Currency', 'Currency', { relationshipLabel: 'Credit Notes', helpText: 'Leave blank for rupees. Filled from the invoice or bill.' }),
+    num('exchangeRate', 'Exchange Rate (₹ per unit)', 6, { helpText: 'The rate of the invoice or bill it corrects.' }),
   ],
   SalesOrder: [check('overCreditLimit', 'Allow Over Credit Limit', { helpText: 'Ticked by an approver when the customer is over their credit limit.' })],
   VendorBill: [
@@ -867,6 +881,7 @@ export const FINANCE_FIELD_ADDITIONS: Record<string, StdField[]> = {
     area('matchNotes', 'Match Details', { locked: true }),
     check('matchOverride', 'Approve Despite Mismatch', { helpText: 'A finance manager can tick this to approve and pay a bill that does not match its purchase order and receipts.' }),
     link('intercompanyInvoice', 'Mirrors Invoice', 'Invoice', { relationshipLabel: 'Intercompany Bills', locked: true }),
+    check('isOpening', 'Brought Forward', { locked: true, helpText: 'From your earlier software. It is owed, but is already in your opening balances and GST returns, so it is not posted or reported again.' }),
   ],
   JournalEntry: [
     link('journalBook', 'Journal Book', 'Journal', { relationshipLabel: 'Entries' }),
@@ -927,6 +942,17 @@ export const FORMULA_UPDATES: { object: string; field: string; from: string; to:
   { object: 'Invoice', field: 'grandTotal', from: 'subtotal + totalTax + BLANKVALUE(shippingCharges, 0)', to: INVOICE_GRAND_TOTAL },
   { object: 'Invoice', field: 'grandTotal', from: 'ROUND(subtotal + totalTax + BLANKVALUE(shippingCharges, 0), IF(roundToRupee, 0, 2))', to: INVOICE_GRAND_TOTAL },
   { object: 'Invoice', field: 'roundOff', from: 'grandTotal - (subtotal + totalTax + BLANKVALUE(shippingCharges, 0))', to: INVOICE_ROUND_OFF },
+  { object: 'Invoice', field: 'grandTotal', from: `ROUND(subtotal + ${CHARGED_TAX_21} + BLANKVALUE(shippingCharges, 0), IF(roundToRupee, 0, 2))`, to: INVOICE_GRAND_TOTAL },
+  { object: 'Invoice', field: 'roundOff', from: `grandTotal - (subtotal + ${CHARGED_TAX_21} + BLANKVALUE(shippingCharges, 0))`, to: INVOICE_ROUND_OFF },
+  ...['Quotation', 'SalesOrder', 'Invoice'].flatMap((object) => {
+    const to = saleTax(object === 'Invoice' ? LOCAL_INVOICE : LOCAL_SALE);
+    return [
+      { object, field: 'cgst', from: 'IF(placeOfSupply = $Org.State, ROUND(totalTax / 2, 2), 0)', to: to.cgst },
+      { object, field: 'sgst', from: 'IF(placeOfSupply = $Org.State, totalTax - ROUND(totalTax / 2, 2), 0)', to: to.sgst },
+      { object, field: 'igst', from: 'IF(placeOfSupply = $Org.State, 0, totalTax)', to: to.igst },
+      ...(object === 'Invoice' ? [] : [{ object, field: 'grandTotal', from: 'subtotal + totalTax + BLANKVALUE(shippingCharges, 0)', to: to.grandTotal }]),
+    ];
+  }),
   { object: 'VendorBill', field: 'billTotal', from: 'taxableAmount + BLANKVALUE(gstAmount, 0)', to: BILL_TOTAL },
   {
     object: 'Invoice',

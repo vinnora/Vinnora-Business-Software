@@ -7,6 +7,7 @@
 const split = (s: string) => s.trim().split(/\s+/);
 const address = (prefix: string) => ['Street', 'City', 'State', 'Pincode'].map((p) => prefix + p).join(' ');
 const TOTALS = 'placeOfSupply subtotal totalTax cgst sgst igst shippingCharges grandTotal';
+const SALE_TOTALS = TOTALS.replace('shippingCharges', 'shippingCharges freightTaxed freightTax');
 const SHIPPING = `shippingSameAsBilling ${address('shipping')}`;
 
 const KEYS: Record<string, string> = {
@@ -16,9 +17,9 @@ const KEYS: Record<string, string> = {
   Product: 'sku productType category unit hsnCode gstRate listPrice costPrice stockOnHand reorderLevel mainVendor barcode isActive description',
   Enquiry: 'salutation firstName lastName company designation mobile email whatsappSameAsMobile whatsapp whatsappOptIn status source rating score requirement expectedValue city state nextActionDate description',
   Deal: 'customer primaryContact stage probability amount closeDate dealType source nextStep nextActionDate lossReason description',
-  Quotation: `customer contact subject deal status quoteDate validUntil paymentTerms deliveryTerms salesOrder ${TOTALS} ${address('billing')} termsAndConditions`,
-  SalesOrder: `customer contact quotation status orderDate expectedDelivery customerPoNumber customerPoDate warehouse paymentStatus ${TOTALS} ${address('billing')} ${SHIPPING} notes`,
-  Invoice: `customer salesOrder invoiceDate dueDate invoiceType status customerGstin reverseCharge irn eWayBillNo ${TOTALS} roundOff amountReceived tdsDeducted creditNotes balanceDue paymentStatus ${address('billing')} ${SHIPPING}`,
+  Quotation: `customer contact subject deal status quoteDate validUntil paymentTerms deliveryTerms salesOrder ${SALE_TOTALS} ${address('billing')} termsAndConditions`,
+  SalesOrder: `customer contact quotation status orderDate expectedDelivery customerPoNumber customerPoDate warehouse paymentStatus ${SALE_TOTALS} ${address('billing')} ${SHIPPING} notes`,
+  Invoice: `customer salesOrder invoiceDate dueDate invoiceType status customerGstin reverseCharge irn eWayBillNo ${SALE_TOTALS} roundOff amountReceived tdsDeducted creditNotes balanceDue paymentStatus ${address('billing')} ${SHIPPING}`,
   Payment: 'customer invoice paymentDate amount mode reference tdsDeducted status notes',
   Agreement: 'customer agreementType status startDate termMonths endDate contractValue renewalReminderDays specialTerms',
   EmailTemplate: 'relatedObject sendOn sendTo subject body isActive',
@@ -42,7 +43,7 @@ const KEYS: Record<string, string> = {
   LedgerAccount: 'code accountGroup accountType parentAccount openingBalance totalDebit totalCredit balance isActive description',
   JournalEntry: 'entryDate journal status reference financialYear totalDebit totalCredit difference isBalanced narration',
   JournalLine: 'journalEntry account debit credit customer vendor isPosted description',
-  VendorBill: 'vendor vendorInvoiceNo billDate dueDate purchaseOrder expenseHead status taxableAmount gstAmount itcEligible reverseCharge tdsSection tdsRate tdsAmount billTotal netPayable amountPaid balanceDue billCopy notes',
+  VendorBill: 'vendor vendorInvoiceNo billDate dueDate purchaseOrder expenseHead status taxableAmount gstAmount itcEligible reverseCharge tdsSection tdsRate tdsAmount billTotal netPayable balanceDue billCopy notes',
   ExpenseClaim: 'employee purpose status approver submittedOn approvedOn totalAmount toReimburse reimbursedOn paymentReference approverComments',
   Expense: 'employee claim expenseDate category amount gstAmount paidBy merchant billNumber billCopy description',
   SignRequest: 'documentType documentUrl customer vendor employee status sentOn expiresOn completedOn signerCount signedCount message',
@@ -102,10 +103,10 @@ const KEYS: Record<string, string> = {
   WhatsappTemplate: 'account templateName language category headerType headerText headerMediaUrl body footer buttons variables status rejectedReason',
 
   // People
-  Employee: `firstName lastName employeeCode user department designation manager employmentType status dateOfJoining dateOfBirth gender mobile workEmail pan aadhaar uan esicNumber bankAccount ifsc ctc licenceNumber licenceType licenceExpiry emergencyContact emergencyPhone ${address('address')}`,
+  Employee: `firstName lastName employeeCode user department designation manager employmentType workState status dateOfJoining dateOfBirth gender mobile workEmail pan aadhaar uan esicNumber bankAccount ifsc ctc licenceNumber licenceType licenceExpiry emergencyContact emergencyPhone ${address('address')}`,
   LeaveType: 'code daysPerYear isPaid carryForward maxCarryForward approval requestUnit requiresAllocation needsDocument isActive',
   LeaveRequest: 'employee leaveType fromDate toDate halfDay days status approver decidedOn reason approverComments',
-  PayrollRun: 'periodStart periodEnd payDate status payslipCount totalGross totalDeductions totalNet totalPf totalTds totalCost notes',
+  PayrollRun: 'periodStart periodEnd runType payDate status payslipCount totalGross totalDeductions totalNet totalPf totalTds totalCost notes',
   Payslip: 'payrollRun employee workingDays paidDays lopDays basic hra specialAllowance otherEarnings gross pfEmployee esiEmployee professionalTax tds otherDeductions totalDeductions reimbursements netPay pfEmployer esiEmployer companyCost status paidOn paymentReference checks',
   JobOpening: 'department location employmentType workMode openings experience salaryRange hiringManager status targetDate isPublished applicantCount hiredCount jobDescription',
   Applicant: 'firstName lastName jobOpening email mobile stage source currentCompany experienceYears currentCtc expectedCtc noticeDays resumeUrl interviewAt interviewer rating offeredCtc joiningDate refuseReason notes',

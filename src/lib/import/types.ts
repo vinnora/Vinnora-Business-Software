@@ -4,6 +4,8 @@
 export const RECORD_ID = '__id';
 /** Column target for the record type (new records only). */
 export const RECORD_TYPE = 'recordTypeId';
+/** Column target for what is still owed on an unpaid invoice or bill brought forward. */
+export const OWED = '__owed';
 
 export interface ImportField {
   apiName: string;
@@ -23,7 +25,30 @@ export interface ImportOptions {
   /** RECORD_ID, 'name' or a unique field's api name. */
   matchBy: string;
   allowDuplicates: boolean;
+  /** Records of earlier software: their own numbers are kept, and no automations, messages or webhooks run. */
+  history?: boolean;
+  /** Try every row and save none. */
+  dryRun?: boolean;
+  /** The import these rows belong to, once its first batch has made one. */
+  importId?: string;
+  fileName?: string;
 }
+
+/** What "From my earlier software" means for an object: unpaid documents brought forward, plain records, or not offered. */
+export type HistoryKind = 'owed' | 'plain' | null;
+
+export interface PastImport {
+  id: string;
+  object: string;
+  label: string;
+  fileName: string;
+  by: string;
+  on: string;
+  created: number;
+  undone: boolean;
+}
+
+export type UndoResult = { ok: true; removed: number; kept: { name: string; error: string }[]; done: boolean } | { ok: false; error: string };
 
 export interface ImportRowResult {
   /** Row number in the file (the header is row 1). */
@@ -35,7 +60,7 @@ export interface ImportRowResult {
 
 export type ParseResult = { ok: true; fileName: string; headers: string[]; rows: string[][]; truncated: boolean } | { ok: false; error: string };
 
-export type BatchResult = { ok: true; results: ImportRowResult[] } | { ok: false; error: string };
+export type BatchResult = { ok: true; results: ImportRowResult[]; importId?: string } | { ok: false; error: string };
 
 export const MAX_IMPORT_ROWS = 10000;
 export const MAX_IMPORT_COLUMNS = 500;

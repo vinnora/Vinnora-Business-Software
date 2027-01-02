@@ -15,6 +15,7 @@ import { applyBusinessType } from './business-type-apply';
 import { loadFleetSampleData, loadSampleData, removeSampleData } from './sample-data';
 import { WEB_FORM_FIELD_TYPES, WEB_FORM_REQUIRED } from './web-form-fields';
 import { deliver, newWebhookSecret, WEBHOOK_EVENTS, webhookUrlProblem } from './webhooks';
+import { istDay } from '@/lib/india';
 
 export type SettingsResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -400,7 +401,7 @@ export async function saveInventorySettings(input: InventorySettingsInput): Prom
   return guard(async () => {
     const cu = await requireAdmin();
     const days = Math.round(Number(input.expiryAlertDays));
-    const today = new Date().toISOString().slice(0, 10);
+    const today = istDay();
     const saved = await patchSettings(cu.org.id, (s) => {
       const was = s.inventory ?? {};
       const perpetual = Boolean(input.perpetual);
@@ -426,6 +427,8 @@ export async function saveInventorySettings(input: InventorySettingsInput): Prom
 export interface HrSettingsInput {
   employeeEditing: boolean;
   ptState: string;
+  /** States marked as having no professional tax. */
+  ptNone: string[];
   payDay: number;
   kiosk: boolean;
   careers: boolean;
@@ -436,13 +439,15 @@ export async function saveHrSettings(input: HrSettingsInput): Promise<SettingsRe
   return guard(async () => {
     const cu = await requireAdmin();
     const { PT_STATES } = await import('@/lib/hr/payroll');
+    const { STATE_NAMES } = await import('@/lib/india');
     const day = Math.round(Number(input.payDay));
     const saved = await patchSettings(cu.org.id, (s) => ({
       ...s,
       hr: {
         ...(s.hr ?? {}),
         employeeEditing: Boolean(input.employeeEditing),
-        ptState: PT_STATES.includes(input.ptState) ? input.ptState : undefined,
+        ptState: STATE_NAMES.includes(input.ptState) ? input.ptState : undefined,
+        ptNone: STATE_NAMES.filter((s) => !PT_STATES.includes(s) && Array.isArray(input.ptNone) && input.ptNone.includes(s)),
         payDay: day >= 1 && day <= 31 ? day : undefined,
         kiosk: Boolean(input.kiosk),
         careers: Boolean(input.careers),

@@ -20,6 +20,7 @@ import {
   pct,
   pick,
   rollup,
+  SALE_TAX_FIELDS,
   STATE_VALUES,
   text,
   url,
@@ -447,6 +448,7 @@ export const SALES_FIELD_ADDITIONS: Record<string, StdField[]> = {
   ],
   PriceListItem: [date('validFrom', 'Valid From'), date('validTo', 'Valid To')],
   Quotation: [
+    ...SALE_TAX_FIELDS,
     link('template', 'Quotation Template', 'QuotationTemplate', { relationshipLabel: 'Quotations' }),
     ...DELIVERY,
     rollup('optionalTotal', 'Optional Extras', 'QuotationLine', 'quotation', 'sum', 'lineTotal', 'currency', [where('isOptional', 'true')]),
@@ -457,6 +459,7 @@ export const SALES_FIELD_ADDITIONS: Record<string, StdField[]> = {
   ],
   QuotationLine: [check('isOptional', 'Optional Extra', { helpText: 'Not counted in the total until the customer adds it.' })],
   SalesOrder: [
+    ...SALE_TAX_FIELDS,
     ...DELIVERY,
     pick('invoicePolicy', 'Invoice On', withDefault('Ordered Quantity', 'Ordered Quantity', 'Delivered Quantity', 'Time & Materials'), {
       helpText: 'Time & Materials: goods as they are dispatched, and the approved hours of projects for this order.',
@@ -481,7 +484,7 @@ export const SALES_FIELD_ADDITIONS: Record<string, StdField[]> = {
     link('salesOrder', 'Sales Order', 'SalesOrder', { relationshipLabel: 'Subscriptions' }),
   ],
   Agreement: [date('renewalRemindedFor', 'Renewal Reminder Sent For', { locked: true })],
-  Invoice: [check('showDiscount', 'Show Discount on Document', { settings: { defaultValue: true } })],
+  Invoice: [...SALE_TAX_FIELDS, check('showDiscount', 'Show Discount on Document', { settings: { defaultValue: true } })],
   Payment: [link('giftCard', 'Gift Card / eWallet', 'GiftCard', { relationshipLabel: 'Payments' })],
   // Who an email template comes from and goes to (Settings → object → Templates).
   EmailTemplate: [

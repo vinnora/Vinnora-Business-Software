@@ -74,7 +74,7 @@ async function People({ params, searchParams }: PageProps<'/app/[app]/hr'>) {
 
   if (view === 'overview') {
     const current = all.filter((e) => isCurrent(e, today));
-    const where = await whereToday(orgId, today);
+    const where = await whereToday(orgId, today, tz);
     const counts = new Map<string, number>();
     for (const w of where) counts.set(w.place, (counts.get(w.place) ?? 0) + 1);
     const joining = all.filter((e) => str(e.data.dateOfJoining) > today && str(e.data.dateOfJoining) <= addDays(today, 30));

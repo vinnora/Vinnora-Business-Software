@@ -13,32 +13,48 @@ export interface SequenceGaps {
   count: number;
 }
 
+const TOKENS: Record<string, string> = { '{FY}': '\\d{2}-\\d{2}', '{FY2}': '\\d{4}', '{YYYY}': '\\d{4}', '{YY}': '\\d{2}', '{MM}': '\\d{2}' };
+
+/**
+ * The numbers missing between the ones used. A format with the financial year in it starts again each
+ * April, so each year is looked at on its own; other dates in a format don't restart the numbers.
+ */
+export function findGaps(format: string, names: string[]): SequenceGaps | null {
+  const parts = format.split(/(\{(?:FY2?|YYYY|YY|MM|0+)\})/);
+  const at = parts.findIndex((p) => /^\{0+\}$/.test(p));
+  if (at < 0) return null;
+  const width = parts[at].length - 2;
+  const fy = parts.findIndex((p) => p === '{FY}' || p === '{FY2}');
+  const pattern = (list: string[], from: number) => list.map((p, i) => (i + from === fy ? `(?<fy>${TOKENS[p]})` : (TOKENS[p] ?? p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).join('');
+  const re = new RegExp(`^(?<before>${pattern(parts.slice(0, at), 0)})(?<n>\\d+)(?<after>${pattern(parts.slice(at + 1), at + 1)})$`);
+  const years = new Map<string, Map<number, { before: string; after: string }>>();
+  for (const name of names) {
+    const m = re.exec(name);
+    if (!m) continue;
+    const { before, n, after, fy: year = '' } = m.groups!;
+    const used = years.get(year) ?? new Map();
+    used.set(Number(n), { before, after });
+    years.set(year, used);
+  }
+  const missing: string[] = [];
+  let count = 0;
+  for (const [, used] of [...years].sort(([a], [b]) => a.localeCompare(b))) {
+    const nums = [...used.keys()].sort((a, b) => a - b);
+    for (let i = 1; i < nums.length; i++) {
+      // Written the way the document before the gap is.
+      const { before, after } = used.get(nums[i - 1])!;
+      count += nums[i] - nums[i - 1] - 1;
+      for (let n = nums[i - 1] + 1; n < nums[i] && missing.length < 12; n++) missing.push(`${before}${String(n).padStart(width, '0')}${after}`);
+    }
+  }
+  return count ? { missing, count } : null;
+}
+
 export async function sequenceGaps(orgId: string, obj: ObjectDef): Promise<SequenceGaps | null> {
   if (!SEQUENCED.includes(obj.apiName)) return null;
   const format = String(obj.fields.find((f) => f.apiName === 'name')?.settings.displayFormat || '');
-  const m = /^(.*?)\{(0+)\}(.*)$/.exec(format);
-  if (!m) return null;
-  const [, prefix, zeros, suffix] = m;
   const db = await getDb();
   // A deleted document leaves its number unused, so deleted rows count as gaps.
   const res = (await db.execute(sql`select name from records where org_id = ${orgId} and object_id = ${obj.id} and is_deleted = false`)) as unknown as { rows?: { name: string }[] } | { name: string }[];
-  const list = Array.isArray(res) ? res : (res.rows ?? []);
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`^${esc(prefix)}(\\d+)${esc(suffix)}$`);
-  const used = new Set<number>();
-  for (const r of list) {
-    const n = re.exec(r.name ?? '');
-    if (n) used.add(Number(n[1]));
-  }
-  if (!used.size) return null;
-  const nums = [...used].sort((a, b) => a - b);
-  const missing: number[] = [];
-  for (let n = nums[0] + 1, i = 1; i < nums.length; n++) {
-    if (n === nums[i]) i++;
-    else missing.push(n);
-    if (missing.length > 5000) break;
-  }
-  if (!missing.length) return null;
-  const fmt = (n: number) => `${prefix}${String(n).padStart(zeros.length, '0')}${suffix}`;
-  return { missing: missing.slice(0, 12).map(fmt), count: missing.length };
+  return findGaps(format, (Array.isArray(res) ? res : (res.rows ?? [])).map((r) => r.name ?? ''));
 }

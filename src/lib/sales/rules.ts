@@ -410,8 +410,8 @@ async function onboardingEmails(cu: CU, obj: ObjectDef, id: string, saved: Value
   const { queueMessage } = await import('@/lib/automation/outbox');
   const { saveRecord } = await import('@/lib/data/records');
   for (const t of templates) {
-    const subject = await renderTemplate(cu, obj, id, saved, str(t.data.subject));
-    const text = await renderTemplate(cu, obj, id, saved, str(t.data.body));
+    const subject = await renderTemplate(cu, obj, id, saved, str(t.data.subject), true);
+    const text = await renderTemplate(cu, obj, id, saved, str(t.data.body), true);
     await saveRecord(
       cu,
       'FollowUp',

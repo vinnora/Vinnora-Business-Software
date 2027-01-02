@@ -19,6 +19,7 @@ const RESUME_TYPES = ['application/pdf', 'application/msword', 'application/vnd.
 export async function applyForJob(token: string, jobId: string, form: FormData): Promise<Result> {
   const cu = await orgForToken('careers', str(token));
   if (!cu || !isId(jobId)) return { ok: false, error: 'This page is no longer available' };
+  // eslint-disable-next-line no-restricted-syntax -- A public page: only a published job is used.
   const job = await rawRecord(cu.org.id, 'JobOpening', jobId);
   if (!job || job.data.isPublished !== true) return { ok: false, error: 'This job is no longer open' };
   // A hidden field people don't see: bots fill it in.

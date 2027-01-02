@@ -103,6 +103,7 @@ export async function portalNewTicket(token: string, input: { subject?: string; 
   if (!teams.length && (await rawRecords(p.cu.org.id, 'HelpdeskTeam', undefined, 1)).length) return { ok: false, error: 'Tickets can’t be opened here; please contact us' };
   try {
     const { id } = await saveRecord(admin, 'Ticket', null, { subject, description: clip(input?.description, 5000), customer: p.customerId, channel: 'Portal', priority: ['Low', 'Medium', 'High'].includes(str(input?.priority)) ? str(input.priority) : 'Medium', team: teams[0]?.id, status: 'New' });
+    // eslint-disable-next-line no-restricted-syntax -- The ticket just opened above.
     const t = await rawRecord(p.cu.org.id, 'Ticket', id);
     revalidatePath(`/portal/${token}`);
     return { ok: true, message: `Ticket ${t?.name ?? ''} opened: we’ll reply by email` };
@@ -115,6 +116,7 @@ export async function portalNewTicket(token: string, input: { subject?: string; 
 export async function portalTicketReply(token: string, ticketId: string, input: { text?: string }): Promise<PublicResult> {
   const p = await openPortalToken(str(token));
   if (!p || !isId(ticketId)) return { ok: false, error: 'This link is no longer valid' };
+  // eslint-disable-next-line no-restricted-syntax -- The customer’s own link: the ticket must be theirs.
   const t = await rawRecord(p.cu.org.id, 'Ticket', ticketId);
   if (!t || t.data.customer !== p.customerId) return { ok: false, error: 'Ticket not found' };
   const text = clip(input?.text, 5000);

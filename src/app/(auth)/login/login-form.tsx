@@ -15,8 +15,8 @@ export function LoginForm({ next, notice, googleEnabled }: { next: string; notic
   const mood: MascotMood = pending ? 'working' : state?.error && seenError !== state ? 'oops' : field === 'password' ? 'peek' : field === 'email' ? 'email' : 'hello';
   const typed = () => setSeenError(state);
   return (
-    <div className="relative mt-8 space-y-4">
-      <Mascot mood={mood} className="pointer-events-auto absolute bottom-full right-0 -mb-3 hidden h-44 w-44 sm:block" />
+    <div className="relative mt-5 space-y-4">
+      <Mascot mood={mood} className="pointer-events-auto absolute bottom-full right-0 -mb-1 hidden h-32 w-32 sm:block" />
       {notice && !state?.error && (
         <p role={notice.tone === 'ok' ? 'status' : 'alert'} className={`rounded-md border px-3 py-2 text-sm ${notice.tone === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{notice.text}</p>
       )}

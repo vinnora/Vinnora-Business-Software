@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { Download } from 'lucide-react';
 import type { Metadata } from 'next';
 import { sql } from 'drizzle-orm';
-import { requireUser } from '@/lib/auth/current';
+import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { records } from '@/lib/db/schema';
 import { rawRecords, str } from '@/lib/finance/system';
@@ -167,9 +167,11 @@ async function Fleet({ params, searchParams }: Props) {
         title={`Vehicle summary, since ${formatDateIN(fy)}`}
         hint={`Mileage in red is ${Math.round(LOW_MILEAGE * 100)}% or more below the average of the vehicle's type`}
         action={
-          <a className="inline-flex items-center gap-1 text-sm text-el hover:underline" href="/api/fleet/costs">
-            <Download className="h-3.5 w-3.5" /> Costs by month (CSV)
-          </a>
+          hasSystemPermission(cu, 'exportReports') && (
+            <a className="inline-flex items-center gap-1 text-sm text-el hover:underline" href="/api/fleet/costs">
+              <Download className="h-3.5 w-3.5" /> Costs by month (CSV)
+            </a>
+          )
         }
       >
         {rows.length ? (

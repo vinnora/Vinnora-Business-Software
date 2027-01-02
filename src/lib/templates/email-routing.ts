@@ -10,11 +10,11 @@
  */
 import { eq } from 'drizzle-orm';
 import type { CurrentUser } from '@/lib/auth/current';
+import { emailOn } from '@/lib/data/record-guard';
 import { getDb } from '@/lib/db';
 import { users } from '@/lib/db/schema';
-import { rawRecord, str, type RawRecord } from '@/lib/finance/system';
+import { str, type RawRecord } from '@/lib/finance/system';
 import type { ObjectDef } from '@/lib/metadata/describe';
-import { documentEmail } from '@/lib/sales/rules';
 
 type CU = NonNullable<CurrentUser>;
 
@@ -44,12 +44,10 @@ async function recipient(cu: CU, sendTo: string, values: Record<string, unknown>
     const [u] = await db.select({ email: users.email }).from(users).where(eq(users.id, values.ownerId)).limit(1);
     return u?.email ?? '';
   }
-  if (sendTo === 'Customer') {
-    const c = await rawRecord(cu.org.id, 'Customer', values.customer);
-    return str(c?.data.email);
-  }
+  if (sendTo === 'Customer') return emailOn(cu, 'Customer', values.customer);
   // The record's own person: contact, customer, or an email on the record (employees, applicants).
-  return (await documentEmail(cu.org.id, values)) || [values.workEmail, values.email, values.personalEmail].map(str).find((e) => EMAIL_RE.test(e)) || '';
+  const linked = (await emailOn(cu, 'Contact', values.contact ?? values.primaryContact ?? values.convertedContact)) || (await emailOn(cu, 'Customer', values.customer));
+  return linked || [values.workEmail, values.email, values.personalEmail].map(str).find((e) => EMAIL_RE.test(e)) || '';
 }
 
 /** The template filled in for the record, with its recipients and sender. */

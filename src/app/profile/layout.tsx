@@ -20,7 +20,7 @@ export default function ProfileLayout({ children }: LayoutProps<'/profile'>) {
 }
 
 async function Shell({ children }: { children: React.ReactNode }) {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   return (
     <>
       <header className="bg-slate-950 text-white">

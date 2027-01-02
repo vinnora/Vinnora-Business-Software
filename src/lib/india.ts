@@ -54,12 +54,24 @@ export function stateCodeOf(nameOrCode: string | null | undefined): string | nul
 /** Today (or the day of `d`) in India, as YYYY-MM-DD. */
 export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
+/** The date and time in India, as YYYY-MM-DD HH:mm. */
+export const istMinute = (d = new Date()) => `${istDay(d)} ${new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d)}`;
+
 export function formatINR(value: unknown, opts: { decimals?: number; symbol?: boolean } = {}): string {
   const n = Number(value);
   if (value === null || value === undefined || value === '' || Number.isNaN(n)) return '';
   // Costs kept to more than two decimals show them only where there are any (₹0.004, but ₹120.00).
   const s = n.toLocaleString('en-IN', { minimumFractionDigits: Math.min(2, opts.decimals ?? 2), maximumFractionDigits: opts.decimals ?? 2 });
   return opts.symbol === false ? s : `₹${s}`;
+}
+
+/** An amount of a document in its own currency: ₹1,20,000.00, or USD 120,000.00. */
+export function formatMoney(value: unknown, code = 'INR', opts: { symbol?: boolean } = {}): string {
+  if (code === 'INR') return formatINR(value, opts);
+  const n = Number(value);
+  if (value === null || value === undefined || value === '' || Number.isNaN(n)) return '';
+  const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return opts.symbol === false ? s : `${code} ${s}`;
 }
 
 /** Short form for headline numbers: ₹4.5 L, ₹1.2 Cr. */
@@ -141,8 +153,11 @@ export function splitGST(taxable: number, rate: number, sellerState: string | nu
   return { cgst: 0, sgst: 0, igst: tax, total: tax, intra };
 }
 
-/** Amount in words, Indian system (lakh / crore): "Rupees Twelve Lakh Thirty Four Thousand Only". */
-export function amountInWords(amount: number): string {
+/**
+ * Amount in words, Indian system (lakh / crore): "Rupees Twelve Lakh Thirty Four Thousand Only". Another
+ * currency is in thousands and millions: "USD One Million Two Hundred Thousand and 50/100 Only".
+ */
+export function amountInWords(amount: number, code = 'INR'): string {
   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
   const two = (n: number) => (n < 20 ? ones[n] : `${tens[Math.floor(n / 10)]}${n % 10 ? ` ${ones[n % 10]}` : ''}`);
@@ -160,8 +175,20 @@ export function amountInWords(amount: number): string {
     if (rest) parts.push(three(rest));
     return parts.join(' ');
   };
-  const rupees = Math.floor(Math.abs(amount));
-  const paise = Math.round((Math.abs(amount) - rupees) * 100);
+  const all = Math.round(Math.abs(amount) * 100);
+  const rupees = Math.floor(all / 100);
+  const paise = all % 100;
+  if (code !== 'INR') {
+    const western = [[1e9, 'Billion'], [1e6, 'Million'], [1e3, 'Thousand'], [1, '']] as const;
+    let left = rupees;
+    const parts: string[] = [];
+    for (const [size, name] of western) {
+      const n = size === 1e9 ? Math.floor(left / size) : Math.floor(left / size) % 1000;
+      if (n) parts.push(`${n >= 1000 ? words(n) : three(n)}${name ? ` ${name}` : ''}`);
+      left -= n * size;
+    }
+    return `${code} ${parts.join(' ') || 'Zero'}${paise ? ` and ${String(paise).padStart(2, '0')}/100` : ''} Only`;
+  }
   return `Rupees ${words(rupees)}${paise ? ` and ${two(paise)} Paise` : ''} Only`;
 }
 

@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Ban, CheckCircle2 } from 'lucide-react';
 import { APP_CATALOG, APP_KEYS, type AppKey } from '@/lib/app-catalog';
-import { checkPayments, reactivateWorkspace, resetSubscriberTwoStep, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
+import { checkPayments, reactivateWorkspace, refundPayment, resetSubscriberTwoStep, resolvePayment, saveSubscriberNotes, setFoundingOffer, setSubscriberPlan, suspendWorkspace, type Result } from '@/lib/platform/actions';
 import { FREE_LIMITS, priceLabel, quote, TERMS, type PlanKey } from '@/lib/pricing';
 
 function useSave() {
@@ -145,6 +145,66 @@ export function SuspendCard({ orgId, name, suspended, own }: { orgId: string; na
           }}
         >
           <Ban className="h-4 w-4" /> {s.pending ? 'Suspending…' : 'Suspend workspace'}
+        </button>
+        <Status status={s.status} />
+      </div>
+    </section>
+  );
+}
+
+/** Give back all or part of a payment through Razorpay. */
+export function RefundCard({ orgId, name, payments, lastId }: { orgId: string; name: string; payments: { id: string; label: string; amount: number; refunded: number }[]; lastId: string }) {
+  const [id, setId] = useState(payments[0].id);
+  const p = payments.find((x) => x.id === id) ?? payments[0];
+  const left = Math.round((p.amount - p.refunded) * 100) / 100;
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [endPlan, setEndPlan] = useState(false);
+  const s = useSave();
+  const n = Number(amount);
+  return (
+    <section className="card space-y-3 p-5">
+      <div>
+        <h2 className="font-semibold">Refund a payment</h2>
+        <p className="text-sm text-muted">The money goes back through Razorpay to the account it came from, and the subscriber gets a credit note by email. It can&apos;t be undone.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">Payment</span>
+          <select className="field-input" value={id} onChange={(e) => (s.clear(), setId(e.target.value), setEndPlan(false))}>
+            {payments.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">Amount with GST (₹)</span>
+          <input type="number" min="1" max={left} step="0.01" className="field-input" value={amount} onChange={(e) => (s.clear(), setAmount(e.target.value))} placeholder={String(left)} />
+          <span className="mt-1 block text-xs text-muted">Up to ₹{left.toLocaleString('en-IN')}</span>
+        </label>
+      </div>
+      <label className="block">
+        <span className="mb-1 block text-sm font-medium">Reason</span>
+        <input className="field-input" maxLength={300} value={reason} onChange={(e) => (s.clear(), setReason(e.target.value))} placeholder="Paid twice for the same plan" />
+      </label>
+      {id === lastId && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="h-4 w-4 accent-[var(--el-primary)]" checked={endPlan} onChange={(e) => setEndPlan(e.target.checked)} />
+          End their plan now (they can still read and export their data)
+        </label>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className="btn-danger"
+          disabled={s.pending || !(n > 0 && n <= left) || reason.trim().length < 3}
+          onClick={() => {
+            if (window.confirm(`Give ₹${n.toLocaleString('en-IN')} back to ${name}? This can't be undone.`)) s.run(() => refundPayment(orgId, id, { amount: n, refunded: p.refunded, reason, endPlan }));
+          }}
+        >
+          {s.pending ? 'Refunding…' : 'Refund'}
         </button>
         <Status status={s.status} />
       </div>

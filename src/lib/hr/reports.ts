@@ -24,7 +24,7 @@ async function slipsByMonth(cu: CU, months: string[]) {
   const runs = new Map((await rawRecords(orgId, 'PayrollRun', undefined, 2000)).map((r) => [r.id, str(r.data.periodStart).slice(0, 7)]));
   const out = new Map<string, { slip: RawRecord; v: Record<string, unknown> }[]>(months.map((m) => [m, []]));
   for (const s of await rawRecords(orgId, 'Payslip', undefined, 100000)) {
-    if (!['Approved', 'Paid'].includes(str(s.data.status))) continue;
+    if (!['Approved', 'Paid', 'On Hold'].includes(str(s.data.status))) continue;
     const m = runs.get(str(s.data.payrollRun));
     if (!m || !out.has(m)) continue;
     out.get(m)!.push({ slip: s, v: await slipValues(cu, s) });
@@ -73,7 +73,7 @@ export async function salaryReport(cu: CU, months = 6) {
   const list = Array.from({ length: months }, (_, i) => addMonthsTo(end, i - months + 1));
   const runs = new Map((await rawRecords(orgId, 'PayrollRun', undefined, 2000)).map((r) => [r.id, str(r.data.periodStart).slice(0, 7)]));
   const slipMonth = new Map<string, string>();
-  for (const s of await rawRecords(orgId, 'Payslip', undefined, 100000)) if (['Approved', 'Paid'].includes(str(s.data.status))) slipMonth.set(s.id, runs.get(str(s.data.payrollRun)) ?? '');
+  for (const s of await rawRecords(orgId, 'Payslip', undefined, 100000)) if (['Approved', 'Paid', 'On Hold'].includes(str(s.data.status))) slipMonth.set(s.id, runs.get(str(s.data.payrollRun)) ?? '');
   const items = new Map<string, { name: string; category: string; byMonth: Map<string, number> }>();
   for (const l of await rawRecords(orgId, 'PayslipLine', undefined, 500000)) {
     const m = slipMonth.get(str(l.data.payslip));

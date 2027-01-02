@@ -8,8 +8,8 @@ import { QuoteAcceptance } from '@/components/sales/quote-acceptance';
 import { openShareToken } from '@/lib/crm/share-link';
 import { getRecord } from '@/lib/data/records';
 import { records } from '@/lib/db/schema';
-import { isoDay, rawRecords, str } from '@/lib/finance/system';
-import { formatDateIN, formatINR, formatNumberIN } from '@/lib/india';
+import { currencyOf, isoDay, rawRecords, str } from '@/lib/finance/system';
+import { formatDateIN, formatMoney, formatNumberIN } from '@/lib/india';
 
 export const metadata: Metadata = { title: 'Document', robots: { index: false, follow: false } };
 
@@ -36,6 +36,7 @@ async function Shared({ params }: PageProps<'/d/[token]'>) {
     const lines = all.filter((l) => l.data.isOptional === true || l.data.offeredOptional === true);
     const ids = [...new Set(all.map((l) => str(l.data.product)).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
     const products = new Map((ids.length ? await rawRecords(doc.cu.org.id, 'Product', inArray(records.id, ids), 100) : []).map((p) => [p.id, p.name]));
+    const code = await currencyOf(doc.cu.org.id, v);
     const extras = lines.map((l) => {
       const q = Number(l.data.quantity) || 0;
       const taxable = q * (Number(l.data.unitPrice) || 0) * (1 - (Number(l.data.discount) || 0) / 100);
@@ -44,7 +45,7 @@ async function Shared({ params }: PageProps<'/d/[token]'>) {
         name: products.get(str(l.data.product)) ?? l.name,
         description: str(l.data.description),
         quantity: `${formatNumberIN(q, Number.isInteger(q) ? 0 : 2)} ${str(l.data.unit)}`.trim(),
-        total: formatINR(taxable * (1 + (Number(l.data.gstRate) || 0) / 100)),
+        total: formatMoney(taxable * (1 + (Number(l.data.gstRate) || 0) / 100), code),
         added: l.data.isOptional !== true,
       };
     });

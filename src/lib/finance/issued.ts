@@ -6,7 +6,8 @@
 import { sql } from 'drizzle-orm';
 import { records } from '@/lib/db/schema';
 import type { ObjectDef } from '@/lib/metadata/describe';
-import { rawRecord, rawRecords, str, type CU, type RawRecord } from './system';
+import { lockedReason } from './locks';
+import { num, rawRecord, rawRecords, str, type CU, type RawRecord } from './system';
 
 type Values = Record<string, unknown>;
 
@@ -40,11 +41,11 @@ export const inBooks = (object: string, v: Values | null | undefined) =>
 
 /** What decides a document's ledger entry and its tax: fixed once it is in the books. */
 const LOCKED: Record<string, string[]> = {
-  Invoice: ['customer', 'invoiceDate', 'invoiceType', 'placeOfSupply', 'customerGstin', 'reverseCharge', 'shippingCharges', 'currency', 'exchangeRate', 'roundToRupee', 'fiscalPosition', 'company'],
+  Invoice: ['customer', 'invoiceDate', 'invoiceType', 'placeOfSupply', 'customerGstin', 'reverseCharge', 'shippingCharges', 'currency', 'exchangeRate', 'roundToRupee', 'fiscalPosition', 'company', 'igstOnly', 'freightTaxed'],
   Payment: ['customer', 'paymentDate', 'amount', 'tdsDeducted', 'mode', 'journal', 'currency', 'exchangeRate'],
   VendorBill: ['vendor', 'vendorInvoiceNo', 'billDate', 'taxableAmount', 'gstAmount', 'itcEligible', 'reverseCharge', 'tdsSection', 'tdsRate', 'currency', 'exchangeRate', 'expenseLedger', 'company'],
-  VendorPayment: ['vendor', 'paymentDate', 'amount', 'mode', 'journal'],
-  CreditNote: ['noteType', 'customer', 'invoice', 'vendor', 'vendorBill', 'noteDate', 'taxableAmount', 'gstAmount'],
+  VendorPayment: ['vendor', 'paymentDate', 'amount', 'mode', 'journal', 'currency', 'exchangeRate'],
+  CreditNote: ['noteType', 'customer', 'invoice', 'vendor', 'vendorBill', 'noteDate', 'taxableAmount', 'gstAmount', 'currency', 'exchangeRate'],
   ExpenseClaim: ['employee', 'approvedOn'],
   JournalEntry: ['entryDate', 'journal', 'source'],
 };
@@ -55,6 +56,9 @@ const LINES: Record<string, { parent: string; field: string; locked: string[] }>
   JournalLine: { parent: 'JournalEntry', field: 'journalEntry', locked: ['journalEntry', 'account', 'debit', 'credit', 'customer', 'vendor', 'isPosted'] },
   Expense: { parent: 'ExpenseClaim', field: 'claim', locked: ['claim', 'amount', 'gstAmount', 'vendorGstin', 'category', 'paidBy'] },
 };
+
+/** Records in the books that have no state of their own: their date alone decides whether they may still go. */
+const DATED: Record<string, string> = { Expense: 'expenseDate', BankStatementLine: 'txnDate', DepreciationLine: 'depreciationDate' };
 
 /** How to put right a document that can't be edited or deleted. */
 const INSTEAD: Record<string, string> = {
@@ -131,6 +135,7 @@ export async function issuedRules(cu: CU, obj: ObjectDef, id: string | null, nex
       const lines = id ? await rawRecords(cu.org.id, 'JournalLine', sql`${records.data}->>'journalEntry' = ${id}`, 5000) : [];
       const sum = (k: string) => Math.round(lines.reduce((s, l) => s + (Number(l.data[k]) || 0) * 100, 0));
       if (!lines.length) errors.status ||= 'Save the entry as a draft, add its debit and credit lines, then post it.';
+      else if (lines.some((l) => num(l.data.debit) < 0 || num(l.data.credit) < 0 || num(l.data.debit) > 0 === num(l.data.credit) > 0)) errors.status ||= 'Each line needs either a debit or a credit, and neither can be negative.';
       else if (sum('debit') !== sum('credit') || sum('debit') === 0) errors.status ||= `Debits (${sum('debit') / 100}) and credits (${sum('credit') / 100}) must be equal before the entry is posted.`;
     }
   }
@@ -145,6 +150,14 @@ export async function issuedRules(cu: CU, obj: ObjectDef, id: string | null, nex
   return Object.fromEntries(fields.filter((k) => obj.byApi[k]).map((k) => [k, before[k]]));
 }
 
+/** Payments and notes recorded on a document brought forward. */
+async function settledBy(orgId: string, object: string, id: string): Promise<string[]> {
+  const field = object === 'Invoice' ? 'invoice' : 'vendorBill';
+  const out: string[] = [];
+  for (const o of [object === 'Invoice' ? 'Payment' : 'VendorPayment', 'CreditNote']) out.push(...(await rawRecords(orgId, o, sql`${records.data}->>${field} = ${id}`, 10)).map((r) => r.name));
+  return out;
+}
+
 /** Why a record can't be deleted, or null when it can. */
 export async function deleteRefusal(cu: CU, object: string, r: RawRecord): Promise<string | null> {
   if (isSample(cu, r.id)) return null;
@@ -154,10 +167,17 @@ export async function deleteRefusal(cu: CU, object: string, r: RawRecord): Promi
     const parent = await rawRecord(cu.org.id, line.parent, r.data[line.field]);
     if (parent && !isSample(cu, parent.id) && inBooks(line.parent, parent.data)) return `${parent.name} is already in the books, so its lines can't be deleted. ${INSTEAD[line.parent]}.`;
   }
+  // Brought forward from earlier software: nothing was posted for it, so a wrong one can simply go.
+  if (r.data.isOpening === true && (object === 'Invoice' || object === 'VendorBill')) {
+    const used = await settledBy(cu.org.id, object, r.id);
+    return used.length ? `${r.name} has ${used.join(', ')} recorded against it, so it can't be deleted.` : null;
+  }
   if (await isLocked(cu, object, r.id, r.data)) return `${r.name} is already in the books and can't be deleted. ${INSTEAD[object]}.`;
   if ((object === 'Invoice' || object === 'CreditNote') && s === 'Cancelled' && r.data.invoiceType !== 'Proforma' && !r.name.startsWith('Draft-')) return `${r.name} used up a number, so it stays on record as cancelled.`;
   if (object === 'JournalEntry' && str(r.data.source)) return `${r.name} was posted for a document and is kept with it.`;
-  if ((object === 'PayrollRun' || object === 'Payslip') && ['Approved', 'Paid'].includes(s)) return `${r.name} is ${s.toLowerCase()} and can't be deleted.`;
+  const late = DATED[object] ? await lockedReason(cu, str(r.data[DATED[object]])) : null;
+  if (late) return `${r.name} can't be deleted. ${late}`;
+  if ((object === 'PayrollRun' || object === 'Payslip') && ['Approved', 'Paid', 'On Hold'].includes(s)) return `${r.name} is ${s.toLowerCase()} and can't be deleted.`;
   if (object === 'StockMove' && s === 'Done') return `${r.name} is done and can't be deleted. Cancel it, or record the opposite movement.`;
   const entry = await liveEntry(cu.org.id, r.id);
   return entry ? `${r.name} has a journal entry (${entry.name}) in the books and can't be deleted.` : null;

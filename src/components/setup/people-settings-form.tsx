@@ -7,7 +7,7 @@ import { ActiveSwitch } from '@/components/ui/status-toggle';
 import { saveHrSettings, type HrSettingsInput } from '@/lib/crm/settings-actions';
 import { loadPeopleSetup } from '@/lib/hr/actions';
 
-export function PeopleSettingsForm({ initial, states, kioskUrl, careersUrl }: { initial: HrSettingsInput; states: string[]; kioskUrl: string; careersUrl: string }) {
+export function PeopleSettingsForm({ initial, states, withSlabs, kioskUrl, careersUrl }: { initial: HrSettingsInput; states: string[]; withSlabs: string[]; kioskUrl: string; careersUrl: string }) {
   const router = useRouter();
   const [v, setV] = useState(initial);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -47,9 +47,24 @@ export function PeopleSettingsForm({ initial, states, kioskUrl, careersUrl }: { 
         {row(
           <Landmark className="mt-0.5 h-5 w-5 text-el" />,
           'Professional tax',
-          'The state whose monthly slab payslips deduct. Leave blank where your state has no professional tax.',
+          <>
+            The state most people work in. Someone working elsewhere has their own Work State on their employee record. Slabs are ready for {withSlabs.join(', ')}.
+            <details className="mt-2">
+              <summary className="cursor-pointer text-el">States with no professional tax{v.ptNone.length ? ` (${v.ptNone.length})` : ''}</summary>
+              <p className="mt-1">Tick a state only after your accountant confirms it has none. Payslips for any other state without slabs can’t be approved.</p>
+              <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                {states
+                  .filter((s) => !withSlabs.includes(s))
+                  .map((s) => (
+                    <label key={s} className="flex items-center gap-2">
+                      <input type="checkbox" checked={v.ptNone.includes(s)} onChange={(e) => set('ptNone', e.target.checked ? [...v.ptNone, s] : v.ptNone.filter((x) => x !== s))} /> {s}
+                    </label>
+                  ))}
+              </div>
+            </details>
+          </>,
           <select className="field-input w-56" value={v.ptState} onChange={(e) => set('ptState', e.target.value)} aria-label="Professional tax state">
-            <option value="">No professional tax</option>
+            <option value="">Not chosen</option>
             {states.map((s) => (
               <option key={s}>{s}</option>
             ))}

@@ -225,7 +225,7 @@ export function AppraisalAnswers({ appHref, id, role, initial }: { appHref: stri
 
 export function NewPayRun({ appHref, departments, jobs, month }: { appHref: string; departments: { id: string; name: string }[]; jobs: { id: string; name: string }[]; month: string }) {
   const router = useRouter();
-  const [v, setV] = useState({ month, department: '', jobPosition: '', structureType: '', payDate: '' });
+  const [v, setV] = useState({ month, runType: 'Regular', department: '', jobPosition: '', structureType: '', payDate: '' });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   return (
@@ -243,6 +243,13 @@ export function NewPayRun({ appHref, departments, jobs, month }: { appHref: stri
       <label className="text-sm">
         <span className="block text-xs text-muted">Month</span>
         <input type="month" className="field-input" value={v.month} onChange={(e) => setV({ ...v, month: e.target.value })} required />
+      </label>
+      <label className="text-sm" title="Regular pays the month’s salary, once per employee. Off-cycle pays only waiting inputs and expense claims, such as a bonus or arrears.">
+        <span className="block text-xs text-muted">Run type</span>
+        <select className="field-input" value={v.runType} onChange={(e) => setV({ ...v, runType: e.target.value })}>
+          <option value="Regular">Regular (salary)</option>
+          <option value="Off-cycle">Off-cycle (bonus, arrears)</option>
+        </select>
       </label>
       <label className="text-sm">
         <span className="block text-xs text-muted">Department</span>

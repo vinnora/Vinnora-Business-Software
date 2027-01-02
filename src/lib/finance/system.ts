@@ -8,13 +8,25 @@ import { userContext, type CurrentUser } from '@/lib/auth/current';
 import { getDb, inTransaction } from '@/lib/db';
 import { objects, orgs, profiles, records, users, type FinanceSettings } from '@/lib/db/schema';
 
+import { istDay } from '@/lib/india';
+
 export type CU = NonNullable<CurrentUser>;
 
-export const isoDay = (d = new Date()) => d.toISOString().slice(0, 10);
+/** Today in India, where the books are kept; given a date at midnight UTC (day arithmetic), that day. */
+export const isoDay = (d?: Date) => (d ? d.toISOString().slice(0, 10) : istDay());
 export const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 export const str = (v: unknown) => (v === null || v === undefined ? '' : String(v).trim());
 export const isId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v);
 export const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** A document in another currency: its amounts are not rupees. */
+export const isForeign = (v: Record<string, unknown>) => num(v.exchangeRate) > 0 && num(v.exchangeRate) !== 1;
+
+/** The code of a document's own currency. */
+export async function currencyOf(orgId: string, v: Record<string, unknown>): Promise<string> {
+  const c = await rawRecord(orgId, 'Currency', v.currency);
+  return str(c?.data.code).toUpperCase() || 'INR';
+}
 
 /** The workspace's first active administrator, to act as for scheduled work. */
 export async function adminContext(orgId: string): Promise<CU | null> {

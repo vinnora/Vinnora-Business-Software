@@ -1,5 +1,7 @@
 'use server';
 
+/* eslint-disable no-restricted-syntax -- People reach each other's records by who manages whom, not by sharing: nearEmployee, appraisalAccess, isHr or the save rules check each action. */
+
 /**
  * People actions from record pages and the People pages: time off and allocations, clocking in and
  * out, onboarding and offboarding plans, appraisals and 360° feedback, skills, signatures, kiosk PINs,
@@ -9,6 +11,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
+import { notFor } from '@/lib/data/record-guard';
 import { RecordError, saveRecord } from '@/lib/data/records';
 import { isId, isoDay, num, rawRecord, rawRecords, str } from '@/lib/finance/system';
 import { WEEKDAYS, WORK_PLACES } from '@/lib/metadata/hr-objects';
@@ -188,6 +191,8 @@ export async function offboardEmployee(appHref: string, employeeId: string, inpu
 export async function requestSignatureFrom(appHref: string, employeeId: string, input: { title: string; documentUrl: string; documentType?: string; message?: string }): Promise<ActionResult> {
   const { cu, hr } = await hrUser();
   if (!APP.test(appHref) || !isId(employeeId) || (!hr && !objectAccess(cu, 'SignRequest').create)) return bad('You can’t send documents to sign');
+  const no = await notFor(cu, 'read', ['Employee', employeeId]);
+  if (no) return no;
   const { requestSignature } = await import('./people');
   return run(() => requestSignature(cu, employeeId, input), appHref);
 }
@@ -284,7 +289,7 @@ export async function saveAppraisalAnswers(appHref: string, appraisalId: string,
 
 /* Payroll ------------------------------------------------------------- */
 
-export async function newPayRun(appHref: string, input: { month: string; department?: string; jobPosition?: string; structureType?: string; payDate?: string }): Promise<ActionResult & { id?: string }> {
+export async function newPayRun(appHref: string, input: { month: string; department?: string; jobPosition?: string; structureType?: string; payDate?: string; runType?: string }): Promise<ActionResult & { id?: string }> {
   const { cu, hr } = await hrUser();
   if (!APP.test(appHref) || !hr || !objectAccess(cu, 'PayrollRun').create) return bad('Only HR runs payroll');
   if (!/^\d{4}-\d{2}$/.test(str(input?.month))) return bad('Choose the month');
@@ -294,8 +299,8 @@ export async function newPayRun(appHref: string, input: { month: string; departm
   const r = await run(async () => {
     const dep = isId(input.department) ? await rawRecord(cu.org.id, 'Department', input.department) : null;
     const job = isId(input.jobPosition) ? await rawRecord(cu.org.id, 'JobOpening', input.jobPosition) : null;
-    const label = [new Date(`${from}T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }), dep?.name, job?.name, str(input.structureType)].filter(Boolean).join(' · ');
-    const saved = await saveRecord(cu, 'PayrollRun', null, { name: label, periodStart: from, periodEnd: to, payDate: DAY.test(str(input.payDate)) ? input.payDate : undefined, status: 'Draft', department: dep?.id, jobPosition: job?.id, structureType: str(input.structureType) || undefined }, { quiet: true, skipDuplicateCheck: true });
+    const label = [new Date(`${from}T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }), dep?.name, job?.name, str(input.structureType), input.runType === 'Off-cycle' ? 'Off-cycle' : ''].filter(Boolean).join(' · ');
+    const saved = await saveRecord(cu, 'PayrollRun', null, { name: label, periodStart: from, periodEnd: to, payDate: DAY.test(str(input.payDate)) ? input.payDate : undefined, status: 'Draft', runType: input.runType === 'Off-cycle' ? 'Off-cycle' : 'Regular', department: dep?.id, jobPosition: job?.id, structureType: str(input.structureType) || undefined }, { quiet: true, skipDuplicateCheck: true });
     id = saved.id;
     const { generatePayslips } = await import('./payroll');
     return generatePayslips(cu, saved.id);
@@ -303,11 +308,18 @@ export async function newPayRun(appHref: string, input: { month: string; departm
   return r.ok ? { ...r, id } : r;
 }
 
-export async function payRunStep(appHref: string, runId: string, step: 'generate' | 'recompute' | 'approve' | 'pay', input?: { paidOn?: string; reference?: string }): Promise<ActionResult> {
+export async function payRunStep(appHref: string, runId: string, step: 'generate' | 'recompute' | 'approve' | 'reopen' | 'pay', input?: { paidOn?: string; reference?: string }): Promise<ActionResult> {
   const { cu, hr } = await hrUser();
-  if (!APP.test(appHref) || !isId(runId) || !hr || !['generate', 'recompute', 'approve', 'pay'].includes(step)) return bad('Only HR runs payroll');
+  if (!APP.test(appHref) || !isId(runId) || !hr || !['generate', 'recompute', 'approve', 'reopen', 'pay'].includes(step)) return bad('Only HR runs payroll');
   const p = await import('./payroll');
-  return run(() => (step === 'generate' ? p.generatePayslips(cu, runId) : step === 'recompute' ? p.recomputeRun(cu, runId) : step === 'approve' ? p.approveRun(cu, runId) : p.payRun(cu, runId, { paidOn: input?.paidOn, reference: str(input?.reference).slice(0, 100) })), appHref);
+  return run(() => (step === 'generate' ? p.generatePayslips(cu, runId) : step === 'recompute' ? p.recomputeRun(cu, runId) : step === 'approve' ? p.approveRun(cu, runId) : step === 'reopen' ? p.reopenRun(cu, runId) : p.payRun(cu, runId, { paidOn: input?.paidOn, reference: str(input?.reference).slice(0, 100) })), appHref);
+}
+
+export async function holdPayslipPayment(appHref: string, slipId: string, hold: boolean): Promise<ActionResult> {
+  const { cu, hr } = await hrUser();
+  if (!APP.test(appHref) || !isId(slipId) || !hr) return bad('Only HR holds payslips');
+  const { holdPayslip } = await import('./payroll');
+  return run(() => holdPayslip(cu, slipId, hold === true), appHref);
 }
 
 export async function recomputePayslip(appHref: string, slipId: string): Promise<ActionResult> {
@@ -356,6 +368,8 @@ async function recruiter() {
 export async function inviteApplicant(appHref: string, applicantId: string): Promise<ActionResult> {
   const { cu, ok } = await recruiter();
   if (!APP.test(appHref) || !isId(applicantId) || !ok) return bad('You can’t change applicants');
+  const no = await notFor(cu, 'edit', ['Applicant', applicantId]);
+  if (no) return no;
   const { inviteToBook } = await import('./recruit');
   return run(() => inviteToBook(cu, applicantId), appHref);
 }
@@ -363,6 +377,8 @@ export async function inviteApplicant(appHref: string, applicantId: string): Pro
 export async function sendApplicantOffer(appHref: string, applicantId: string, input: { ctc: number; joiningDate?: string; validDays?: number }): Promise<ActionResult> {
   const { cu, ok } = await recruiter();
   if (!APP.test(appHref) || !isId(applicantId) || !ok || !isHr(cu)) return bad('Only HR sends offers');
+  const no = await notFor(cu, 'edit', ['Applicant', applicantId]);
+  if (no) return no;
   const { sendOffer } = await import('./recruit');
   return run(() => sendOffer(cu, applicantId, input), appHref);
 }
@@ -370,6 +386,8 @@ export async function sendApplicantOffer(appHref: string, applicantId: string, i
 export async function hireApplicant(appHref: string, applicantId: string): Promise<ActionResult> {
   const { cu, ok } = await recruiter();
   if (!APP.test(appHref) || !isId(applicantId) || !ok || !objectAccess(cu, 'Employee').create) return bad('You can’t hire');
+  const no = await notFor(cu, 'edit', ['Applicant', applicantId]);
+  if (no) return no;
   const { hire } = await import('./recruit');
   return run(() => hire(cu, applicantId), appHref);
 }
@@ -425,6 +443,8 @@ export async function handOverVehicle(appHref: string, vehicleId: string, input?
   const odometer = input?.odometer;
   const cu = await requireUser();
   if (!APP.test(appHref) || !isId(vehicleId) || !objectAccess(cu, 'Vehicle').edit) return bad('You can’t change vehicles');
+  const no = await notFor(cu, 'edit', ['Vehicle', vehicleId]);
+  if (no) return no;
   const { handOver } = await import('@/lib/fleet/core');
   return run(() => handOver(cu, vehicleId, { odometer: num(odometer) }), appHref);
 }

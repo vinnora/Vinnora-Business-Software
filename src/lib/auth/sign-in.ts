@@ -5,6 +5,7 @@ import { audit } from '@/lib/audit/log';
 import { getDb } from '@/lib/db';
 import { orgs, profiles, users } from '@/lib/db/schema';
 import { SUSPENDED_MESSAGE, workspaceSuspended } from '@/lib/platform/suspension';
+import { sendConfirmLink } from './email-confirm';
 import { rememberDevice } from './known-device';
 import { startSecondStep } from './second-step';
 import { createSession } from './session';
@@ -41,6 +42,10 @@ export async function startSession(user: UserRow, method: SignInMethod, next: st
     return { error: message };
   };
   if (!user.isActive) return refuse('deactivated', 'Your user has been deactivated. Ask your administrator.');
+  if (user.emailUnconfirmed) {
+    const problem = await sendConfirmLink(user);
+    return refuse('email-unconfirmed', problem ?? `Confirm your email first. We sent a new link to ${user.email}.`);
+  }
   const db = await getDb();
   // Settings → Security: sign-in only from the workspace's allowed addresses.
   const [org] = await db.select({ id: orgs.id, settings: orgs.settings, platform: orgs.platform, parentOrgId: orgs.parentOrgId }).from(orgs).where(eq(orgs.id, user.orgId)).limit(1);

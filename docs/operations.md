@@ -82,6 +82,16 @@ An address that bounces for good, or marks our mail as spam, gets no more email.
 - Administrators, and everyone in Vinnora's own workspace, need a code from an authenticator app as well as their password. They set it up at their next sign-in. Others can turn it on under Profile → Sign-in & Security.
 - The release that brings this (`0027_sign_in_security.sql`) signs everyone out once.
 - After 10 wrong passwords for an account (5 wrong codes, 100 tries from one address) each further try waits, from a minute up to an hour. The counts are in `sign_in_limits`. The address comes from `X-Forwarded-For`, so the proxy must set that header itself and not pass on what the visitor sent (Caddy does this by default).
+- Someone who signs up must open the link in an email before they can sign in, and a new email is used only once the link sent to it is opened. **Email must work on the server (see above), or nobody new can sign in.** Until then the login page says the email could not be sent, and Service Status shows the error.
+- "Forgot password?" emails a 6-digit code (10 minutes, in the same browser) and a link (one hour). Either one works, once. This needs email too.
+- **Sign in with Google** is off, and its buttons are hidden, until it is set up:
+  1. console.cloud.google.com → create a project → Google Auth Platform (OAuth consent screen): app name Vinnora, your support email, audience **External**, authorised domain `vinnora.com`, links to the privacy and terms pages. Scopes: `openid`, `email`, `profile` only.
+  2. Clients → Create client → **Web application**. Authorised redirect URI, exactly: `https://crm.vinnora.com/api/auth/google/callback`.
+  3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the server and restart it. Setting only one stops the server from starting.
+  4. Audience → **Publish app**. Until then only the test users you list there can sign in.
+  5. Check: the login and sign-up pages show the Google button, and Settings → Service Status says it is on.
+- A Google account is connected to a user by Google's own id. People who signed in with Google before this carry on; anyone else signs in with their password once to connect it.
+- Pages send security headers (`src/lib/security-headers.ts`). After going live, check crm.vinnora.com on securityheaders.com; it should say A. What pages may load (`Content-Security-Policy-Report-Only`) is only reported in the browser's console for now.
 - Changing or resetting a password, changing an email and deactivating a user sign that user out everywhere else.
 - Lost phone and recovery codes: another administrator resets it under Settings → Users. If the company has none, Vinnora does it under Settings → Subscribers, after checking who is asking.
 - Keep two administrators in Vinnora's own workspace. If its only one is locked out, someone with the database can run:

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { apiError, jsonBody, recordJson, SAFE_NAME, withApi } from '@/lib/crm/api';
 import { once } from '@/lib/data/once';
-import { getRecord, listRecords, saveRecord } from '@/lib/data/records';
+import { getRecord, listRecords } from '@/lib/data/records';
+import { saveWithLines } from '@/lib/data/with-lines';
 import type { FilterCondition } from '@/lib/db/schema';
 
 const OPERATORS = new Set(['equals', 'notEquals', 'contains', 'startsWith', 'lessThan', 'greaterThan', 'lessOrEqual', 'greaterOrEqual', 'isBlank', 'isNotBlank']);
@@ -39,7 +40,8 @@ export async function GET(req: Request, ctx: RouteContext<'/api/v1/objects/[obje
 /**
  * POST /api/v1/objects/{object} with a JSON body of field values. Add ?allowDuplicates=true to save past
  * duplicate warnings. With an Idempotency-Key header, a repeat of a request that went through returns its
- * record instead of making another.
+ * record instead of making another. Quotations, sales orders, invoices, purchase orders and journal
+ * entries take their lines in the same request: {"customer": …, "status": "Issued", "lines": [{…}]}.
  */
 export async function POST(req: Request, ctx: RouteContext<'/api/v1/objects/[object]'>) {
   const { object } = await ctx.params;
@@ -50,7 +52,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/v1/objects/[obj
     const allowDuplicates = new URL(req.url).searchParams.get('allowDuplicates') === 'true';
     const key = req.headers.get('idempotency-key');
     if (key && key.length > 200) return apiError(400, 'The Idempotency-Key can be up to 200 characters');
-    const { id } = await once(cu, key && `api:${key}`, `create ${object}`, body, async () => ({ ok: true as const, id: (await saveRecord(cu, object, null, body, { channel: 'api', allowDuplicates })).id }));
+    const { id } = await once(cu, key && `api:${key}`, `create ${object}`, body, async () => ({ ok: true as const, id: await saveWithLines(cu, object, body, { channel: 'api', allowDuplicates }) }));
     return NextResponse.json({ record: recordJson((await getRecord(cu, object, id)).record) }, { status: 201 });
   });
 }

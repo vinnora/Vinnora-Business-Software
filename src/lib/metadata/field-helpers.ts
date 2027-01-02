@@ -150,7 +150,7 @@ export const lineItemFields = (parentObj: string, parentLabel: string, relLabel:
   text('description', 'Line Description'),
 ];
 
-/** Header totals + GST split (intra-state CGST/SGST, inter-state IGST) for a document with lines. */
+/** Header totals + GST split (intra-state CGST/SGST, inter-state IGST) for a purchase order. Sales documents: saleTotals. */
 export const documentTotals = (lineObject: string, relField: string): StdField[] => [
   state('placeOfSupply', 'Place of Supply'),
   rollup('subtotal', 'Taxable Total', lineObject, relField, 'sum', 'taxableValue'),
@@ -161,4 +161,28 @@ export const documentTotals = (lineObject: string, relField: string): StdField[]
   money('shippingCharges', 'Freight / Other Charges'),
   formula('grandTotal', 'Grand Total', 'subtotal + totalTax + BLANKVALUE(shippingCharges, 0)', 'currency'),
   rollup('lineCount', 'Line Items', lineObject, relField, 'count', undefined, 'number'),
+];
+
+/**
+ * The GST of a sale. CGST and SGST when the place of supply is our own state, or not known yet on a
+ * quotation or order; IGST otherwise, and always for a SEZ or export (igstOnly). Freight is taxed like
+ * the goods it goes with: at the average rate of the lines.
+ */
+const SALE_TAX = '(totalTax + freightTax)';
+export const LOCAL_SALE = 'AND(NOT(igstOnly), OR(ISBLANK(placeOfSupply), placeOfSupply = $Org.State))';
+export const LOCAL_INVOICE = 'AND(NOT(igstOnly), placeOfSupply = $Org.State)';
+export const saleTax = (local: string): Record<string, string> => ({
+  cgst: `IF(${local}, ROUND(${SALE_TAX} / 2, 2), 0)`,
+  sgst: `IF(${local}, ${SALE_TAX} - ROUND(${SALE_TAX} / 2, 2), 0)`,
+  igst: `IF(${local}, 0, ${SALE_TAX})`,
+  grandTotal: 'subtotal + totalTax + freightTax + BLANKVALUE(shippingCharges, 0)',
+});
+export const saleTotals = (lineObject: string, relField: string, formulas: Record<string, string>): StdField[] =>
+  documentTotals(lineObject, relField).map((f) => (formulas[f.apiName] ? { ...f, settings: { ...f.settings, formula: formulas[f.apiName] } } : f));
+
+/** Added to quotations, sales orders and invoices. Documents made before have no tick, so their totals stay as they were. */
+export const SALE_TAX_FIELDS: StdField[] = [
+  check('igstOnly', 'IGST Applies', { locked: true, helpText: 'Set by Vinnora for SEZ customers and exports: IGST is charged even within your state.' }),
+  check('freightTaxed', 'GST on Freight', { settings: { defaultValue: true }, helpText: 'Freight charged with goods is taxed at the rate of the goods. Untick only when it is billed as a pure reimbursement.' }),
+  formula('freightTax', 'GST on Freight (₹)', 'IF(AND(freightTaxed, subtotal > 0), ROUND(BLANKVALUE(shippingCharges, 0) * totalTax / subtotal, 2), 0)', 'currency', { locked: true }),
 ];

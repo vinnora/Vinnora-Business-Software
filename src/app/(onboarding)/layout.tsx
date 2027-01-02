@@ -23,7 +23,7 @@ export default function OnboardingLayout({ children }: LayoutProps<'/'>) {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6">{children}</main>
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>
     </div>
   );
 }

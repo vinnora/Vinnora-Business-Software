@@ -2,7 +2,7 @@
 import bcrypt from 'bcryptjs';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { login, logout, resetPassword } from '@/lib/auth/actions';
+import { confirmEmail, login, logout, resetPassword } from '@/lib/auth/actions';
 import { getCurrentUser } from '@/lib/auth/current';
 import { deviceName, devicesOf } from '@/lib/auth/devices';
 import { ACCOUNT_TRIES, ADDRESS_TRIES, CODE_TRIES, giveBack, limitKey, take } from '@/lib/auth/limits';
@@ -14,6 +14,7 @@ import { readSession, SESSION_COOKIE } from '@/lib/auth/session';
 import { codeAt, matchStep, newSecret, stepAt } from '@/lib/auth/totp';
 import { getDb } from '@/lib/db';
 import { orgs, profiles, signInLimits, users, userSessions, userTwoStep } from '@/lib/db/schema';
+import { confirmToken } from '@/lib/auth/email-confirm';
 import { changePassword, updateMyProfile } from '@/lib/profile/actions';
 import { backToLive, deploy, openSandbox } from '@/lib/sandbox/actions';
 import { cloneWorkspace } from '@/lib/sandbox/clone';
@@ -215,7 +216,9 @@ describe('sessions', () => {
       browser();
       await signIn(u.email);
       const moved = `${crypto.randomUUID()}@example.test`;
-      expect(await updateMyProfile({ name: 'Standard User', email: moved, phone: '', title: '' })).toMatchObject({ ok: true });
+      expect(await updateMyProfile({ name: 'Standard User', email: moved, phone: '', title: '', password: PASSWORD })).toMatchObject({ ok: true });
+      const [row] = await w.db.select().from(users).where(eq(users.id, u.id));
+      expect(await went(confirmEmail(undefined, form({ token: await confirmToken(row, moved) })))).toBe('/login?confirmed=changed');
       u.email = moved;
     });
     await ends(async () => {

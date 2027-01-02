@@ -72,6 +72,7 @@ export async function createExpenseReport(ids: string[], purpose: string, submit
     // Submitted after the expenses are in, so the approver's email shows the total.
     if (submit) await saveRecord(cu, 'ExpenseClaim', claim, { status: 'Submitted' });
     revalidatePath(`${appHref}/expenses`);
+    // eslint-disable-next-line no-restricted-syntax -- The report just made above.
     const name = (await rawRecord(cu.org.id, 'ExpenseClaim', claim))?.name ?? 'Report';
     return { ok: true, message: `${name} ${submit ? 'submitted for approval' : 'saved as a draft'}.`, href: `${appHref}/ExpenseClaim/${claim}` };
   } catch (e) {
@@ -97,10 +98,12 @@ export async function submitExpenseReport(id: string, appHref: string): Promise<
 export async function reviewExpenseReport(id: string, decision: 'Approved' | 'Rejected', comment: string, appHref: string): Promise<ExpenseResult> {
   try {
     const cu = await requireUser();
+    // eslint-disable-next-line no-restricted-syntax -- Approvers need no sharing: managesExpenses or reviewsClaim checks them.
     const claim = await rawRecord(cu.org.id, 'ExpenseClaim', id);
     if (!claim) return { ok: false, error: 'Report not found' };
     if (!(await reviewsClaim(cu, claim))) return { ok: false, error: "You don't approve this report." };
     if (claim.data.status !== 'Submitted') return { ok: false, error: `This report is ${str(claim.data.status).toLowerCase()}, not waiting for approval.` };
+    // eslint-disable-next-line no-restricted-syntax -- The report was checked above; this only says whose it is.
     const emp = isId(claim.data.employee) ? await rawRecord(cu.org.id, 'Employee', claim.data.employee) : null;
     if (emp?.data.user === cu.user.id && !managesExpenses(cu)) return { ok: false, error: 'You can’t approve or refuse your own report.' };
     if (decision === 'Rejected' && !str(comment)) return { ok: false, error: 'Say why the report is refused.' };
@@ -119,6 +122,7 @@ export async function reimburseExpenseReport(id: string, reference: string, appH
   try {
     const cu = await requireUser();
     if (!managesExpenses(cu)) return { ok: false, error: 'Only finance can record reimbursements.' };
+    // eslint-disable-next-line no-restricted-syntax -- Approvers need no sharing: managesExpenses or reviewsClaim checks them.
     const claim = await rawRecord(cu.org.id, 'ExpenseClaim', id);
     if (!claim) return { ok: false, error: 'Report not found' };
     if (claim.data.status !== 'Approved') return { ok: false, error: 'Only approved reports can be reimbursed.' };
@@ -135,6 +139,7 @@ export async function invoiceReportExpenses(id: string, appHref: string): Promis
   try {
     const cu = await requireUser();
     if (!objectAccess(cu, 'Invoice').create) return { ok: false, error: "You can't create invoices" };
+    // eslint-disable-next-line no-restricted-syntax -- Approvers need no sharing: managesExpenses or reviewsClaim checks them.
     const claim = await rawRecord(cu.org.id, 'ExpenseClaim', id);
     if (!claim) return { ok: false, error: 'Report not found' };
     if (!(await reviewsClaim(cu, claim))) return { ok: false, error: "You can't invoice this report's expenses." };

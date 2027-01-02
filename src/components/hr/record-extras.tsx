@@ -26,6 +26,7 @@ import {
   decideLeave,
   handOverVehicle,
   hireApplicant,
+  holdPayslipPayment,
   inviteApplicant,
   launchPlanFor,
   offboardEmployee,
@@ -165,12 +166,21 @@ export async function HrButtons({ cu, object, record, appHref }: { cu: CU; objec
   }
   if (object === 'PayrollRun' && hr) {
     const status = str(v.status);
+    const open = ['', 'Draft', 'Processing'].includes(status);
+    // Held payslips released after the rest were paid.
+    const released = status === 'Paid' && (await rawRecords(orgId, 'Payslip', eqData('payrollRun', id), 5000)).some((p) => p.data.status === 'Approved');
     return (
       <>
-        {status === 'Draft' && <ActionButton primary action={payRunStep.bind(null, appHref, id, 'generate', undefined)} label="Generate payslips" busy="Computing…" title="A payslip for everyone in the run’s group who has none yet, computed from contracts, time off and attendance" />}
-        {status === 'Draft' && <ActionButton action={payRunStep.bind(null, appHref, id, 'recompute', undefined)} label="Recompute" busy="Computing…" title="Compute every draft payslip again" />}
-        {status === 'Draft' && <ActionButton primary action={payRunStep.bind(null, appHref, id, 'approve', undefined)} label="Approve" busy="Approving…" title="Approve the payslips and post the payroll journal entry" />}
-        {status === 'Approved' && (
+        {open && <ActionButton primary={status === 'Draft'} action={payRunStep.bind(null, appHref, id, 'generate', undefined)} label="Generate payslips" busy="Computing…" title="A payslip for everyone in the run’s group who has none yet, computed from contracts, time off and attendance" />}
+        {open && <ActionButton action={payRunStep.bind(null, appHref, id, 'recompute', undefined)} label="Recompute" busy="Computing…" title="Compute every draft payslip again" />}
+        {open && <ActionButton primary action={payRunStep.bind(null, appHref, id, 'approve', undefined)} label="Approve" busy="Approving…" title="Approve the payslips and post the payroll journal entry" />}
+        {status === 'Approved' && <ConfirmActionButton action={payRunStep.bind(null, appHref, id, 'reopen', undefined)} label="Reopen to correct" busy="Opening…" confirm="Take this run back to draft? Its journal entry is cancelled, and a new one is posted when you approve it again." />}
+        {['Approved', 'Paid'].includes(status) && (
+          <a className="btn-secondary" href={`/api/hr/pf-return/${id}`} title="The ECR text file for the EPFO employer portal">
+            <Download className="h-4 w-4" /> PF return (ECR)
+          </a>
+        )}
+        {(status === 'Approved' || released) && (
           <>
             <a className="btn-secondary" href={`/api/hr/bankfile/${id}`}>
               <Download className="h-4 w-4" /> Bank file
@@ -182,7 +192,7 @@ export async function HrButtons({ cu, object, record, appHref }: { cu: CU; objec
                 { name: 'paidOn', label: 'Paid on', type: 'date', defaultValue: isoDay() },
                 { name: 'reference', label: 'Bank reference (UTR / batch)' },
               ]}
-              label="Mark paid"
+              label={released ? 'Pay released payslips' : 'Mark paid'}
               submit="Mark paid"
               busy="Posting…"
               title="Payslips paid, inputs applied, reimbursements settled, and the payment posted"
@@ -196,6 +206,8 @@ export async function HrButtons({ cu, object, record, appHref }: { cu: CU; objec
     return (
       <>
         {v.status === 'Draft' && <ActionButton primary={v.outdated === true} action={recomputePayslip.bind(null, appHref, id)} label={v.outdated === true ? 'Recompute (out of date)' : 'Recompute'} busy="Computing…" />}
+        {v.status === 'Approved' && <ActionButton action={holdPayslipPayment.bind(null, appHref, id, true)} label="Hold payment" busy="Saving…" title="Leave it out of the payment and the bank file until you release it" />}
+        {v.status === 'On Hold' && <ActionButton primary action={holdPayslipPayment.bind(null, appHref, id, false)} label="Release payment" busy="Saving…" />}
         <Link className="btn-secondary" href={`/print/payslip/${id}`} target="_blank">
           <FileDown className="h-4 w-4" /> Payslip PDF
         </Link>
@@ -505,13 +517,13 @@ export async function HrPanels({ cu, object, record, appHref }: { cu: CU; object
               [
                 ['Gross', totals.gross],
                 ['Net pay', totals.net],
-                ['PF (employee + employer)', totals.pfEmp + totals.pfEr],
+                ['PF (employee + employer)', totals.pfEmp + totals.pfEr + totals.pfCharges],
                 ['ESI (employee + employer)', totals.esiEmp + totals.esiEr],
                 ['Professional tax', totals.pt],
                 ['TDS', totals.tds],
                 ['Other deductions', totals.other],
                 ['Reimbursements', totals.reimb],
-                ['Company cost', totals.gross + totals.pfEr + totals.esiEr],
+                ['Company cost', totals.gross + totals.pfEr + totals.pfCharges + totals.esiEr],
                 ['Payslips', slips.length],
               ] as [string, number][]
             ).map(([k, n]) => (

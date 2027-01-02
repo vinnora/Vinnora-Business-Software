@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import QRCode from 'qrcode';
@@ -36,7 +37,8 @@ async function FinanceSettings() {
     margin: 0,
     errorCorrectionLevel: 'M',
   });
-  const missing = (await missingEntries(cu)).length;
+  const left = await missingEntries(cu);
+  const missing = left.length;
   const today = dateFromToday(cu.org.timezone);
   const oldRates = (await rawRecords(cu.org.id, 'Product')).filter((p) => p.data.isActive !== false && isOldGstRate(p.data.gstRate, today));
   return (
@@ -51,7 +53,8 @@ async function FinanceSettings() {
           {missing > 0 && (
             <p>
               {missing === 500 ? '500 or more' : missing} issued document{missing === 1 ? ' is' : 's are'} not in the ledgers. “Run now” under daily jobs posts {missing === 1 ? 'it' : 'them'}; first check that your opening balances don’t
-              already include {missing === 1 ? 'it' : 'them'}.
+              already include {missing === 1 ? 'it' : 'them'}: {left.slice(0, 10).map((m) => m.record.name).join(', ')}
+              {missing > 10 ? '…' : '.'}
             </p>
           )}
           {oldRates.length > 0 && (
@@ -63,6 +66,15 @@ async function FinanceSettings() {
           )}
         </section>
       )}
+      <section className="card flex flex-wrap items-center justify-between gap-3 p-5 text-sm">
+        <div>
+          <h2 className="font-semibold">Moving from other software</h2>
+          <p className="text-muted">Enter the closing trial balance of your earlier software, and bring over the invoices and bills still unpaid.</p>
+        </div>
+        <Link href="/setup/finance/opening" className="btn-secondary">
+          Opening balances
+        </Link>
+      </section>
       <FinanceSettingsForm
         initial={{
           template: fin.template,

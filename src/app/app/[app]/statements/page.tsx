@@ -112,8 +112,14 @@ async function Ledgers({ cu, view, from, to, base }: { cu: CU; view: Exclude<Vie
   if (view === 'tb') {
     const dr = round2(rows.reduce((s, r) => s + r.debit, 0));
     const cr = round2(rows.reduce((s, r) => s + r.credit, 0));
+    const off = round2(rows.reduce((s, r) => s + r.opening, 0));
     return (
       <div className="card overflow-x-auto">
+        {off !== 0 && (
+          <p className="border-b border-line bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
+            Opening balances are out by {drcr(off)}. Correct them under Settings → Accounting &amp; Payments → Opening balances.
+          </p>
+        )}
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-left text-xs text-muted">
             <tr>
@@ -324,6 +330,9 @@ async function Gst({ cu, from, to, basis, base, q }: { cu: CU; from: string; to:
               <th className="px-4 py-2">Box</th>
               <th className="px-4 py-2">What goes there</th>
               <th className="px-4 py-2 text-right">Taxable</th>
+              <th className="px-4 py-2 text-right">IGST</th>
+              <th className="px-4 py-2 text-right">CGST</th>
+              <th className="px-4 py-2 text-right">SGST</th>
               <th className="px-4 py-2 text-right">Tax</th>
             </tr>
           </thead>
@@ -333,12 +342,21 @@ async function Gst({ cu, from, to, basis, base, q }: { cu: CU; from: string; to:
                 <td className="whitespace-nowrap px-4 py-1.5 font-medium">{b.box}</td>
                 <td className="px-4 py-1.5">{b.label}</td>
                 <td className="px-4 py-1.5 text-right">{money(b.taxable)}</td>
+                <td className="px-4 py-1.5 text-right">{money(b.igst)}</td>
+                <td className="px-4 py-1.5 text-right">{money(b.cgst)}</td>
+                <td className="px-4 py-1.5 text-right">{money(b.sgst)}</td>
                 <td className="px-4 py-1.5 text-right">{money(b.tax)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </section>
+      {g.unplaced.length > 0 && (
+        <p className="card border-l-4 border-l-amber-500 p-4 text-sm">
+          Shown as IGST because the other party has no GSTIN or state on record: {g.unplaced.slice(0, 10).join(', ')}
+          {g.unplaced.length > 10 ? ` and ${g.unplaced.length - 10} more` : ''}. Add it to the vendor or customer to split the tax into CGST and SGST where it applies.
+        </p>
+      )}
       {table('Outward supplies (invoices)', g.outward)}
       {table('Credit notes', g.credits)}
       {g.reverse.length > 0 && table('Purchases under reverse charge (tax you pay)', g.reverse)}

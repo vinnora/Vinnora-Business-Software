@@ -20,14 +20,14 @@ export type SetupStart = { ok: true; secret: string; qr: string; token: string }
 const fail = (error: string) => ({ ok: false as const, error });
 
 export async function startTwoStep(): Promise<SetupStart> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   if (await twoStepOf(cu.user.id)) return fail('Two-step sign-in is already on.');
   const secret = newSecret();
   return { ok: true, secret, qr: await qrOf(secret, cu.user.email), token: await seal('setup', { userId: cu.user.id, secret }, 15 * 60) };
 }
 
 export async function turnOnTwoStep(token: string, code: string): Promise<SecurityResult> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   const s = await unseal<{ userId: string; secret: string }>('setup', token);
   if (s?.userId !== cu.user.id) return fail('This took too long. Start again.');
   const r = await enrol({ id: cu.user.id, orgId: cu.org.id }, s.secret, code);
@@ -43,7 +43,7 @@ export async function turnOnTwoStep(token: string, code: string): Promise<Securi
 }
 
 export async function makeRecoveryCodes(code: string): Promise<SecurityResult> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   const r = await checkCode(cu.user.id, code);
   if (!r.ok) return r;
   const codes = await replaceRecoveryCodes(cu.user.id);
@@ -53,7 +53,7 @@ export async function makeRecoveryCodes(code: string): Promise<SecurityResult> {
 }
 
 export async function turnOffTwoStep(code: string): Promise<SecurityResult> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   if (twoStepRequired(cu.profile?.systemPermissions, cu.org)) return fail('Administrators must use two-step sign-in.');
   const r = await checkCode(cu.user.id, code);
   if (!r.ok) return r;
@@ -66,7 +66,7 @@ export async function turnOffTwoStep(code: string): Promise<SecurityResult> {
 }
 
 export async function signOutDevice(id: string): Promise<SecurityResult> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   if (!/^[0-9a-f-]{36}$/i.test(String(id))) return fail('That device is already signed out.');
   const mine = or(eq(userSessions.userId, cu.user.id), eq(userSessions.liveUserId, cu.user.id));
   const [gone] = await (await getDb()).delete(userSessions).where(and(eq(userSessions.id, id), mine)).returning({ id: userSessions.id });
@@ -77,7 +77,7 @@ export async function signOutDevice(id: string): Promise<SecurityResult> {
 }
 
 export async function signOutOthers(): Promise<SecurityResult> {
-  const cu = await requireUser();
+  const cu = await requireUser({ whileLocked: true });
   const here = await readSession();
   const n = await endSessions(cu.user.id, here?.id);
   if (n) await audit(cu, { category: 'sign-in', action: 'device.signed-out', summary: `${cu.user.name} signed out their other devices (${n})`, href: '/profile/security' });

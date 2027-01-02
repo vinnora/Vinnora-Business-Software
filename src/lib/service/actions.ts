@@ -10,10 +10,12 @@ import { sql } from 'drizzle-orm';
 import { hasSystemPermission, requireUser } from '@/lib/auth/current';
 import { records } from '@/lib/db/schema';
 import { objectAccess } from '@/lib/data/access';
+import { notFor, recordFor } from '@/lib/data/record-guard';
 import { deleteRecord, RecordError, saveRecord } from '@/lib/data/records';
-import { isId, num, patchData, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
+import { isId, num, patchData, rawRecords, str, type CU } from '@/lib/finance/system';
 import type { ActionResult } from '@/lib/sales/actions';
 import { isDay, patchService, type Result } from './common';
+import { istDay } from '@/lib/india';
 
 async function run(fn: () => Promise<Result>): Promise<ActionResult> {
   try {
@@ -41,6 +43,8 @@ const field = (v: unknown, k: string) => (v && typeof v === 'object' ? (v as Rec
 export async function quickTask(projectId: string, text: string, stageId?: string): Promise<ActionResult> {
   const { cu, ok } = await can('ProjectTask', 'create');
   if (!ok || !isId(projectId)) return bad('You can’t add tasks');
+  const no = await notFor(cu, 'read', ['Project', projectId]);
+  if (no) return no;
   const { parseQuickTask } = await import('./projects');
   const q = await parseQuickTask(cu.org.id, text);
   if (!q.name) return bad('Type the task');
@@ -55,7 +59,7 @@ export async function moveTask(taskId: string, stageId: string, beforeId?: strin
   const { cu, ok } = await can('ProjectTask');
   if (!ok || !isId(taskId) || !isId(stageId)) return bad();
   return run(async () => {
-    const t = await rawRecord(cu.org.id, 'ProjectTask', taskId);
+    const t = await recordFor(cu, 'ProjectTask', taskId, 'edit');
     if (!t) return { ok: false, error: 'Task not found' };
     const peers = (await rawRecords(cu.org.id, 'ProjectTask', sql`${records.data}->>'stage' = ${stageId}`, 2000)).filter((x) => x.id !== taskId).sort((a, b) => num(a.data.sequence) - num(b.data.sequence));
     const i = isId(beforeId) ? peers.findIndex((p) => p.id === beforeId) : -1;
@@ -92,7 +96,7 @@ export async function setStage(stageId: string, input: { name?: string; folded?:
   const { cu, ok } = await can('ProjectStage');
   if (!ok || !isId(stageId)) return bad();
   return run(async () => {
-    const s = await rawRecord(cu.org.id, 'ProjectStage', stageId);
+    const s = await recordFor(cu, 'ProjectStage', stageId, 'edit');
     if (!s) return { ok: false, error: 'Stage not found' };
     if (input.delete) {
       const tasks = await rawRecords(cu.org.id, 'ProjectTask', sql`${records.data}->>'stage' = ${stageId}`, 1);
@@ -151,9 +155,9 @@ export async function batchTasks(ids: string[], input: { status?: string; assign
 export async function movePersonal(taskId: string, stageId: string): Promise<ActionResult> {
   const cu = await requireUser();
   if (!isId(taskId) || !isId(stageId)) return bad();
-  const s = await rawRecord(cu.org.id, 'ProjectStage', stageId);
+  const s = await recordFor(cu, 'ProjectStage', stageId);
   if (!s || s.ownerId !== cu.user.id || isId(s.data.project)) return bad('Not your stage');
-  const t = await rawRecord(cu.org.id, 'ProjectTask', taskId);
+  const t = await recordFor(cu, 'ProjectTask', taskId);
   if (!t || t.data.assignedTo !== cu.user.id) return bad('Only your tasks');
   await patchData(cu.org.id, taskId, { [`_my_${cu.user.id.replace(/-/g, '')}`]: stageId });
   revalidatePath('/app', 'layout');
@@ -163,6 +167,8 @@ export async function movePersonal(taskId: string, stageId: string): Promise<Act
 export async function taskToTicketAction(taskId: string): Promise<ActionResult> {
   const { cu, ok } = await can('Ticket', 'create');
   if (!ok || !isId(taskId)) return bad('You can’t make tickets');
+  const no = await notFor(cu, 'read', ['ProjectTask', taskId]);
+  if (no) return no;
   const { taskToTicket } = await import('./projects');
   return run(() => taskToTicket(cu, taskId));
 }
@@ -170,6 +176,8 @@ export async function taskToTicketAction(taskId: string): Promise<ActionResult> 
 export async function projectFromSalesOrderAction(soId: string): Promise<ActionResult> {
   const { cu, ok } = await can('Project', 'create');
   if (!ok || !isId(soId)) return bad('You can’t make projects');
+  const no = await notFor(cu, 'read', ['SalesOrder', soId]);
+  if (no) return no;
   const { projectFromSalesOrder } = await import('./projects');
   return run(() => projectFromSalesOrder(cu, soId));
 }
@@ -177,6 +185,8 @@ export async function projectFromSalesOrderAction(soId: string): Promise<ActionR
 export async function salesOrderFromProjectAction(projectId: string): Promise<ActionResult> {
   const { cu, ok } = await can('SalesOrder', 'create');
   if (!ok || !isId(projectId)) return bad('You can’t make sales orders');
+  const no = await notFor(cu, 'read', ['Project', projectId]);
+  if (no) return no;
   const { salesOrderFromProject } = await import('./projects');
   return run(() => salesOrderFromProject(cu, projectId));
 }
@@ -184,6 +194,8 @@ export async function salesOrderFromProjectAction(projectId: string): Promise<Ac
 export async function invoiceProjectAction(projectId: string): Promise<ActionResult> {
   const { cu, ok } = await can('Invoice', 'create');
   if (!ok || !isId(projectId)) return bad('You can’t make invoices');
+  const no = await notFor(cu, 'read', ['Project', projectId]);
+  if (no) return no;
   const { invoiceProject } = await import('./projects');
   return run(() => invoiceProject(cu, projectId));
 }
@@ -191,6 +203,8 @@ export async function invoiceProjectAction(projectId: string): Promise<ActionRes
 export async function postProjectUpdate(projectId: string, input: { status?: string; summary?: string; name?: string }): Promise<ActionResult> {
   const { cu, ok } = await can('ProjectUpdate', 'create');
   if (!ok || !isId(projectId)) return bad('You can’t post updates');
+  const no = await notFor(cu, 'read', ['Project', projectId]);
+  if (no) return no;
   const { writeUpdate } = await import('./projects');
   return run(() => writeUpdate(cu, projectId, input ?? {}));
 }
@@ -202,6 +216,8 @@ export async function postProjectUpdate(projectId: string, input: { status?: str
 export async function startTimerAction(on: { task?: string; ticket?: string; project?: string; jobCard?: string; description?: string }): Promise<ActionResult> {
   const { cu, ok } = await can('Timesheet', 'create');
   if (!ok) return bad('You can’t log time');
+  const no = await notOn(cu, on);
+  if (no) return no;
   const { startTimer } = await import('./timesheets');
   return run(() => startTimer(cu, on ?? {}));
 }
@@ -212,10 +228,16 @@ export async function stopTimerAction(input?: string | { description?: string })
   return run(() => stopTimer(cu, str(field(input, 'description'))));
 }
 
+/** Time is logged only on work this person can see. */
+const notOn = (cu: CU, on: { task?: string; ticket?: string; project?: string; jobCard?: string } | undefined) =>
+  notFor(cu, 'read', ...([['ProjectTask', on?.task], ['Ticket', on?.ticket], ['Project', on?.project], ['JobCard', on?.jobCard]] as [string, unknown][]).filter(([, id]) => isId(id)));
+
 /** Logs time straight away on a task, ticket or job (no timer). */
 export async function logTime(on: { task?: string; ticket?: string; project?: string; jobCard?: string }, input: { hours?: string | number; day?: string; description?: string }): Promise<ActionResult> {
   const { cu, ok } = await can('Timesheet', 'create');
   if (!ok) return bad('You can’t log time');
+  const no = await notOn(cu, on);
+  if (no) return no;
   const { employeeOfUser } = await import('@/lib/hr/common');
   const { parseHours, tsSettings } = await import('./common');
   const emp = await employeeOfUser(cu.org.id, cu.user.id);
@@ -223,9 +245,9 @@ export async function logTime(on: { task?: string; ticket?: string; project?: st
   const h = parseHours(input?.hours, tsSettings(cu.org.settings).unit ?? 'hours');
   if (!h || h <= 0) return bad('Enter the time, e.g. 1:30 or 1.5');
   return run(async () => {
-    const task = isId(on?.task) ? await rawRecord(cu.org.id, 'ProjectTask', on.task) : null;
-    const ticket = isId(on?.ticket) ? await rawRecord(cu.org.id, 'Ticket', on.ticket) : null;
-    await saveRecord(cu, 'Timesheet', null, { employee: emp.id, workDate: isDay(input?.day) ? input.day : new Date().toISOString().slice(0, 10), project: isId(on?.project) ? on.project : undefined, task: task?.id, ticket: ticket?.id, jobCard: isId(on?.jobCard) ? on.jobCard : undefined, hours: h, status: 'Draft', billable: ticket ? ticket.data.billable === true : undefined, description: str(input?.description).slice(0, 255) || task?.name || (ticket ? str(ticket.data.subject) : undefined) });
+    const task = isId(on?.task) ? await recordFor(cu, 'ProjectTask', on.task) : null;
+    const ticket = isId(on?.ticket) ? await recordFor(cu, 'Ticket', on.ticket) : null;
+    await saveRecord(cu, 'Timesheet', null, { employee: emp.id, workDate: isDay(input?.day) ? input.day : istDay(), project: isId(on?.project) ? on.project : undefined, task: task?.id, ticket: ticket?.id, jobCard: isId(on?.jobCard) ? on.jobCard : undefined, hours: h, status: 'Draft', billable: ticket ? ticket.data.billable === true : undefined, description: str(input?.description).slice(0, 255) || task?.name || (ticket ? str(ticket.data.subject) : undefined) });
     return { ok: true, message: `${Math.round(h * 100) / 100} h logged` };
   });
 }
@@ -237,6 +259,8 @@ export async function setGridCell(employeeId: string, day: string, rowKey: strin
   const { employeeOfUser } = await import('@/lib/hr/common');
   const me = await employeeOfUser(cu.org.id, cu.user.id);
   if (me?.id !== employeeId && !hasSystemPermission(cu, 'modifyAllData') && !objectAccess(cu, 'Timesheet').modifyAll) return bad('You can only fill your own timesheet');
+  const no = await notOn(cu, { project, task, ticket });
+  if (no) return no;
   const { setGridHours } = await import('./timesheets');
   return run(() => setGridHours(cu, { employee: employeeId, day, project: isId(project) ? project : undefined, task: isId(task) ? task : undefined, ticket: isId(ticket) ? ticket : undefined, hours: str(hours) }));
 }
@@ -262,6 +286,8 @@ export async function decideWeekAction(employeeIds: string[], monday: string, ap
 export async function moveShiftAction(id: string, day: string, group: string, key: string): Promise<ActionResult> {
   const { cu, ok } = await can('Shift');
   if (!ok || !isId(id) || !['employee', 'role', 'project'].includes(group)) return bad('You can’t change shifts');
+  const no = await notFor(cu, 'edit', ['Shift', id]);
+  if (no) return no;
   const { moveShift } = await import('./planning');
   return run(() => moveShift(cu, id, { day, group: group as 'employee', key: str(key) }));
 }
@@ -283,6 +309,8 @@ export async function copyWeekAction(monday: string): Promise<ActionResult> {
 export async function repeatShiftAction(id: string, input: { every?: string; times?: number }): Promise<ActionResult> {
   const { cu, ok } = await can('Shift', 'create');
   if (!ok || !isId(id)) return bad('You can’t plan shifts');
+  const no = await notFor(cu, 'read', ['Shift', id]);
+  if (no) return no;
   const { repeatShift } = await import('./planning');
   return run(() => repeatShift(cu, id, input?.every === 'day' ? 'day' : 'week', num(input?.times) || 4));
 }
@@ -311,6 +339,8 @@ export async function giveUpShiftAction(id: string, input?: string | { reason?: 
 export async function planJobCardAction(jobCardId: string, input: { employee?: string; day?: string; start?: string; hours?: number }): Promise<ActionResult> {
   const { cu, ok } = await can('Shift', 'create');
   if (!ok || !isId(jobCardId)) return bad('You can’t plan visits');
+  const no = await notFor(cu, 'read', ['JobCard', jobCardId]);
+  if (no) return no;
   const { planJobCard } = await import('./planning');
   return run(() => planJobCard(cu, jobCardId, input ?? {}));
 }
@@ -335,6 +365,8 @@ export async function setAppointmentStatus(id: string, status: string): Promise<
 export async function operatorSend(convoId: string, text: string): Promise<ActionResult & { note?: string }> {
   const { cu, ok } = await can('ChatConversation');
   if (!ok || !isId(convoId)) return bad('You can’t answer chats');
+  const no = await notFor(cu, 'edit', ['ChatConversation', convoId]);
+  if (no) return no;
   const { operatorSays } = await import('./livechat');
   try {
     const r = await operatorSays(cu, convoId, text);
@@ -349,6 +381,8 @@ export async function operatorSend(convoId: string, text: string): Promise<Actio
 export async function closeChatAction(convoId: string): Promise<ActionResult> {
   const { cu, ok } = await can('ChatConversation');
   if (!ok || !isId(convoId)) return bad();
+  const no = await notFor(cu, 'edit', ['ChatConversation', convoId]);
+  if (no) return no;
   const { closeChat } = await import('./livechat');
   return run(() => closeChat(cu, convoId));
 }
@@ -361,6 +395,8 @@ export async function ticketAction(id: string, what: 'credit' | 'return' | 'repa
   const object = { credit: 'CreditNote', return: 'ReturnOrder', repair: 'RepairOrder', visit: 'JobCard', coupon: 'Promotion', invoice: 'Invoice' }[what];
   const cu = await requireUser();
   if (!object || !isId(id) || !objectAccess(cu, object).create || !objectAccess(cu, 'Ticket').edit) return bad('You can’t do this');
+  const no = await notFor(cu, 'edit', ['Ticket', id]);
+  if (no) return no;
   const h = await import('./helpdesk');
   return run(() => {
     switch (what) {
@@ -387,7 +423,7 @@ export async function replyToTicket(id: string, input: { text?: string; channel?
   const text0 = str(input?.text);
   if (!text0) return bad('Write the reply');
   return run(async () => {
-    const t = await rawRecord(cu.org.id, 'Ticket', id);
+    const t = await recordFor(cu, 'Ticket', id, 'edit');
     if (!t) return { ok: false, error: 'Ticket not found' };
     const { expandCanned } = await import('./livechat');
     const { messageCustomer, reachOf } = await import('./helpdesk');

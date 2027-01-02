@@ -1,12 +1,12 @@
 import Link from 'next/link';
 import { Check, ExternalLink, MessageCircle, Minus } from 'lucide-react';
 import { waNumber } from '@/lib/crm/whatsapp';
-import { formatDateIN, formatDateTimeIN, formatINR, formatNumberIN } from '@/lib/india';
+import { formatDateIN, formatDateTimeIN, formatINR, formatMoney, formatNumberIN } from '@/lib/india';
 
 export interface DisplayField {
   apiName: string;
   type: string;
-  settings: { scale?: number; returnType?: string; referenceTo?: string; values?: { value: string; label?: string; color?: string }[] };
+  settings: { /** The currency of the document the amount is on, when it is not rupees. */ currency?: string; scale?: number; returnType?: string; referenceTo?: string; values?: { value: string; label?: string; color?: string }[] };
 }
 
 /** Read-only display of one value, formatted for India. */
@@ -30,7 +30,7 @@ export function FieldValue({
 
   switch (type) {
     case 'currency':
-      return <span className="tabular-nums">{formatINR(value, { decimals: scale ?? 2 })}</span>;
+      return <span className="tabular-nums">{field.settings.currency ? formatMoney(value, field.settings.currency) : formatINR(value, { decimals: scale ?? 2 })}</span>;
     case 'number':
       return <span className="tabular-nums">{formatNumberIN(value, scale ?? (Number.isInteger(Number(value)) ? 0 : 2))}</span>;
     case 'percent':

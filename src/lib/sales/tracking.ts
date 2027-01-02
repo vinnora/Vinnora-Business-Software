@@ -14,6 +14,7 @@ import { getSecret } from '@/lib/auth/session';
 import { records, type ChatRule } from '@/lib/db/schema';
 import { saveRecord } from '@/lib/data/records';
 import { isId, patchData, rawRecord, rawRecords, str, type CU } from '@/lib/finance/system';
+import { istMinute } from '@/lib/india';
 import { findPerson, receiveLead } from './inbound';
 
 export interface Geo {
@@ -176,7 +177,7 @@ export async function chatMessage(
   const orgId = admin.org.id;
   const cfg = admin.org.settings?.sales?.chat;
   const message = input.message.trim().slice(0, 2000);
-  const stamp = new Date().toISOString().slice(11, 16);
+  const stamp = istMinute().slice(11);
   let id = input.token ? openChat(input.token) : null;
   let convo = id ? await rawRecord(orgId, 'ChatConversation', id) : null;
   let fresh = false;

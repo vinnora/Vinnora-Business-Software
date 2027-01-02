@@ -11,9 +11,10 @@ import { sql } from 'drizzle-orm';
 import { requireUser } from '@/lib/auth/current';
 import { objectAccess } from '@/lib/data/access';
 import { act } from '@/lib/data/once';
+import { recordFor } from '@/lib/data/record-guard';
 import { deleteRecord, getRecord, RecordError, saveRecord } from '@/lib/data/records';
 import { records } from '@/lib/db/schema';
-import { isId, isoDay, num, rawRecord, rawRecords, str } from '@/lib/finance/system';
+import { isId, isoDay, num, rawRecords, str } from '@/lib/finance/system';
 import { describeObject } from '@/lib/metadata/describe';
 import { CALL_OUTCOMES } from '@/lib/metadata/standard-objects';
 import { allowedFrom, routeTemplate, type RoutedEmail } from '@/lib/templates/email-routing';
@@ -77,7 +78,7 @@ export async function previewTemplate(object: string, id: string, templateId: st
   const cu = await requireUser();
   if (!SAFE.test(object) || !isId(id) || !isId(templateId)) return null;
   const obj = await describeObject(cu.org.id, object);
-  const t = await rawRecord(cu.org.id, 'EmailTemplate', templateId);
+  const t = await recordFor(cu, 'EmailTemplate', templateId);
   if (!obj || !t) return null;
   const { record } = await getRecord(cu, object, id);
   return routeTemplate(cu, obj, id, record.values, t);
@@ -107,7 +108,7 @@ export async function sendRecordEmail(
   return run(async () => {
     const { record } = await getRecord(cu, object, id);
     // The template's sender: its name (merge fields filled), Send From when it is a workspace address, Reply-To.
-    const t = isId(input.templateId) ? await rawRecord(cu.org.id, 'EmailTemplate', input.templateId) : null;
+    const t = isId(input.templateId) ? await recordFor(cu, 'EmailTemplate', input.templateId) : null;
     const obj = t ? await describeObject(cu.org.id, object) : null;
     const routed = t && obj ? await routeTemplate(cu, obj, id, record.values, t) : null;
     const { sendEmail } = await import('@/lib/automation/senders');
@@ -339,7 +340,7 @@ export async function logQueuedCall(
     // Email the customer when the call didn't go through.
     if (failed && isId(input.emailTemplate) && typeof f.values.relatedObject === 'string' && isId(f.values.relatedId)) {
       const obj = await describeObject(cu.org.id, f.values.relatedObject);
-      const t = await rawRecord(cu.org.id, 'EmailTemplate', input.emailTemplate);
+      const t = await recordFor(cu, 'EmailTemplate', input.emailTemplate);
       if (obj && t) {
         const { record: rel } = await getRecord(cu, obj.apiName, f.values.relatedId);
         const to = await documentEmail(cu.org.id, rel.values);

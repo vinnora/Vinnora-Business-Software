@@ -7,8 +7,10 @@ import { sql } from 'drizzle-orm';
 import { records } from '@/lib/db/schema';
 import { deleteRecord, saveRecord } from '@/lib/data/records';
 import { isId, num, rawRecord, rawRecords, round2, str, type CU, type RawRecord } from '@/lib/finance/system';
+import { dayIn } from '@/lib/hr/attendance';
 import { employeeOfUser } from '@/lib/hr/common';
 import { addDays, appOrigin, emailUsers, isDay, mondayOf, parseHours, roundHours, tsSettings, type Result, type Values } from './common';
+import { istDay } from '@/lib/india';
 
 const EDITABLE = ['Draft', 'Rejected', 'Running'];
 const DAY_KEYS = ['sunHours', 'monHours', 'tueHours', 'wedHours', 'thuHours', 'friHours', 'satHours'];
@@ -51,7 +53,7 @@ export async function startTimer(cu: CU, on: { task?: string; ticket?: string; p
   await saveRecord(cu, 'Timesheet', null, {
     employee: emp.id,
     user: cu.user.id,
-    workDate: new Date().toISOString().slice(0, 10),
+    workDate: istDay(),
     project,
     task: task?.id,
     ticket: ticket?.id,
@@ -294,21 +296,23 @@ export interface PersonHours {
 }
 
 /** Per employee for a period: logged, billable, expected by schedule, planned shifts, attended. */
-export async function hoursByPerson(orgId: string, from: string, to: string): Promise<PersonHours[]> {
+export async function hoursByPerson(orgId: string, from: string, to: string, tz = 'Asia/Kolkata'): Promise<PersonHours[]> {
   const [emps, sheets, shifts, att, schedules] = await Promise.all([
     rawRecords(orgId, 'Employee', undefined, 20000),
     rawRecords(orgId, 'Timesheet', sql`${records.data}->>'workDate' between ${from} and ${to}`, 100000),
-    rawRecords(orgId, 'Shift', sql`substr(${records.data}->>'startAt', 1, 10) between ${from} and ${to} and coalesce(${records.data}->>'status', '') <> 'Cancelled'`, 50000),
-    rawRecords(orgId, 'Attendance', sql`substr(${records.data}->>'checkIn', 1, 10) between ${from} and ${to}`, 100000),
+    // A day either side: times are kept in UTC, and the day is the one where people work (below).
+    rawRecords(orgId, 'Shift', sql`substr(${records.data}->>'startAt', 1, 10) between ${addDays(from, -1)} and ${addDays(to, 1)} and coalesce(${records.data}->>'status', '') <> 'Cancelled'`, 50000),
+    rawRecords(orgId, 'Attendance', sql`substr(${records.data}->>'checkIn', 1, 10) between ${addDays(from, -1)} and ${addDays(to, 1)}`, 100000),
     rawRecords(orgId, 'WorkSchedule', undefined, 200),
   ]);
   const sched = new Map(schedules.map((w) => [w.id, w]));
+  const within = (at: unknown) => dayIn(str(at), tz) >= from && dayIn(str(at), tz) <= to;
   const n = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
   const out: PersonHours[] = [];
   for (const e of emps) {
     const mine = sheets.filter((s) => s.data.employee === e.id);
-    const planned = shifts.filter((s) => s.data.employee === e.id).reduce((a, s) => a + num(s.data.plannedHours), 0);
-    const attended = att.filter((a) => a.data.employee === e.id).reduce((a, x) => a + num(x.data.workedHours), 0);
+    const planned = shifts.filter((s) => s.data.employee === e.id && within(s.data.startAt)).reduce((a, s) => a + num(s.data.plannedHours), 0);
+    const attended = att.filter((a) => a.data.employee === e.id && within(a.data.checkIn)).reduce((a, x) => a + num(x.data.workedHours), 0);
     if (!mine.length && !planned && !attended) continue;
     const expected = Array.from({ length: Math.min(n, 400) }, (_, i) => expectedHours(sched.get(str(e.data.workSchedule)), addDays(from, i))).reduce((a, b) => a + b, 0);
     out.push({

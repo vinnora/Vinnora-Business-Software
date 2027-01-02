@@ -8,17 +8,23 @@ import { attempt } from '@/lib/db';
 import { randomBytes } from 'node:crypto';
 import type { ObjectDef } from '@/lib/metadata/describe';
 import { AUDIENCE_OBJECTS } from '@/lib/metadata/marketing-objects';
+import { hasSystemPermission } from '@/lib/auth/current';
 import { str, type CU } from '@/lib/finance/system';
 import { parseConditions } from './audience';
 import { filterPathProblem, formulaProblem, mergeProblem, stepFieldProblem } from './privacy';
 import { EMAIL_RE, mkt, originFor, shortCode, type Values } from './common';
 
-export const MARKETING_RULES = new Set(['MarketingLink', 'WhatsappAccount', 'Survey', 'MailingContact', 'MarketingFilter', 'EmailCampaign', 'SmsCampaign', 'WhatsappCampaign', 'WhatsappTemplate', 'JourneyStep', 'Enquiry']);
+export const MARKETING_RULES = new Set(['MarketingLink', 'WhatsappAccount', 'Survey', 'MailingContact', 'MarketingFilter', 'EmailCampaign', 'SmsCampaign', 'WhatsappCampaign', 'WhatsappTemplate', 'MarketingJourney', 'JourneyStep', 'Enquiry']);
+
+/** Statuses the scheduler sends from: setting one is sending. */
+const SENDS: Record<string, string[]> = { EmailCampaign: ['Scheduled', 'Sending'], SmsCampaign: ['Scheduled', 'Sending'], WhatsappCampaign: ['Scheduled', 'Sending'], MarketingJourney: ['Active'] };
 
 /** Text fields that are filled in for each person ({{field}}). */
 const MERGED: Record<string, string[]> = { EmailCampaign: ['subject', 'previewText', 'body', 'blocks'], SmsCampaign: ['message'], WhatsappCampaign: ['message'] };
 
-export async function marketingBeforeSave(cu: CU, obj: ObjectDef, next: Values, errors: Record<string, string>) {
+export async function marketingBeforeSave(cu: CU, obj: ObjectDef, next: Values, errors: Record<string, string>, before: Values | null = null) {
+  const status = str(next.status);
+  if (SENDS[obj.apiName]?.includes(status) && status !== str(before?.status) && !hasSystemPermission(cu, 'sendBulkEmail')) errors.status = 'You need the Send Bulk Email permission for this';
   for (const k of MERGED[obj.apiName] ?? []) {
     const why = await mergeProblem(cu, [next[k]]);
     if (why) errors[k] = why;

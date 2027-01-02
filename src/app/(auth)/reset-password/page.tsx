@@ -9,7 +9,7 @@ export default function ResetPasswordPage(props: PageProps<'/reset-password'>) {
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">Choose a new password</h1>
-      <p className="mt-1 text-sm text-muted">The link from your email works for one hour, once.</p>
+      <p className="mt-1 text-sm text-muted">All your devices are signed out after this.</p>
       <Suspense>
         <WithToken searchParams={props.searchParams} />
       </Suspense>
@@ -22,9 +22,9 @@ async function WithToken({ searchParams }: { searchParams: PageProps<'/reset-pas
   if (typeof token !== 'string' || !token) {
     return (
       <p className="mt-8 text-sm text-muted">
-        This page needs the link from your email.{' '}
+        This page needs the code or link from your email.{' '}
         <Link href="/forgot-password" className="font-medium text-slate-900 underline">
-          Ask for a new link
+          Ask for a new one
         </Link>
         .
       </p>

@@ -5,17 +5,17 @@
  */
 import { attempt } from '@/lib/db';
 import { sql } from 'drizzle-orm';
-import { hasSystemPermission } from '@/lib/auth/current';
-import { calculatedValues, listAllRecords, saveRecord } from '@/lib/data/records';
+import { calculatedValues, listAllRecords, RecordError, saveRecord } from '@/lib/data/records';
 import { records } from '@/lib/db/schema';
-import { formatINR } from '@/lib/india';
+import { formatINR, istDay } from '@/lib/india';
 import { engineContext } from '@/lib/inventory/stock';
 import { describeObject, type ObjectDef } from '@/lib/metadata/describe';
 import { inBooks, isSample, issuedRules, POSTED_DOCS } from './issued';
+import { canManage, lockedReason } from './locks';
 import { postDocument, setLinesPosted } from './posting';
 import { documentRules } from './rules';
 import { financeOf } from './settings';
-import { adminContext, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU } from './system';
+import { adminContext, isForeign, isId, isoDay, num, patchData, rawRecord, rawRecords, round2, str, type CU } from './system';
 
 /** The date that places each kind of record in the books. */
 export const BOOK_DATE: Record<string, string> = {
@@ -34,43 +34,21 @@ export const BOOK_DATE: Record<string, string> = {
 /** Fields that may still change on a record in a locked period (status, notes, reminders…). */
 const LOCK_FREE = new Set(['status', 'notes', 'ownerId', 'lastReminder', 'dunningLevel', 'noReminders', 'narration', 'description', 'billCopy', 'scanUrl', 'overCreditLimit', 'isReconciled', 'matchingNumber', 'suggestion']);
 
-const canManage = (cu: CU) => hasSystemPermission(cu, 'manageAccounting') || hasSystemPermission(cu, 'modifyAllData');
-
-async function closedPeriod(orgId: string, day: string) {
-  const rows = await rawRecords(
-    orgId,
-    'FiscalPeriod',
-    sql`${records.data}->>'status' = 'Closed' and ${records.data}->>'startDate' <= ${day} and ${records.data}->>'endDate' >= ${day}`,
-    1,
-  );
-  return rows[0] ?? null;
-}
-
 export async function lockCheck(cu: CU, obj: ObjectDef, next: Record<string, unknown>, before: Record<string, unknown> | null, errors: Record<string, string>) {
   const field = BOOK_DATE[obj.apiName];
   if (!field || !obj.byApi[field]) return;
+  const ledger = POSTED_DOCS.includes(obj.apiName) || obj.apiName === 'JournalEntry';
   if (before) {
     const changed = Object.keys(next).some((k) => !LOCK_FREE.has(k) && JSON.stringify(next[k] ?? null) !== JSON.stringify(before[k] ?? null));
     // Cancelling or approving changes the books as much as a new amount does.
-    const books = (POSTED_DOCS.includes(obj.apiName) || obj.apiName === 'JournalEntry') && inBooks(obj.apiName, before) !== inBooks(obj.apiName, next);
+    const books = ledger && inBooks(obj.apiName, before) !== inBooks(obj.apiName, next);
     if (!changed && !books) return;
   }
-  const { lockDates } = financeOf(cu.org.settings);
-  const days = [str(next[field]), before ? str(before[field]) : ''].filter(Boolean);
-  for (const d of days) {
-    if (lockDates.all && d <= lockDates.all) {
-      errors[field] ||= `The books are locked up to ${lockDates.all}. Entries on or before that date can't be added or changed.`;
-      return;
-    }
-    if (lockDates.others && d <= lockDates.others && !canManage(cu)) {
-      errors[field] ||= `The books are locked up to ${lockDates.others}. Ask your finance manager to make this change.`;
-      return;
-    }
-    const p = await closedPeriod(cu.org.id, d);
-    if (p) {
-      errors[field] ||= `${p.name} is closed. Reopen the period to add or change entries dated ${d}.`;
-      return;
-    }
+  // A draft left in a locked month may be moved to an open one: it was never in the books.
+  const wasIn = before && (!ledger || inBooks(obj.apiName, before));
+  for (const d of new Set([str(next[field]), wasIn ? str(before[field]) : ''])) {
+    const why = await lockedReason(cu, d);
+    if (why) return void (errors[field] ||= why);
   }
 }
 
@@ -90,7 +68,7 @@ async function customerExposure(cu: CU, customerId: string, skipId: string | nul
 
 async function creditLimitCheck(cu: CU, obj: ObjectDef, id: string | null, next: Record<string, unknown>, before: Record<string, unknown> | null, errors: Record<string, string>) {
   const mode = financeOf(cu.org.settings).creditLimit;
-  if (mode === 'off' || !obj.byApi.overCreditLimit) return;
+  if (mode === 'off' || !obj.byApi.overCreditLimit || next.isOpening === true) return;
   const trigger = obj.apiName === 'SalesOrder' ? ['Confirmed'] : obj.apiName === 'Invoice' ? ['Issued'] : [];
   // A non-approver can't tick the override when limits block.
   if (mode === 'block' && next.overCreditLimit === true && before?.overCreditLimit !== true && !canManage(cu)) {
@@ -108,6 +86,34 @@ async function creditLimitCheck(cu: CU, obj: ObjectDef, id: string | null, next:
   const msg = `${customer.name} would owe ${formatINR(exposure)}, over their credit limit of ${formatINR(limit)}.`;
   errors.status ||=
     mode === 'block' ? `${msg} A finance manager can tick "Allow Over Credit Limit" to go ahead.` : `${msg} Tick "Allow Over Credit Limit" to go ahead anyway.`;
+}
+
+/** What a payment or note settles. */
+const SETTLES: Record<string, [field: string, object: string][]> = {
+  Payment: [['invoice', 'Invoice']],
+  VendorPayment: [['vendorBill', 'VendorBill']],
+  CreditNote: [['invoice', 'Invoice'], ['vendorBill', 'VendorBill']],
+};
+
+/** A payment or note is in the currency of the invoice or bill it is for; a note also keeps its rate. */
+async function documentCurrency(cu: CU, obj: ObjectDef, next: Record<string, unknown>, before: Record<string, unknown> | null, errors: Record<string, string>) {
+  if (!SETTLES[obj.apiName] || !obj.byApi.currency) return;
+  const [field, object] = SETTLES[obj.apiName].find(([f]) => isId(next[f])) ?? [];
+  if (!field || (before && before[field] === next[field] && before.currency === next.currency)) return;
+  const doc = await rawRecord(cu.org.id, object!, next[field]);
+  if (!doc) return;
+  const foreign = async (id: unknown) => {
+    const c = await rawRecord(cu.org.id, 'Currency', id);
+    return c && str(c.data.code) !== 'INR' ? c.id : null;
+  };
+  const [theirs, ours] = [await foreign(doc.data.currency), await foreign(next.currency)];
+  if (theirs === ours) return;
+  if (theirs && !next.currency && !(before && inBooks(obj.apiName, before))) {
+    next.currency = theirs;
+    if (obj.apiName === 'CreditNote' && !num(next.exchangeRate)) next.exchangeRate = num(doc.data.exchangeRate) || undefined;
+    return;
+  }
+  errors[before && inBooks(obj.apiName, before) ? field : 'currency'] ||= `${doc.name} is in ${theirs ? 'another currency' : 'rupees'}. Use the same currency here.`;
 }
 
 async function exchangeRateDefault(cu: CU, obj: ObjectDef, next: Record<string, unknown>, before: Record<string, unknown> | null) {
@@ -133,6 +139,7 @@ export async function financeBeforeSave(
 ) {
   await lockCheck(cu, obj, next, before, errors);
   const fixed = engineContext().sample ? null : await issuedRules(cu, obj, id, next, before, errors);
+  await documentCurrency(cu, obj, next, before, errors);
   await exchangeRateDefault(cu, obj, next, before);
   await documentRules(cu, obj, id, next, isNew, errors, before);
   if (obj.apiName === 'SalesOrder' || obj.apiName === 'Invoice') await creditLimitCheck(cu, obj, id, next, before, errors);
@@ -152,17 +159,22 @@ export async function financeBeforeSave(
 /* After the save                                                      */
 /* ------------------------------------------------------------------ */
 
+/** The day in India a payment was made: one at 1 a.m. is still the evening before in UTC. */
+const paidOn = (at: unknown) => istDay(Number.isNaN(Date.parse(str(at))) ? new Date() : new Date(str(at)));
+
 /** A successful online payment becomes a payment on the invoice. */
 async function recordOnlinePayment(cu: CU, id: string, v: Record<string, unknown>) {
   if (v.status !== 'Success' || isId(v.payment)) return;
   const inv = await rawRecord(cu.org.id, 'Invoice', v.invoice);
   const customer = isId(v.customer) ? v.customer : inv?.data.customer;
   if (!isId(customer)) return;
+  // Money online arrives in rupees, and this invoice is not in rupees: a person decides how much of it is paid.
+  if (inv && isForeign(inv.data)) return void (await patchData(cu.org.id, id, { errorMessage: `${inv.name} is in another currency. Record the payment on it yourself.` }));
   const actor = (await adminContext(cu.org.id)) ?? cu;
   const { id: paymentId } = await saveRecord(actor, 'Payment', null, {
     customer,
     invoice: inv?.id,
-    paymentDate: str(v.paidAt).slice(0, 10) || isoDay(),
+    paymentDate: paidOn(v.paidAt),
     amount: num(v.amount),
     mode: v.method === 'UPI' ? 'UPI' : 'Payment Gateway',
     reference: str(v.utr) || str(v.transactionId) || str(v.name),
@@ -206,7 +218,8 @@ async function suggestMatch(cu: CU, id: string, v: Record<string, unknown>) {
   const object = isIn ? 'Invoice' : 'VendorBill';
   const party = isIn ? 'customer' : 'vendor';
   const open = (await listAllRecords(actor, object, { filters: [{ field: 'status', operator: 'notEquals', value: 'Cancelled' }, { field: 'status', operator: 'notEquals', value: 'Draft' }] }, 3000)).records.filter(
-    (r) => num(r.values.balanceDue) > 0.5,
+    // The statement is in rupees: an invoice for $1,000 is not a match for ₹1,000.
+    (r) => num(r.values.balanceDue) > 0.5 && !isForeign(r.values),
   );
   if (!open.length) return;
   const text = ` ${words(`${str(v.description)} ${str(v.reference)} ${str(v.partnerName)}`)} `;
@@ -239,6 +252,11 @@ async function reconcileLine(cu: CU, id: string, v: Record<string, unknown>) {
     return;
   }
   const reference = str(v.reference) || str(v.description).slice(0, 60) || str(v.name);
+  const doc = (await rawRecord(cu.org.id, 'Invoice', v.invoice)) ?? (await rawRecord(cu.org.id, 'VendorBill', v.vendorBill));
+  if (doc && isForeign(doc.data)) {
+    const say = `${doc.name} is in another currency. Record its payment with the exchange rate first, then reconcile this line against the payment.`;
+    throw new RecordError(say, 400, { [doc.data.vendor ? 'vendorBill' : 'invoice']: say });
+  }
   if (num(v.deposit) > 0 && isId(v.invoice)) {
     const inv = await rawRecord(cu.org.id, 'Invoice', v.invoice);
     const { id: pid } = await saveRecord(actor, 'Payment', null, {
@@ -275,6 +293,18 @@ const addMonths = (day: string, m: number) => {
   return new Date(Date.UTC(y, mo - 1 + m, Math.min(d, last))).toISOString().slice(0, 10);
 };
 export { addMonths };
+
+/**
+ * The next date of something billed every few months. Started on the 31st, it falls on 28 February and
+ * then on 31 March again; a date someone moved on purpose keeps its own day.
+ */
+export function nextCycle(start: string, last: string, months: number): string {
+  const day = Number(start.slice(8, 10));
+  const end = (d: string) => new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0)).getUTCDate();
+  const next = addMonths(last, months);
+  if (!day || Number(last.slice(8, 10)) !== Math.min(day, end(last))) return next;
+  return `${next.slice(0, 8)}${String(Math.min(day, end(next))).padStart(2, '0')}`;
+}
 
 /** Depreciation lines for an asset put into use: straight line or written down value. */
 export async function buildDepreciation(cu: CU, assetId: string, v: Record<string, unknown>) {
@@ -356,7 +386,7 @@ async function mirrorInvoice(cu: CU, id: string, v: Record<string, unknown>) {
       billDate: str(v.invoiceDate) || isoDay(),
       dueDate: str(v.dueDate) || undefined,
       taxableAmount: round2(num(c.subtotal) + num(c.shippingCharges)),
-      gstAmount: round2(num(c.totalTax)),
+      gstAmount: round2(num(c.totalTax) + num(c.freightTax)),
       currency: isId(v.currency) ? v.currency : undefined,
       exchangeRate: num(v.exchangeRate) || undefined,
       status: 'Draft',
